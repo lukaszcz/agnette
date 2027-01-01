@@ -103,6 +103,16 @@ class PackageManifest:
             return {**self.dependencies, **self.test_dependencies}
         return dict(self.dependencies)
 
+    def required_python(self, include_tests: bool) -> tuple[tuple[bool, tuple[str, ...]], ...]:
+        """Return the non-empty Python requirement tables, the test one only with *include_tests*.
+
+        Each is paired with whether it is the test table.
+        """
+        tables = [(False, self.python_dependencies)]
+        if include_tests:
+            tables.append((True, self.test_python_dependencies))
+        return tuple((test, specs) for test, specs in tables if specs)
+
 
 def command_paths_for_program(
     manifest: PackageManifest, reference: str

@@ -147,10 +147,7 @@ def _program(*params: ProgramParamInfo, doc: str | None = None) -> ProgramDeclIn
 
 def _registered_command_flags() -> set[str]:
     """Return every option spelling a registered command declares."""
-    import typer.main
-
-    from agnette.agm import cli
-    from agnette.agm.cli_dispatch import RegisteredProgramCommand, registered_run_options
+    from agnette.agm.registered_commands import RegisteredProgramCommand
     from agnette.config.context import current_config_context
     from agnette.packages.activation import CommandRegistration
 
@@ -158,15 +155,9 @@ def _registered_command_flags() -> set[str]:
         "tools run",
         "tools/run::main",
         CommandRegistration("tools", "tools/run::main"),
-        registered_run_options(click.Context(typer.main.get_command(cli.app))),
         current_config_context(),
     )
-    return {
-        flag
-        for param in command.params
-        if isinstance(param, TyperOption)
-        for flag in (*param.opts, *param.secondary_opts)
-    }
+    return {flag for param in command.params for flag in (*param.opts, *param.secondary_opts)}
 
 
 #: A parameter doc whose indented listing must print one item per line.
@@ -1292,14 +1283,10 @@ class TestRenderHelp:
         assert "Check only." in text
 
     def test_exec_runtime_options_render_in_a_shared_section_at_the_end(self) -> None:
-        from typer.main import get_command
+        from agnette.agm.cli_support.execution_options import execution_options
 
-        from agnette.agm.cli import app
-        from agnette.agm.cli_dispatch import registered_run_options
-
-        run_options = registered_run_options(click.Context(get_command(app)))
         text = _command(_param("tag", TextType())).render_help(
-            "agm publish", extra_options=run_options
+            "agm publish", extra_options=execution_options()
         )
         assert_lists_execution_options(text)
         assert execution_options_is_last(text)

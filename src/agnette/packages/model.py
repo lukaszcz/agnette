@@ -11,6 +11,7 @@ import semver
 
 from agnette.agl.modules.ids import ModuleId
 from agnette.core import fs
+from agnette.core.path import lies_in
 from agnette.core.toml import TomlDict, load_config_toml, toml_dict
 from agnette.packages.layout import MODULE_TREE_DIRNAME, TEST_TREE_DIRNAME, StoreScope
 from agnette.packages.manifest import (
@@ -190,7 +191,7 @@ class PackageInfo:
     def tree_of(self, path: Path) -> ModuleTree | None:
         """Return the tree of this package holding *path* (:func:`find_owner`), if any."""
 
-        found = find_owner(path, owned_trees((self,)))
+        found = find_owner(path.resolve(), owned_trees((self,)))
         return None if found is None else found[0]
 
     def is_test_module(self, path: Path) -> bool:
@@ -309,17 +310,9 @@ def owned_trees(packages: tuple[PackageInfo, ...]) -> tuple[OwnedTree, ...]:
 
 
 def find_owner(path: Path, trees: tuple[OwnedTree, ...]) -> OwnedTree | None:
-    """Return the first of *trees* (:func:`owned_trees`) canonically containing *path*."""
+    """Return the first of *trees* (:func:`owned_trees`) containing the canonical *path*."""
 
-    if not trees:
-        return None
-    # Compares parts: every loaded module is looked up, and ``Path.is_relative_to`` builds
-    # each parent.
-    parts = path.resolve().parts
-    return next(
-        (owned for owned in trees if parts[: len(owned[0].root.parts)] == owned[0].root.parts),
-        None,
-    )
+    return next((owned for owned in trees if lies_in(path, owned[0].root)), None)
 
 
 def owning_package(path: Path, packages: tuple[PackageInfo, ...]) -> PackageInfo | None:
@@ -330,7 +323,7 @@ def owning_package(path: Path, packages: tuple[PackageInfo, ...]) -> PackageInfo
     tree qualify.
     """
 
-    found = find_owner(path, owned_trees(packages))
+    found = find_owner(path.resolve(), owned_trees(packages))
     return None if found is None else found[1]
 
 

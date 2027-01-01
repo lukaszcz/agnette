@@ -61,7 +61,7 @@ class AgentConfigError(ConfigKeyError):
     """The ``[agent]`` config section is malformed at ``key``."""
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class AgentConfig:
     """The validated ``[agent]`` section."""
 

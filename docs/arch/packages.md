@@ -30,5 +30,5 @@ Each invocation derives its command registry from the packages selected for it, 
 - `src/agnette/packages/discipline.py` — package validation; `source_commands.py`, `source_scan.py` — `@command` merge and scan; `command_registry.py` — command and alias paths to their registering package.
 - `src/agnette/packages/layout.py` — store layout constants; `walk.py` — test-tree enumeration.
 - `src/agnette/agl/modules/roots.py`, `loader.py` — package mounting and import visibility.
-- `src/agnette/agm/commands/pkg/` — the package CLI; `src/agnette/agm/cli_dispatch.py`, `commands/exec_program.py` — registered-command dispatch and execution.
+- `src/agnette/agm/commands/pkg/` — the package CLI; `src/agnette/agm/registered_commands.py`, `commands/exec_program.py` — registered-command dispatch and execution.
 - `packages/` — the bundled packages: `stdlib/`, `devel/` (development workflows), and `sysone/` (the `sysone/jev` package).

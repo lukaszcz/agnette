@@ -12,7 +12,7 @@ from agnette.agm.project.layout import discover_current_project_dir
 from agnette.core.env import resolve_env, resolve_home
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class ConfigContext:
     home: Path
     proj_dir: Path | None

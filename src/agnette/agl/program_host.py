@@ -28,6 +28,7 @@ from agnette.agl.runtime.engine_config import EngineSettings
 from agnette.agl.runtime.types import HostEnvironment, ProgramDeclInfo
 from agnette.agl.semantics.exceptions import NOTHING_SHOWN, ShownException
 from agnette.core.cleanup import notes_of
+from agnette.packages.layout import StoreScope
 from agnette.util.text import bounded, quoted_excerpt
 
 if TYPE_CHECKING:
@@ -1040,7 +1041,7 @@ def wire_companions(
     overlays: dict[Path, Path | None] = {}
     for companion in companions:
         mid, path, generation = companion.module_id, companion.path, companion.generation
-        owned = roots.owned_tree(path)
+        owned = roots.owned_tree(path.resolve())
         overlay = None if owned is None else _package_overlay(owned[1], overlays)
         if (
             owned is not None
@@ -1064,6 +1065,9 @@ def wire_companions(
 
 def _package_overlay(package: "PackageInfo", overlays: dict[Path, "Path | None"]) -> "Path | None":
     """Return *package*'s overlay generation, looked up once per root into *overlays*."""
+    if package.store_scope is StoreScope.GLOBAL:
+        # Only project stores have overlays; most runs need none, nor the code that finds them.
+        return None
     if package.root not in overlays:
         from agnette.packages.python_deps import overlay_for
 
@@ -1073,9 +1077,11 @@ def _package_overlay(package: "PackageInfo", overlays: dict[Path, "Path | None"]
 
 def _expose_overlay(overlay: "Path | None") -> None:
     """Put *overlay*, if any, ahead of AgM's libraries unless it is stale."""
+    if overlay is None:
+        return
     from agnette.packages.python_deps import overlay_is_stale, prepend_overlay_to_path
 
-    if overlay is not None and not overlay_is_stale(overlay):
+    if not overlay_is_stale(overlay):
         prepend_overlay_to_path(overlay)
 
 
@@ -1091,13 +1097,13 @@ def _companion_requirements_hold(
     under *overlay*. Each table is evaluated once, its verdict recorded in *verdicts*,
     appending one diagnostic to *diagnostics* when some requirement does not hold.
     """
-    from agnette.packages.python_deps import module_python_requirements, python_requirement_failure
-
     tree, package = owned
     held = True
-    for test, specs in module_python_requirements(package, test_module=tree.tests):
+    for test, specs in package.manifest.required_python(tree.tests):
         key = (package.root, test)
         if key not in verdicts:
+            from agnette.packages.python_deps import python_requirement_failure
+
             failure = python_requirement_failure(package, specs, test=test, overlay=overlay)
             verdicts[key] = failure is None
             if failure is not None:

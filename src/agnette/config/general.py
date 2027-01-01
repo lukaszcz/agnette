@@ -123,7 +123,7 @@ def defining_dir(
     return next(setting, None)
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class GeneralConfig:
     """Path-normalized general configuration and its precedence-ordered layers.
 
@@ -214,7 +214,7 @@ def config_file_candidates(
     return candidates
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class CommandSetting(Generic[_T]):
     """One ``[run]`` setting: a default plus its per-command overrides."""
 
@@ -225,7 +225,7 @@ class CommandSetting(Generic[_T]):
         return self.overrides.get(command_name, self.default)
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class RunConfig:
     """Resolved run-command configuration: one shape per ``[run]`` setting."""
 
@@ -381,7 +381,7 @@ _MAX_CALL_DEPTH_KEY = "max-call-depth"
 EXEC_OPTION_KEYS: tuple[str, ...] = (_ECHO_KEY, _MAX_CALL_DEPTH_KEY)
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class ExecOptions:
     """The ``[exec]`` options that are not engine settings."""
 
@@ -428,7 +428,7 @@ def warning_levels_from_merged(merged: TomlDict) -> dict[str, WarningLevel]:
     return levels
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class ReplConfig:
     """Resolved REPL configuration."""
 

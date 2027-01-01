@@ -64,7 +64,7 @@ class QualifiedConfigLookupError(ValueError):
     """Raised when a qualified configuration table cannot be resolved uniquely."""
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class Claimant:
     """A parameter's claim on leaves through one route, compared by value.
 
@@ -126,7 +126,7 @@ def config_key_error_message(error: ConfigKeyError) -> str:
     return f"invalid {key_origin(display_table_path(error.key), error.file)}: {error}"
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class ConfigSource:
     """The config layers a claims index is read against, lowest first.
 

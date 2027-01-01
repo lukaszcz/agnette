@@ -2,7 +2,7 @@
 
 Hosting has two halves. `PipelineDriver` (`agl/pipeline.py`) runs the passes; `ProgramHost` (`agl/program_host.py`), its base, assembles the host environment and runs what they produced without importing any of them. `agm check` and `agm test` sit on the driver; the REPL drives the same passes incrementally ([repl.md](repl.md)).
 
-Between them stands the `CompiledEntry` (`agl/compiled_entry.py`): data describing and linking every `program def` of an entry module. `compile_entry` (`agl/entry_compilation.py`) returns it, compiled or kept from an earlier run ([modules.md](modules.md#compilation-caches)). Running, help, and completion of `agm exec` and registered commands all read that one artifact.
+Between them stands the `CompiledEntry` (`agl/compiled_entry.py`): data describing and linking every `program def` of an entry module, with only the functions they reach (`agl/reachable_functions.py`). `compile_entry` (`agl/entry_compilation.py`) returns it, compiled or kept from an earlier run ([modules.md](modules.md#compilation-caches)). Running, help, and completion of `agm exec` and registered commands all read that one artifact.
 
 There is never a second pipeline: anything a host wants compiled is compiled with the program, and the compiled entry of CLI program discovery is handed to execution rather than recomputed. The sole exception is `standard_decoders.py`, which loads and scopes `std/config` itself when the program did not.
 

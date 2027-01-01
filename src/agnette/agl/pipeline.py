@@ -553,7 +553,12 @@ class PipelineDriver(ProgramHost):
         )
 
     def compile_entry(self, prepared: PreparedProgram) -> CompiledEntry:
-        """Compile *prepared* for every program its entry module declares."""
+        """Compile *prepared* for every program its entry module declares.
+
+        The linked program holds only the functions those programs can reach.
+        """
+        from agnette.agl.reachable_functions import without_unreachable_functions
+
         static = self.discover_programs(prepared)
         linked: LinkedProgram | None = None
         failure: tuple[Diagnostic, ...] = ()
@@ -564,7 +569,7 @@ class PipelineDriver(ProgramHost):
             if executable is None or checked is None:
                 failure = tuple(result.diagnostics)
             else:
-                linked = link_program(prepared, checked, executable)
+                linked = link_program(prepared, checked, without_unreachable_functions(executable))
         return CompiledEntry(
             programs=static.programs,
             diagnostics=static.diagnostics,

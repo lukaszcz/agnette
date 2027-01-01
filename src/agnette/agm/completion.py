@@ -30,12 +30,12 @@ if TYPE_CHECKING:
     from agnette.agl.ir.static_keys import HostParamKey
     from agnette.agl.modules.roots import RootSet
     from agnette.agl.runtime.types import HostParamInfo, ProgramDeclInfo, ProgramParamInfo
-    from agnette.agm.cli_dispatch import RegisteredCommandResolution
     from agnette.agm.cli_support.program_discovery import (
         ExecProgramDiscovery,
         ProgramDiscoveryArtifacts,
     )
     from agnette.agm.cli_support.program_options import ExecTail, OptionValueMap, ProgramCommand
+    from agnette.agm.registered_commands import RegisteredCommandResolution
     from agnette.config.context import ConfigContext
     from agnette.packages.activation import ActivationIndex
 
@@ -273,7 +273,7 @@ def _registered_index(ctx: click.Context) -> "tuple[ConfigContext, ActivationInd
     program's own flags — so *ctx*'s metadata keeps the single load for the
     whole completion.
     """
-    from agnette.agm.cli_dispatch import load_command_index
+    from agnette.agm.registered_commands import load_command_index
 
     meta = cast(_ContextWithMetadata, ctx).meta
     cached = meta.get(_COMMAND_INDEX_META_KEY)
@@ -294,7 +294,7 @@ def registered_command_completion(
     """Return next path segments and whether the path resolves to a registered command."""
 
     def complete() -> tuple[list[str], bool]:
-        from agnette.agm.cli_dispatch import resolve_registered_command
+        from agnette.agm.registered_commands import resolve_registered_command
 
         index = _registered_index(ctx)[1]
         prefix = tuple(command_path)
@@ -350,8 +350,8 @@ def _registered_program(
     ``None`` when no registered command path starts *command_path*. Resolved
     once per completion: *ctx*'s metadata keeps the answer for its path.
     """
-    from agnette.agm.cli_dispatch import resolve_registered_command
     from agnette.agm.cli_support.program_discovery import registered_program_command
+    from agnette.agm.registered_commands import resolve_registered_command
 
     meta = cast(_ContextWithMetadata, ctx).meta
     key = tuple(command_path)
@@ -403,7 +403,7 @@ def registered_command_positional_completion(
     The tokens after the command path fill slots except where ``agm exec``'s
     run-time options or their values occupy them.
     """
-    from agnette.agm.cli_dispatch import registered_run_options
+    from agnette.agm.cli_support.execution_options import execution_options
     from agnette.agm.cli_support.program_options import option_value_map
 
     resolved = _registered_program(command_path, ctx)
@@ -412,7 +412,7 @@ def registered_command_positional_completion(
     resolution, slots = resolved
     if slots.command is None:
         return []
-    host_options = option_value_map(registered_run_options(ctx))
+    host_options = option_value_map(execution_options())
     return [
         CompletionItem(candidate)
         for candidate in _positional_candidates(
@@ -432,7 +432,7 @@ def registered_command_param_completion(
     referenced program's own value-parameter option flags (and their ``--no-``
     forms), the same mechanism ``registered_command_help`` renders.
     """
-    from agnette.agm.cli_dispatch import registered_run_options
+    from agnette.agm.cli_support.execution_options import execution_options
 
     resolved = _registered_program(command_path, ctx)
     if resolved is None:
@@ -444,7 +444,7 @@ def registered_command_param_completion(
     flags = (
         *(
             flag
-            for option in registered_run_options(ctx)
+            for option in execution_options()
             for flag in (*option.opts, *option.secondary_opts)
         ),
         *(() if program_command is None else program_command.option_spellings()),

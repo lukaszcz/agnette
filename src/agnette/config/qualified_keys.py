@@ -12,7 +12,7 @@ from agnette.config.general import GeneralConfig
 from agnette.core.toml import TomlDict
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class ConfigRoute:
     """The config tables one declaration is addressed through.
 

@@ -9,6 +9,7 @@ from typer.main import get_command
 
 from agnette.agm.cli import app
 from agnette.packages.manifest import ManifestError, load_manifest_text
+from tests._agm_helpers import invoke_executable
 from tests._package_helpers import install_directory, write_installed_package
 
 MANIFEST = """[package]
@@ -199,8 +200,8 @@ def test_alias_metadata_survives_distribution(command_package: Path) -> None:
     ("argument", "named"), [("nestd", "did you mean 'nested'"), ("--verbose", "'--verbose'")]
 )
 def test_group_rejects_unknown_arguments(command_package: Path, argument: str, named: str) -> None:
-    result = CliRunner().invoke(get_command(app), ["dv", argument])
-    assert result.exit_code != 0
+    result = invoke_executable("dv", argument)
+    assert result.exit_code == 1
     assert named in result.stderr
 
 

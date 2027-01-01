@@ -50,10 +50,21 @@ _FRONT_END = (
     "agnette.agl.typecheck",
 )
 
+# The command line interface of the built-in commands, which running a package's program skips.
+_BUILT_IN_INTERFACE = ("typer", "agnette.agm.cli", "agnette.agm.completion")
+
+# Library modules that a run imports but leaves unused, so that they must not be loaded.
+_UNUSED = ("argparse", "inspect", "shutil", "subprocess", "tokenize", "traceback")
+
 # The settle window guards against edits within timestamp granularity; a store
 # installed a moment ago would otherwise keep the stdlib check off its fast path.
+# Widening it imports modules ahead of ``main``, so what ``main`` does first comes first here.
 _RUN = """\
 import sys
+from agnette.core.deferred_modules import RARELY_USED, defer_modules
+defer_modules(RARELY_USED)
+from agnette.core.lazy_dataclasses import install_lazy_methods
+install_lazy_methods()
 import agnette.core.fs
 agnette.core.fs._SETTLE_WINDOW_NS = 0
 sys.argv = ["agm", *sys.argv[1:]]
@@ -64,7 +75,9 @@ except SystemExit as exit:
     assert not exit.code, exit.code
 deferred = {deferred!r}
 loaded = sorted(
-    name for name in sys.modules if any(f"{{name}}.".startswith(f"{{d}}.") for d in deferred)
+    name
+    for name, module in sys.modules.items()
+    if any(f"{{name}}.".startswith(f"{{d}}.") for d in deferred) and type(module) is type(sys)
 )
 assert not loaded, loaded
 """
@@ -109,6 +122,28 @@ _PACKAGE = {
     "src/main.agl": '@command("greet")\n'
     'program def main(name: text = "you") -> unit = print name\n',
 }
+
+
+@pytest.mark.parametrize("arguments", [[], ["--name", "me"]])
+def test_a_repeated_package_command_loads_only_what_it_uses(
+    tmp_path: Path, env: dict[str, str], arguments: list[str]
+) -> None:
+    write_tree(tmp_path / "my-lib", _PACKAGE)
+    install_directory(tmp_path / "my-lib", home=Path(env["HOME"]), env=env)
+    run_env = {**env, "XDG_CACHE_HOME": str(tmp_path / "cache")}
+
+    results = [
+        subprocess.run(
+            [sys.executable, "-c", _RUN.format(deferred=deferred), "greet", *arguments],
+            cwd=tmp_path,
+            env=run_env,
+            capture_output=True,
+            text=True,
+        )
+        for deferred in ((), (*_BUILT_IN_INTERFACE, *_UNUSED))
+    ]
+
+    assert [result.returncode for result in results] == [0, 0], results[-1].stderr
 
 
 @pytest.mark.parametrize("editable", [False, True])

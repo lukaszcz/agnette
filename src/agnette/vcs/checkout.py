@@ -30,7 +30,7 @@ class UnusualCheckout(Exception):
     """Only git can tell what the checkout is."""
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class Checkout:
     """The checkout rooted at *root*; *branch* is ``None`` when its HEAD is detached."""
 

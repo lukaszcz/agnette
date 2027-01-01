@@ -10,9 +10,11 @@ from click.testing import CliRunner, Result
 from typer.main import get_command
 
 from agnette.agl.entry_compilation import compile_entry
+from agnette.agl.ir.validate import validate_ir
 from agnette.agl.modules.roots import assemble_roots
 from agnette.agm import cli
 from agnette.stdlib_locator import shipped_stdlib_root
+from tests._agl_helpers import agl_roots
 from tests._package_helpers import package_info, write_tree
 
 
@@ -140,6 +142,29 @@ def test_a_removed_resource_is_reported(tree: Callable[[dict[str, str]], Path]) 
         assert _exec("main.agl").exit_code == 1
 
 
+def test_a_module_replaced_by_a_link_to_an_equal_file_takes_effect(
+    tree: Callable[[dict[str, str]], Path],
+) -> None:
+    helper = 'def note() -> path = resource("note.txt")\n'
+    root = tree(
+        {
+            "main.agl": "import helper\n\nprogram def main() -> unit = print helper::note()\n",
+            "helper.agl": helper,
+            "note.txt": "note",
+            "elsewhere/helper.agl": helper,
+            "elsewhere/note.txt": "note",
+        }
+    ).resolve()
+    for _ in range(2):
+        assert _output("main.agl") == f"{root / 'note.txt'}\n"
+
+    (root / "helper.agl").unlink()
+    (root / "helper.agl").symlink_to(root / "elsewhere" / "helper.agl")
+
+    for _ in range(2):
+        assert _output("main.agl") == f"{root / 'elsewhere' / 'note.txt'}\n"
+
+
 def test_a_dependency_dropped_from_the_manifest_is_reported(
     tree: Callable[[dict[str, str]], Path],
 ) -> None:
@@ -198,3 +223,55 @@ def test_a_program_without_the_standard_library_runs_repeatedly(
 
     for _ in range(2):
         assert _output("--no-stdlib", "main.agl") == ""
+
+
+_REACHING = """\
+import std/text
+
+trait Loud[T]
+  def loud(x: T) -> text
+  def twice(x: T) -> text = loud(x) ++ loud(x)
+
+record Cat
+  name: text = "Tom"
+
+instance Loud[Cat]
+  def loud(x: Cat) -> text = shout(x.name)
+
+def shout(t: text) -> text = t ++ "!"
+
+def unused(t: text) -> text = only-from-unused(t)
+
+def only-from-unused(t: text) -> text = t
+
+def apply(f: text -> text, t: text) -> text = f(t)
+
+def suffix(t: text, end: text = ending()) -> text = t ++ end
+
+def ending() -> text = "?"
+
+program def main() -> unit =
+  print twice(Cat())
+  print apply(shout, "a")
+  print suffix("b")
+"""
+
+
+def test_a_compiled_entry_holds_just_the_functions_its_programs_reach(tmp_path: Path) -> None:
+    path = tmp_path / "main.agl"
+    path.write_text(_REACHING, encoding="utf-8")
+    roots = agl_roots(tmp_path)
+
+    entry = compile_entry(_REACHING, entry_path=path, roots=roots)
+
+    assert not entry.diagnostics
+    assert entry.linked is not None
+    program = entry.linked.executable
+    validate_ir(program)
+    names = {
+        program.symbols[each.function_symbol].public_name for each in program.functions.values()
+    }
+    assert {"main", "shout", "suffix", "ending"} <= names
+    assert not {"unused", "only-from-unused"} & names
+    for _ in range(2):
+        assert _output(str(path)) == "Tom!Tom!\na!\nb?\n"

@@ -48,6 +48,8 @@ EXTERNALLY_USED = (
     "__getattr__",
     "__lt__",
     "__call__",
+    # read by the interpreter
+    "__class__",
     # named only in string annotations
     "_AglNominalShape",
     # _DirectoryIdentity fields, read by equality

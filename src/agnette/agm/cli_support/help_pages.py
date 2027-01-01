@@ -11,9 +11,8 @@ import time
 from collections.abc import Iterable, Sequence
 from contextlib import suppress
 from pathlib import Path
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 
-import click
 import semver
 
 from agnette.agl.modules.roots import root_path
@@ -59,13 +58,8 @@ def prepare_registered_commands() -> None:
     and in any directory outside a project and a git repository. A command whose program cannot
     be described there is left out, to report its errors when it is used. Prints nothing.
     """
-    from typer.main import get_command
+    from agnette.agm.registered_commands import command_page, load_command_index
 
-    from agnette.agm.cli import app
-    from agnette.agm.cli_dispatch import command_page, load_command_index, run_options_of
-    from agnette.agm.cli_support.command_tree import for_command_line
-
-    run_options = run_options_of(cast(click.Group, get_command(for_command_line(app, ["exec"]))))
     here = current_config_context()
     outside = current_config_context(cwd=Path(here.cwd.anchor))
     home = str(agm_home_dir(home=here.home))
@@ -80,7 +74,7 @@ def prepare_registered_commands() -> None:
             words = [tuple(command.split()) for command in registered]
             for path in sorted({path[:end] for path in words for end in range(1, len(path) + 1)}):
                 started_ns = time.time_ns()
-                found = command_page(path, registered, run_options, context=context)
+                found = command_page(path, registered, context=context)
                 if found is None or not found.complete:
                     continue
                 help_cache.keep_for(
@@ -169,7 +163,7 @@ def _importable(artifacts: ProgramDiscoveryArtifacts) -> list[PackageInfo]:
     """The package of the program of *artifacts* and all that it depends on, bar ``std``."""
     mounted = {package.manifest.name: package for package in artifacts.roots.packages}
     assert artifacts.entry_path is not None
-    owner = artifacts.roots.owning_package(artifacts.entry_path)
+    owner = artifacts.roots.owning_package(artifacts.entry_path.resolve())
     assert owner is not None
     found = [owner]
     for package in found:

@@ -18,7 +18,7 @@ if TYPE_CHECKING:
     from agnette.agl.runtime.trace import TraceStore
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class HostSettingsPolicy:
     """Host policy for reconfiguring live services on a host-consumed write.
 

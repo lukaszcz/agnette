@@ -6,9 +6,9 @@ import sys
 from typing import TYPE_CHECKING, NoReturn
 
 from agnette.agm.cli_support.program_options import CommandUsageError, ProgramCommand
-from agnette.agm.parser import error_clause
 from agnette.config.claims import config_key_error_message
 from agnette.config.general import ConfigFileError, ConfigKeyError, load_general_config
+from agnette.util.text import error_clause
 
 if TYPE_CHECKING:
     from collections.abc import Sequence

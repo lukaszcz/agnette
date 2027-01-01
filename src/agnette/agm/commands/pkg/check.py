@@ -18,7 +18,6 @@ from agnette.packages.discipline import (
 from agnette.packages.manifest import ManifestError
 from agnette.packages.model import PackageInfo
 from agnette.packages.python_deps import (
-    module_python_requirements,
     overlay_for,
     python_requirement_failure,
 )
@@ -41,7 +40,7 @@ def run(args: PkgCheckArgs) -> None:
         overlay = overlay_for(package)
         failures = [
             python_requirement_failure(package, specs, test=test, overlay=overlay)
-            for test, specs in module_python_requirements(package, test_module=True)
+            for test, specs in package.manifest.required_python(True)
         ]
     except (DependencyError, DisciplineError, ManifestError, PackageActivationError) as exc:
         fail(exc)

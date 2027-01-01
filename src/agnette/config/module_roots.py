@@ -45,7 +45,7 @@ from agnette.packages.stdlib import StdlibVersionMismatchError as StdlibVersionM
 from agnette.packages.store import global_store
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class ModuleRootsConfig:
     """Resolved module-roots configuration from all config layers.
 

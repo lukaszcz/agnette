@@ -17,7 +17,7 @@ from agnette.core.toml import load_config_toml, toml_dict
 from agnette.packages.layout import store_root_path
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class CurrentWorkspace:
     """Describes the currently active AgM workspace."""
 
@@ -25,7 +25,7 @@ class CurrentWorkspace:
     branch: str | None
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class Workspace:
     """An AgM workspace: the main repository or a worktree under the worktrees directory."""
 

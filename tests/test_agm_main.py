@@ -12,6 +12,7 @@ import pytest
 
 import agnette.agm.cli
 import agnette.core.dataclass_code as dataclass_code
+import agnette.core.lazy_dataclasses as lazy_dataclasses
 from agnette.agm.main import main
 from agnette.core.std_streams import open_closed_standard_streams, redirect_output
 from tests.agl.isolated_runner import run_callable
@@ -19,30 +20,34 @@ from tests.agl.isolated_runner import run_callable
 
 @pytest.fixture
 def calls(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[str]]:
-    """Record the cache installation and the CLI run, which exits with status 3."""
+    """Record the dataclass installations and the CLI run, which exits with status 3."""
     recorded: list[str] = []
 
-    def install() -> None:
-        recorded.append("install")
+    def install_cache() -> None:
+        recorded.append("cache")
+
+    def install_laziness() -> None:
+        recorded.append("laziness")
 
     def cli() -> None:
         recorded.append("cli" if gc.isenabled() else "cli without collection")
         raise SystemExit(3)
 
-    monkeypatch.setattr(dataclass_code, "install_code_cache", install)
+    monkeypatch.setattr(dataclass_code, "install_code_cache", install_cache)
+    monkeypatch.setattr(lazy_dataclasses, "install_lazy_methods", install_laziness)
     monkeypatch.setattr(agnette.agm.cli, "main", cli)
     yield recorded
     gc.enable()
     gc.unfreeze()
 
 
-def test_the_cli_runs_with_the_cache_installed_and_collection_deferred(
+def test_the_cli_runs_with_fast_dataclasses_and_collection_deferred(
     calls: list[str],
 ) -> None:
     with pytest.raises(SystemExit):
         main()
 
-    assert calls == ["install", "cli without collection"]
+    assert calls == ["cache", "laziness", "cli without collection"]
 
 
 def test_the_cli_status_is_the_exit_status_and_the_heap_is_left_frozen(

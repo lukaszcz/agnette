@@ -750,7 +750,7 @@ def _registered_command_overview() -> tuple[tuple[str, str], ...] | None:
     cached in the activation index when the package was installed.
     """
     try:
-        from agnette.agm.cli_dispatch import load_command_index
+        from agnette.agm.registered_commands import load_command_index
         from agnette.config.context import current_config_context
 
         context = current_config_context()
@@ -842,11 +842,6 @@ def _usage_lines(command_path: Sequence[str]) -> str | None:
         return help_page_for(command_path).partition("\n\n")[0]
     except ValueError:
         return None
-
-
-def error_clause(sentence: str) -> str:
-    """Return *sentence* as it reads after ``error: ``: uncapitalized, without its period."""
-    return f"{sentence[:1].lower()}{sentence[1:].removesuffix('.')}"
 
 
 def unknown_command_message(words: Sequence[str], package_commands: Iterable[str] = ()) -> str:

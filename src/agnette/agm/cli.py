@@ -12,6 +12,7 @@ from typer.core import TyperCommand
 
 from agnette.agm import completion, help_cache, shell_completion
 from agnette.agm.cli_dispatch import RegisteredCommandGroup, set_dry_run
+from agnette.agm.cli_errors import command_path_of, error_boundary
 from agnette.agm.cli_support.args import (
     CheckArgs,
     CloseArgs,
@@ -45,10 +46,7 @@ from agnette.agm.cli_support.args import (
     WorktreeRemoveArgs,
 )
 from agnette.agm.cli_support.execution_options import execution_option_spec
-from agnette.agm.main import completing
 from agnette.agm.parser import (
-    command_path_named_by,
-    error_clause,
     exit_with_usage_error,
     help_page_for,
     overview_page,
@@ -85,15 +83,6 @@ class _ContextWithMetadata(Protocol):
     meta: dict[str, object]
 
 
-def _command_path_from_context(ctx: typer.Context) -> list[str]:
-    names: list[str | None] = []
-    current: typer.Context | None = ctx
-    while current is not None and current.parent is not None:
-        names.append(current.info_name)
-        current = current.parent
-    return [name for name in reversed(names) if name is not None]
-
-
 def _print_command_help(command_path: Sequence[str]) -> None:
     """Print a built-in command's help page, or the overview for the empty path, as all output.
 
@@ -116,7 +105,7 @@ def _print_context_help(ctx: typer.Context, param: object, value: bool) -> None:
     del param
     if not value or ctx.resilient_parsing:
         return
-    _print_command_help(_command_path_from_context(ctx))
+    _print_command_help(command_path_of(ctx))
     raise typer.Exit()
 
 
@@ -303,7 +292,7 @@ def help(
     except ValueError:
         from agnette.agm.cli_dispatch import print_registered_command_help
 
-        print_registered_command_help(help_command or (), ctx)
+        print_registered_command_help(help_command or ())
     raise typer.Exit()
 
 
@@ -1677,82 +1666,16 @@ app.add_typer(dev_app, name="dev")
 app.add_typer(tmux_app, name="tmux")
 
 
-class _ClickError(Protocol):
-    """The parts of a Click exception AgM renders itself."""
-
-    ctx: typer.Context | None
-
-    def format_message(self) -> str: ...
-
-
-def _exit_for_click_error(error: _ClickError, *, usage: bool) -> NoReturn:
-    """Report a Click error in AgM's own shape and exit with a failure status.
-
-    Click's sentence becomes an ``error:`` line; a usage error adds the usage lines of the
-    command it was raised in and exits with that command's usage status, any other error
-    with 1. Click's option parser raises without a context, so the
-    command is then the one the command line names.
-    """
-    # Click calls a bounded integer an "int range".
-    sentence = error.format_message().replace("not a valid int range", "not a valid integer")
-    message = f"error: {error_clause(sentence)}"
-    if not usage:
-        print(message, file=sys.stderr)
-        raise SystemExit(1)
-    command_path = (
-        command_path_named_by(sys.argv[1:])
-        if error.ctx is None
-        else _command_path_from_context(error.ctx)
-    )
-    exit_with_usage_error(command_path, message)
-
-
-def _exit_for_cli_error(error: BaseException) -> None:
-    """Report a usage or environment failure as an ``error:`` line and exit, else return.
-
-    Covers what a command line or its surroundings can cause -- bad arguments, an
-    unparsable TOML file, a failed filesystem or process operation -- so that only a
-    defect in AgM itself still ends in a traceback. A usage error exits with the status of
-    its command (see :func:`~agnette.agm.parser.exit_with_usage_error`), the rest with 1.
-    """
-    from agnette.agm.cli_dispatch import is_click_error
-    from agnette.core.fs import os_error_text
-    from agnette.core.path import display_path
-    from agnette.core.toml import TomlFileError
-
-    if is_click_error(error):
-        _exit_for_click_error(cast(_ClickError, error), usage=is_click_error(error, "UsageError"))
-    if is_click_error(error, "Abort"):
-        # Click aborts when a prompt reads end of input.
-        message = "unexpected end of input" if isinstance(error.__cause__, EOFError) else "aborted"
-    elif isinstance(error, TomlFileError):
-        message = f"cannot load {display_path(error.path)}: {error}"
-    elif isinstance(error, OSError):
-        message = os_error_text(error)
-    else:
-        return
-    print(f"error: {message}", file=sys.stderr)
-    raise SystemExit(1) from None
-
-
 def main() -> None:
     """Run the CLI, exiting with the command's status.
 
-    Click runs non-standalone so its usage errors reach :func:`_exit_for_cli_error`
+    Click runs non-standalone so its usage errors reach the error boundary
     rather than Click's own renderer; the status it returns is then the exit code.
     """
     from agnette.agm.cli_support.command_tree import for_command_line
 
-    try:
+    with error_boundary():
         status = for_command_line(app, sys.argv[1:])(standalone_mode=False)
-    except (Exception, KeyboardInterrupt) as exc:
-        if isinstance(exc, KeyboardInterrupt) and completing():
-            raise
-        from agnette.agm.cli_support.agl_errors import exit_for_agl_exception
-
-        exit_for_agl_exception(exc)
-        _exit_for_cli_error(exc)
-        raise
     raise SystemExit(status if isinstance(status, int) else 0)
 
 

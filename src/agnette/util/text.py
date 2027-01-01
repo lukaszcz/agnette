@@ -56,6 +56,11 @@ def sentence_case(text: str) -> str:
     return text[:1].upper() + text[1:]
 
 
+def error_clause(sentence: str) -> str:
+    """Return *sentence* as it reads after ``error: ``: uncapitalized, without its period."""
+    return f"{sentence[:1].lower()}{sentence[1:].removesuffix('.')}"
+
+
 def counted(count: int, noun: str) -> str:
     """Spell *count* of a regular English *noun*: ``1 argument``, ``2 arguments``."""
     return f"{count} {noun}" if count == 1 else f"{count} {noun}s"

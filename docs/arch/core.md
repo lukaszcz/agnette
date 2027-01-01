@@ -38,6 +38,6 @@ Package companions run in AgM's own interpreter. `core/pyenv.py` checks Python r
 - `src/agnette/core/fs.py`, `toml.py`, `dotenv.py`, `path.py`, `parse.py` — filesystem, TOML, dotenv writing, path and string-parsing helpers; `origin.py` — where a host value was written; `record_log.py` — logs shared by processes.
 - `src/agnette/core/http.py`, `pyenv.py` — HTTP transport; interpreter requirements.
 - `src/agnette/core/dry_run.py`, `log.py` — dry-run state and output; trace-log files.
-- `src/agnette/core/std_streams.py`, `dataclass_code.py`, `heap.py` — standard streams and startup policies; `cache.py`, `code_fingerprint.py` — the disposable cache directory, and the identity of the code whose results it holds; `terminal.py` — the help width.
+- `src/agnette/core/std_streams.py`, `dataclass_code.py`, `lazy_dataclasses.py`, `deferred_modules.py`, `heap.py` — standard streams and startup policies, cheap dataclass definitions and deferred library modules among them; `cache.py`, `code_fingerprint.py` — the disposable cache directory, and the identity of the code whose results it holds; `terminal.py` — the help width.
 - `src/agnette/__init__.py` — lifts Python's int digit limit process-wide, since AgL ints are unbounded.
-- `src/agnette/util/` — the pure helpers: graph algorithms, Unicode text rules, the AgL identifier grammar, interpolation, shell quote scanning, scoped context variables, and the pinned decimal context.
+- `src/agnette/util/` — the pure helpers: graph algorithms, Unicode text rules, the AgL identifier grammar, interpolation, shell quote scanning, scoped context variables, dataclass reflection, and the pinned decimal context.

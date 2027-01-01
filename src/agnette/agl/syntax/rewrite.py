@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import Field, fields, is_dataclass, replace
+from dataclasses import is_dataclass, replace
 from typing import TYPE_CHECKING, TypeGuard, cast
+
+from agnette.util.reflection import field_names
 
 if TYPE_CHECKING:
     from _typeshed import DataclassInstance
@@ -26,8 +28,7 @@ def rewrite_children(
     if not _is_dataclass_instance(node):
         return node
     changes: dict[str, object] = {}
-    for spec in cast(tuple[Field[object], ...], fields(node)):
-        name = spec.name
+    for name in field_names(node):
         old = cast(object, getattr(node, name))
         new = (
             rewrite_id(cast(int, old))

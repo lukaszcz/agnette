@@ -6,7 +6,6 @@ import json
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-import click
 import pytest
 import semver
 from click.testing import CliRunner, Result
@@ -14,6 +13,7 @@ from typer.main import get_command
 
 import agnette.agm.cli as cli
 import agnette.agm.cli_dispatch as dispatch
+import agnette.agm.registered_commands as registered
 from agnette.agm.cli_support.args import ExecArgs
 from agnette.packages.activation import (
     ActivationIndex,
@@ -24,6 +24,7 @@ from agnette.packages.activation import (
 from agnette.packages.layout import MODULE_TREE_DIRNAME
 from agnette.packages.record import write_record
 from agnette.packages.store import global_store
+from tests._agm_helpers import invoke_executable
 from tests._exec_helpers import ORIGIN_TAG, put_replying_agent_on_path
 from tests._help_helpers import assert_lists_engine_settings
 from tests._package_helpers import install_directory, write_installed_package
@@ -51,12 +52,11 @@ def registered_help(
         program_command_for,
     )
 
-    return dispatch.registered_command_help(
+    return registered.registered_command_help(
         path_name,
         registration,
         program=program,
         command=program_command_for(program, REGISTERED_RESERVED_FLAGS),
-        run_options=dispatch.registered_run_options(click.Context(get_command(cli.app))),
     )
 
 
@@ -85,14 +85,14 @@ def test_group_help_keeps_the_indented_blocks_of_its_doc() -> None:
         "tools lint": CommandRegistration("tools", "tools/lint::main"),
     }
 
-    text = dispatch.registered_group_help("tools", commands)
+    text = registered.registered_group_help("tools", commands)
 
     assert text is not None
     assert "  Examples:\n    agm tools lint\n" in text
 
 
 def test_registered_command_resolution_prefers_the_longest_path() -> None:
-    from agnette.agm.cli_dispatch import resolve_registered_command
+    from agnette.agm.registered_commands import resolve_registered_command
 
     commands = {
         "tools": CommandRegistration("tools", "tools/review::main"),
@@ -107,7 +107,7 @@ def test_registered_command_resolution_prefers_the_longest_path() -> None:
 
 
 def test_registered_command_resolution_tries_shorter_paths_after_a_longer_miss() -> None:
-    from agnette.agm.cli_dispatch import resolve_registered_command
+    from agnette.agm.registered_commands import resolve_registered_command
 
     commands = {
         "tools": CommandRegistration("tools", "tools/review::main"),
@@ -122,7 +122,7 @@ def test_registered_command_resolution_tries_shorter_paths_after_a_longer_miss()
 
 
 def test_command_index_loader_reads_the_active_index(tmp_path: Path) -> None:
-    from agnette.agm.cli_dispatch import load_command_index
+    from agnette.agm.registered_commands import load_command_index
 
     home = tmp_path / "home"
     assert load_command_index(home=home, proj_dir=None, cwd=tmp_path).commands == {}
@@ -148,7 +148,7 @@ def test_command_index_loader_uses_project_selected_package_commands(tmp_path: P
         '[packages]\ntools = "2.0.0"\n', encoding="utf-8"
     )
 
-    index = dispatch.load_command_index(home=home, proj_dir=project, cwd=project)
+    index = registered.load_command_index(home=home, proj_dir=project, cwd=project)
 
     assert index.commands == {"new": CommandRegistration("tools", "tools/main::main")}
 
@@ -839,15 +839,16 @@ def test_registered_command_help_degrades_when_the_index_is_unreadable(tmp_path:
     ],
 )
 def test_an_unknown_command_suggests_built_in_and_registered_ones(
-    tmp_path: Path, argv: list[str], suggested: str
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, argv: list[str], suggested: str
 ) -> None:
     home = tmp_path / "home"
+    monkeypatch.setenv("HOME", str(home))
     commands = {"lint": "tools/main::main", "tools check": "tools/main::main"}
     write_installed_package(home, "tools", commands=commands)
 
-    result = invoke(CliRunner(), argv, env={"HOME": str(home)})
+    result = invoke_executable(*argv)
 
-    assert result.exit_code == (1 if argv[0] == "help" else 2)
+    assert result.exit_code == 1
     assert f"'{' '.join(argv[argv[0] == 'help' :])}'" in result.stderr
     assert f"did you mean {suggested}" in result.stderr
 
@@ -1174,7 +1175,7 @@ def test_editing_an_editable_packages_source_command_path_takes_effect_without_r
     install_directory(source, home=home, env={}, editable=True)
     monkeypatch.setenv("HOME", str(home))
 
-    before = invoke(CliRunner(), ["tools", "review", "--level", "set"])
+    before = invoke_executable("tools", "review", "--level", "set")
     assert before.exit_code == 0
 
     module.write_text(
@@ -1183,8 +1184,8 @@ def test_editing_an_editable_packages_source_command_path_takes_effect_without_r
         encoding="utf-8",
     )
 
-    after_old_path = invoke(CliRunner(), ["tools", "review", "--level", "set"])
-    after_new_path = invoke(CliRunner(), ["tools", "inspect", "--level", "set"])
+    after_old_path = invoke_executable("tools", "review", "--level", "set")
+    after_new_path = invoke_executable("tools", "inspect", "--level", "set")
 
     assert after_old_path.exit_code != 0
     assert after_new_path.exit_code == 0
@@ -1533,8 +1534,8 @@ def test_exec_rejects_invalid_active_package_selection(tmp_path: Path) -> None:
 
 def _dispatch_from_the_current_index(monkeypatch: pytest.MonkeyPatch, home: Path) -> None:
     """Make later dispatch see the command index as it stands now, as if read before an edit."""
-    index = dispatch.load_command_index(home=home, proj_dir=None, cwd=Path.cwd())
-    monkeypatch.setattr(dispatch, "load_command_index", lambda **_: index)
+    index = registered.load_command_index(home=home, proj_dir=None, cwd=Path.cwd())
+    monkeypatch.setattr(registered, "load_command_index", lambda **_: index)
 
 
 _REVIEW_PROGRAMS = 'program def main() -> unit = print "main"\nprogram def other() -> unit = ()\n'
@@ -1689,7 +1690,7 @@ def _help_with_index(
 ) -> Result:
     """Render ``agm tools run --help`` as dispatched from an index holding *registration*."""
     index = ActivationIndex(commands={"tools run": registration})
-    monkeypatch.setattr(dispatch, "load_command_index", lambda **_: index)
+    monkeypatch.setattr(registered, "load_command_index", lambda **_: index)
     if cwd is not None:
         monkeypatch.chdir(cwd)
     return invoke(CliRunner(), ["tools", "run", "--help"])

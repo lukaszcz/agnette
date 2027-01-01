@@ -8,13 +8,13 @@ import shutil
 import subprocess
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
 
-import agnette.agm.cli
+import agnette.agm.registered_commands
 from agnette.agm.main import main
 from agnette.config.context import invalidate_context_cache
 from agnette.packages.install import install_directory_with_plan
@@ -58,7 +58,11 @@ class Agm:
     def kept(self, *argv: str) -> tuple[object, str, str] | None:
         """The result of ``agm`` *argv* if it needs no command line interface, else ``None``."""
         with self.monkeypatch.context() as patch:
-            patch.setattr(agnette.agm.cli, "main", lambda: sys.exit("not kept"))
+            patch.setattr(
+                agnette.agm.registered_commands,
+                "run_registered_command",
+                lambda _args: sys.exit("not kept"),
+            )
             result = self(*argv)
         return None if result[0] == "not kept" else result
 
@@ -458,14 +462,14 @@ def test_a_cache_that_cannot_be_written_does_not_disturb_help(agm: Agm, tmp_path
 def test_a_page_whose_source_changes_while_it_is_rendered_is_not_kept(
     agm: Agm, source: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    command_main = agnette.agm.cli.main
+    run_command = agnette.agm.registered_commands.run_registered_command
 
-    def edited_meanwhile() -> None:
+    def edited_meanwhile(args: Sequence[str]) -> bool:
         _edit_program(source, agm.home)
-        command_main()
+        return run_command(args)
 
     with monkeypatch.context() as patch:
-        patch.setattr(agnette.agm.cli, "main", edited_meanwhile)
+        patch.setattr(agnette.agm.registered_commands, "run_registered_command", edited_meanwhile)
         agm("tools", "greet", "-h")
 
     assert agm.kept("tools", "greet", "-h") is None

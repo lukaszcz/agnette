@@ -15,8 +15,6 @@ from enum import StrEnum
 from types import MappingProxyType
 from typing import ClassVar, TypeAlias, cast
 
-from agnette.agent.runner import parse_command
-
 __all__ = [
     "AgentClaude",
     "AgentCodex",
@@ -80,6 +78,8 @@ class AgentCommand:
         exactly as for configured runner commands.
         """
         del permission_mode
+        from agnette.agent.runner import parse_command
+
         return parse_command(self.command, kind="agent")
 
     def interactive_argv(

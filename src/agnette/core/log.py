@@ -24,7 +24,7 @@ def default_trace_dir() -> Path:
     return (root if root is not None else cwd) / TRACE_DIR
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class TraceDecision:
     """A run's initial trace-logging decision.
 

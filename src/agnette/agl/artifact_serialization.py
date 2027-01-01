@@ -5,7 +5,6 @@ from __future__ import annotations
 import io
 import pickle
 import sys
-from dataclasses import is_dataclass
 from decimal import Decimal
 from enum import Enum
 from pathlib import Path
@@ -58,6 +57,11 @@ _SCALARS: dict[tuple[str, str], type[object]] = {
 }
 
 
+def _is_dataclass(value: object) -> bool:
+    """:func:`dataclasses.is_dataclass`, leaving pending methods of the class pending."""
+    return hasattr(value, "__dataclass_params__")
+
+
 class _RejectedClass(pickle.UnpicklingError):
     """An artifact named a class that is not compiler data."""
 
@@ -97,7 +101,7 @@ class _Reader(pickle.Unpickler):
             (module, name) in _TABLE_CLASSES
             or (
                 (module.startswith(_DATA_MODULES) or module in _DATA_LEAVES)
-                and (is_dataclass(value) or issubclass(cast(type[object], value), Enum))
+                and (_is_dataclass(value) or issubclass(cast(type[object], value), Enum))
             )
         ):
             return value

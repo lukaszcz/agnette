@@ -6,7 +6,7 @@ AgM's entry point is a Typer application that defines the command tree, parses a
 
 `src/agnette/agm/commands/` mirrors the command tree (`agm pkg check` → `commands/pkg/check.py`), while the Typer wiring stays in `cli.py`. Startup time matters, so handlers are imported at dispatch, and resolving a built-in command never loads the package command index or the AgL pipeline.
 
-When no built-in command matches, a lazy fallback resolves the longest registered package command path and runs its program through the same host as `agm exec` ([packages.md](packages.md)).
+A first word that names no built-in command is looked up among the registered package commands. The longest matching path runs its program through the same host as `agm exec` ([packages.md](packages.md)), on a command line built with Click alone: a package command never loads Typer or the built-in tree. The Typer root group hands whatever else reaches a registered command to the same code. Library modules that most runs import but never use are loaded at first use (`core/deferred_modules.py`).
 
 ## Argument Handling
 
@@ -18,7 +18,7 @@ When no built-in command matches, a lazy fallback resolves the longest registere
 
 ## Error Reporting
 
-`cli.main` is the one error boundary: usage errors, AgL failures, malformed config files, and operating-system errors each become a formatted message. Anything else is a defect and keeps its traceback.
+`cli_errors.error_boundary` is the one error boundary: usage errors, AgL failures, malformed config files, and operating-system errors each become a formatted message. Anything else is a defect and keeps its traceback.
 
 ## Help and Completion
 
@@ -28,7 +28,7 @@ Printed help is kept in the disposable cache with everything it derives from, an
 
 ## Code Entry Points
 
-- `src/agnette/agm/main.py` — executable entry point; `cli.py` — Typer apps, global flags, dispatch, error boundary; `cli_dispatch.py` — registered-command fallback; `help_cache.py` — kept help pages, and `cli_support/help_pages.py` — what the help of registered commands derives from.
+- `src/agnette/agm/main.py` — executable entry point; `registered_commands.py` — package commands: lookup, help, running; `cli.py` — Typer apps, global flags, dispatch; `cli_dispatch.py` — Typer's root group; `cli_errors.py` — error boundary; `help_cache.py` — kept help pages, and `cli_support/help_pages.py` — what the help of registered commands derives from.
 - `src/agnette/agm/parser.py` — help texts and usage errors; `completion.py` — dynamic completions; `shell_completion.py` — per-shell protocols; `src/agnette/command_catalog.py` — command-path shape and reserved names.
 - `src/agnette/agm/commands/` — implementations. `commands/exec_program.py` is the shared host for file, installed-reference, and registered AgL programs; `check.py`, `test.py`, `repl.py` host the other AgL commands; `commands/dev/` holds development and editor tooling.
 - `src/agnette/agm/cli_support/` — argument containers (`args.py`), lazy command tree (`command_tree.py`), `exec` target and module roots (`exec_target.py`, `exec_roots.py`), program discovery and its Click command (`program_discovery.py`, `program_options.py`), engine seeds (`engine_seeds.py`), agents for tests (`real_agents.py`), `pkg` store selection (`pkg_store.py`), warning policy (`warning_levels.py`), shared run options (`execution_options.py`), error rendering (`agl_errors.py`).

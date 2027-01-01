@@ -34,6 +34,15 @@ def is_portable_relative_path(value: str) -> bool:
     )
 
 
+def lies_in(path: Path, directory: Path) -> bool:
+    """Whether *path* is *directory* or below it, as both are spelled.
+
+    Unlike ``Path.is_relative_to`` it builds no parents, which matters per loaded module.
+    """
+    parts = directory.parts
+    return path.parts[: len(parts)] == parts
+
+
 def display_path(path: Path, *, cwd: Path | None = None) -> str:
     """Return a user-facing string for *path*.
 

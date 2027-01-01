@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from agnette.agl.modules.ids import ModuleId
-from agnette.core.path import expand_home
+from agnette.core.path import expand_home, lies_in
 from agnette.packages.layout import MODULE_TREE_DIRNAME
 from agnette.packages.model import (
     STD_PACKAGE_NAME,
@@ -37,10 +37,11 @@ class RootSet:
     inline code); ``None`` when it is absent or the entry is a package's file.
 
     All paths stored here are absolute and canonical (``Path.resolve()``
-    applied).  The set is unordered by design — an AgL module id must resolve
-    to *at most one* file across every loose root and mount (ambiguity is an
-    error).  Use :meth:`sorted_roots` for deterministic output in diagnostics
-    and :meth:`module_trees` for the mounts a resolution consults.
+    applied), and so must be every path asked about.  The set is unordered by
+    design — an AgL module id must resolve to *at most one* file across every
+    loose root and mount (ambiguity is an error).  Use :meth:`sorted_roots` for
+    deterministic output in diagnostics and :meth:`module_trees` for the mounts
+    a resolution consults.
 
     A module's *origin* is installed or local. A file in a tree of an
     installed package (:attr:`PackageInfo.installed`) is installed, as is a file
@@ -137,7 +138,7 @@ class RootSet:
         if len(segments) > 1:
             for tree in self.module_trees(segments[0]):
                 file = tree.file_for(segments[1:])
-                if file is not None and file.resolve() == path:
+                if file is not None and (file == path or file.resolve() == path):
                     return tree.root
         relative = module_id.relpath().replace("/", os.sep)
         return next(
@@ -150,7 +151,7 @@ class RootSet:
         if package is not None:
             return package.root
         return next(
-            (root for root in self.stdlib_roots if path.resolve().is_relative_to(root)),
+            (root for root in self.stdlib_roots if lies_in(path, root)),
             path.parent,
         )
 
@@ -167,8 +168,7 @@ class RootSet:
 
     def is_standard_library_path(self, path: Path) -> bool:
         """Return whether *path* belongs to a host-selected standard-library root."""
-        canonical_path = path.resolve()
-        return any(canonical_path.is_relative_to(stdlib_root) for stdlib_root in self.stdlib_roots)
+        return any(lies_in(path, stdlib_root) for stdlib_root in self.stdlib_roots)
 
 
 def _tree_root(tree: ModuleTree) -> Path:

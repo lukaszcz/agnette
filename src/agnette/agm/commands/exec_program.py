@@ -262,11 +262,11 @@ def _package_entry_segments(entry_path: Path | None, roots: RootSet) -> tuple[st
     """
     if entry_path is None:
         return None
-    module_id = roots.package_module_id_for(entry_path)
+    module_id = roots.package_module_id_for(entry_path.resolve())
     return None if module_id is None else module_id.segments
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class _PackageProgramRoute:
     """One program's owning package, if any, plus its registered command paths.
 

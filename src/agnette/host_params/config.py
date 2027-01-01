@@ -79,7 +79,7 @@ __all__ = [
 ]
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class ParamValueTiers:
     """Supplied/program-route values (``upper``) above declaration-route values (``lower``).
 

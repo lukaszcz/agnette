@@ -9,6 +9,7 @@ import queue
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from collections.abc import Callable, Iterator, Sequence
@@ -16,7 +17,6 @@ from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
-from tempfile import TemporaryFile
 from types import FrameType
 from typing import IO, NoReturn, TextIO, cast
 
@@ -629,7 +629,7 @@ def _start_process_with_readers(
     stdout_file: IO[bytes] | None = None
     try:
         if stdout_to_file:
-            stdout_file = TemporaryFile()
+            stdout_file = tempfile.TemporaryFile()
         stdout_target: IO[bytes] | int | None = stdout_file
         if stdout_target is None and capture_output:
             stdout_target = subprocess.PIPE

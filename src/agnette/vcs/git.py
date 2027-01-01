@@ -21,7 +21,7 @@ from agnette.core.process import (
 from agnette.vcs.checkout import UnusualCheckout, read_checkout
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class WorktreeInfo:
     path: Path
     branch: str | None

@@ -602,7 +602,7 @@ class _SharedInstance:
     build: IrDirectCall
 
 
-@dataclass
+@dataclass(slots=True)
 class _FreeUses:
     """An expression's free bindings, evidence reads and exits targeting enclosing code."""
 
@@ -612,7 +612,7 @@ class _FreeUses:
     loop_exit: Break | Continue | None = None
 
 
-@dataclass
+@dataclass(slots=True)
 class _ModuleAllocation:
     """The symbol and function id cursors of one module's own allocation namespace.
 
@@ -626,7 +626,7 @@ class _ModuleAllocation:
     next_fn: int
 
 
-@dataclass
+@dataclass(slots=True)
 class _LinkState:
     """The tables and id cursors one link accumulates over the modules it lowers.
 

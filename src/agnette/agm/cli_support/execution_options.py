@@ -62,6 +62,15 @@ def execution_option_spec(name: str) -> ExecutionOptionSpec:
     return _SPEC_BY_NAME[name]
 
 
+def execution_options() -> tuple[click.Option, ...]:
+    """Return ``agm exec``'s run-time options as a registered command, built by Click, has them."""
+    echo, depth = (execution_option_spec(name).declarations for name in ("echo", "max_call_depth"))
+    return (
+        click.Option(echo, default=None),
+        click.Option(depth, type=click.IntRange(min=1)),
+    )
+
+
 def execution_option_flags() -> frozenset[str]:
     return frozenset(
         flag

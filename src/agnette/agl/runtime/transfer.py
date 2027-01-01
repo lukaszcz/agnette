@@ -44,8 +44,8 @@ companion's responsibility, as with any companion return value.
 from __future__ import annotations
 
 import io
+import os
 import pickle
-import secrets
 from collections.abc import Callable, Iterator, Mapping
 from decimal import Decimal
 from typing import cast
@@ -435,7 +435,7 @@ class ImageTransfer:
     __slots__ = ("_token",)
 
     def __init__(self) -> None:
-        self._token = secrets.token_bytes(_TOKEN_SIZE)
+        self._token = os.urandom(_TOKEN_SIZE)
 
     def dumps(self, obj: object) -> bytes:
         """Serialize a boundary value or an :class:`AglException` carrier.

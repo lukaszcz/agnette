@@ -55,7 +55,7 @@ class EngineKeyConsumer(Enum):
     HOST_CONSUMED = "host_consumed"
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class EngineKeySpec:
     """One engine key: its shape, host default, and relations.
 

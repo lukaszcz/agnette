@@ -52,7 +52,6 @@ from agnette.packages.development import containing_development_package
 from agnette.packages.manifest import ManifestError
 from agnette.packages.model import is_std_package_name
 from agnette.packages.python_deps import (
-    module_python_requirements,
     overlay_for,
     python_requirement_failure,
 )
@@ -171,7 +170,7 @@ def _unmet_requirements(file: Path, roots: "RootSet", context: ConfigContext) ->
         )
     ]
     overlay = overlay_for(package)
-    for test, specs in module_python_requirements(package, test_module=tree.tests):
+    for test, specs in package.manifest.required_python(tree.tests):
         failure = python_requirement_failure(package, specs, test=test, overlay=overlay)
         if failure is not None:
             messages.append(failure)

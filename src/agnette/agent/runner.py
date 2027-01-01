@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import os
 import shlex
+import tempfile
 import time
 from collections import ChainMap
 from collections.abc import Callable, MutableMapping
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
-from tempfile import NamedTemporaryFile
 
 from agnette.agent.transport import AgentTransportFailureCause, stderr_tail
 from agnette.core.process import CapturedOutput, ProcessCaptureResult, run_capture_result
@@ -372,7 +372,9 @@ def prepare_rendered_prompt_run(
     """
     child_env = env
     if delivery is PromptDelivery.FILE:
-        with NamedTemporaryFile("w", encoding="utf-8", delete=False, suffix=".md") as handle:
+        with tempfile.NamedTemporaryFile(
+            "w", encoding="utf-8", delete=False, suffix=".md"
+        ) as handle:
             handle.write(rendered_prompt)
             effective_file = Path(handle.name)
         temp_files.append(effective_file)

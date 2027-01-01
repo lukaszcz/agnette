@@ -13,11 +13,11 @@ from __future__ import annotations
 
 import hashlib
 import os
+import tempfile
 import threading
 import time
 from contextlib import suppress
 from pathlib import Path
-from tempfile import NamedTemporaryFile
 
 from agnette.core.cache import agm_cache_dir
 from agnette.core.code_fingerprint import code_fingerprint
@@ -68,7 +68,7 @@ def write_payload(entry: Path, identity: bytes, payload: bytes) -> None:
     temporary: Path | None = None
     try:
         entry.parent.mkdir(parents=True, exist_ok=True)
-        with NamedTemporaryFile(dir=entry.parent, delete=False) as output:
+        with tempfile.NamedTemporaryFile(dir=entry.parent, delete=False) as output:
             temporary = Path(output.name)
             output.write(identity + hashlib.sha256(payload).digest() + payload)
         temporary.replace(entry)

@@ -23,7 +23,6 @@ from typing import TYPE_CHECKING
 from agnette.agl.warning_policy import WarningPolicy
 from agnette.agl.warnings import WarningLevel, warning_level_setting
 from agnette.agm.cli_support.agl_errors import exit_for_config_key_error, general_config_or_exit
-from agnette.agm.parser import exit_with_usage_error
 from agnette.config.context import current_config_context
 from agnette.config.general import (
     ConfigKeyError,
@@ -89,6 +88,8 @@ def command_warning_policy(
     try:
         return resolve_warning_policy(config.merged, flags)
     except WarningFlagError as exc:
+        from agnette.agm.parser import exit_with_usage_error
+
         exit_with_usage_error(command_path, f"error: {exc}")
     except ConfigKeyError as exc:
         exit_for_config_key_error(config.locate(exc))
@@ -99,6 +100,8 @@ def flag_warning_policy(command_path: Sequence[str], flags: Iterable[str]) -> Wa
     try:
         return WarningPolicy(parse_warning_flags(flags))
     except WarningFlagError as exc:
+        from agnette.agm.parser import exit_with_usage_error
+
         exit_with_usage_error(command_path, f"error: {exc}")
 
 

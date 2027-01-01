@@ -1,12 +1,14 @@
-"""URL parsing, rendering, joining, and percent-/query-encoding for ``std/url``."""
+"""URL parsing, rendering, joining, and percent-/query-encoding for ``std/url``.
+
+Every program loads this module, but few handle URLs: what only its functions need is imported
+and compiled there.
+"""
 
 from __future__ import annotations
 
-import ipaddress
 import re
 import string
 from typing import NoReturn
-from urllib.parse import parse_qsl, quote, unquote, urlencode, urlsplit
 
 from agl import array, nominals, option, option_none, option_some
 
@@ -19,16 +21,16 @@ UrlParseError = nominals.std.url.UrlParseError
 
 # ASCII control characters (including DEL) and space: ``urlsplit`` silently
 # strips some of these from its input, so they are rejected up front instead.
-_CONTROL_OR_SPACE_RE = re.compile(r"[\x00-\x20\x7f]")
+_CONTROL_OR_SPACE_RE = r"[\x00-\x20\x7f]"
 # A ``%`` not followed by two hex digits.
-_MALFORMED_PERCENT_RE = re.compile(r"%(?![0-9A-Fa-f]{2})")
-_HEX_PAIR_RE = re.compile(r"[0-9A-Fa-f]{2}")
+_MALFORMED_PERCENT_RE = r"%(?![0-9A-Fa-f]{2})"
+_HEX_PAIR_RE = r"[0-9A-Fa-f]{2}"
 # RFC 3986 reg-name: unreserved / pct-encoded / sub-delims.
-_REG_NAME_RE = re.compile(r"(?:[A-Za-z0-9\-._~!$&'()*+,;=]|%[0-9A-Fa-f]{2})+\Z")
+_REG_NAME_RE = r"(?:[A-Za-z0-9\-._~!$&'()*+,;=]|%[0-9A-Fa-f]{2})+\Z"
 # RFC 6874 ZoneID: 1*( unreserved / pct-encoded ), after its "%25" introducer.
-_ZONE_ID_RE = re.compile(r"(?:[A-Za-z0-9\-._~]|%[0-9A-Fa-f]{2})+\Z")
+_ZONE_ID_RE = r"(?:[A-Za-z0-9\-._~]|%[0-9A-Fa-f]{2})+\Z"
 # A complete percent-encoded octet, whose hexadecimal case is not host-name case.
-_PERCENT_ENCODED_OCTET_RE = re.compile(r"%[0-9A-Fa-f]{2}")
+_PERCENT_ENCODED_OCTET_RE = r"%[0-9A-Fa-f]{2}"
 
 _UNRESERVED = string.ascii_letters + string.digits + "-._~"
 _SUB_DELIMS = "!$&'()*+,;="
@@ -37,9 +39,9 @@ _PATH_SAFE = _PCHAR_SAFE + "/"
 _FRAGMENT_SAFE = _PATH_SAFE + "?"
 
 # A URI-reference's optional scheme, up to and including its ":".
-_SCHEME_RE = re.compile(r"[A-Za-z][A-Za-z0-9+.\-]*:")
+_SCHEME_RE = r"[A-Za-z][A-Za-z0-9+.\-]*:"
 # RFC 3986 scheme, canonical (lowercase) form only.
-_LOWERCASE_SCHEME_RE = re.compile(r"[a-z][a-z0-9+.\-]*\Z")
+_LOWERCASE_SCHEME_RE = r"[a-z][a-z0-9+.\-]*\Z"
 
 
 def _parse_error(raw: str, reason: str, action: str = "parse URL") -> NoReturn:
@@ -72,27 +74,31 @@ def _validate_host(host: str) -> None:
     percent-encoding (a percent-encoded octet must decode as UTF-8).
     """
     if ":" in host:
+        import ipaddress
+
         try:
             ipaddress.ip_address(host)
         except ValueError as exc:
             raise ValueError(f"invalid host {host!r}") from exc
         _, sep, zone = host.partition("%")
-        if sep and not (zone.startswith("25") and _ZONE_ID_RE.fullmatch(zone[2:])):
+        if sep and not (zone.startswith("25") and re.fullmatch(_ZONE_ID_RE, zone[2:])):
             raise ValueError(f"invalid zone id in host {host!r}")
         case_insensitive_part = host.partition("%25")[0]
     else:
-        if not _REG_NAME_RE.fullmatch(host):
+        if not re.fullmatch(_REG_NAME_RE, host):
             raise ValueError(f"invalid host {host!r}")
         _require_valid_percent_encoding(host)
-        case_insensitive_part = _PERCENT_ENCODED_OCTET_RE.sub("", host)
+        case_insensitive_part = re.sub(_PERCENT_ENCODED_OCTET_RE, "", host)
     if case_insensitive_part != case_insensitive_part.lower():
         raise ValueError(f"host {host!r} is not in lowercase")
 
 
 def _require_valid_percent_encoding(component: str) -> None:
     """Raise ``ValueError`` on a malformed ``%`` escape or invalid UTF-8 in *component*."""
-    if _MALFORMED_PERCENT_RE.search(component):
+    if re.search(_MALFORMED_PERCENT_RE, component):
         raise ValueError("malformed percent-encoding")
+    from urllib.parse import unquote
+
     try:
         unquote(component, errors="strict")
     except UnicodeDecodeError as exc:
@@ -101,13 +107,17 @@ def _require_valid_percent_encoding(component: str) -> None:
 
 def _decode_pairs(query: str) -> list[tuple[str, str]]:
     """Decode a query string into key/value pairs; see :func:`_require_valid_percent_encoding`."""
+    from urllib.parse import parse_qsl
+
     _require_valid_percent_encoding(query)
     return parse_qsl(query, keep_blank_values=True, errors="strict")
 
 
 def parse(value: str) -> object:
     """Parse *value* into its components; see ``url.agl`` for the exact rules."""
-    if _CONTROL_OR_SPACE_RE.search(value):
+    from urllib.parse import urlsplit
+
+    if re.search(_CONTROL_OR_SPACE_RE, value):
         _parse_error(
             value, "contains a control character or space; percent-encode it (a space is %20)"
         )
@@ -155,11 +165,13 @@ def parse(value: str) -> object:
 
 def _quote_component(value: str, safe: str) -> str:
     """Percent-encode *value* outside *safe*, keeping any existing ``%XX`` escape intact."""
+    from urllib.parse import quote
+
     pieces: list[str] = []
     index, length = 0, len(value)
     while index < length:
         char = value[index]
-        if char == "%" and _HEX_PAIR_RE.match(value, index + 1):
+        if char == "%" and re.match(_HEX_PAIR_RE, value[index + 1 :]):
             pieces.append(value[index : index + 3])
             index += 3
         elif char in safe:
@@ -180,7 +192,9 @@ def render(self: object) -> str:
     emitting text that would not itself parse or would parse back to a
     different record.
     """
-    if not _LOWERCASE_SCHEME_RE.fullmatch(self.scheme):
+    from urllib.parse import urlencode
+
+    if not re.fullmatch(_LOWERCASE_SCHEME_RE, self.scheme):
         _parse_error(
             self.scheme, "expected a lowercase scheme such as 'https'", "render a URL with scheme"
         )
@@ -222,7 +236,7 @@ def _split_reference(value: str) -> tuple[str | None, str | None, str, str | Non
     rest, sep, query_part = rest.partition("?")
     query = query_part if sep else None
     scheme = None
-    match = _SCHEME_RE.match(rest)
+    match = re.match(_SCHEME_RE, rest)
     if match is not None:
         scheme = match.group(0)[:-1]
         rest = rest[match.end() :]
@@ -295,7 +309,7 @@ def _recompose(
 
 def _validate_reference(reference: str) -> None:
     """Raise ``UrlParseError(raw=reference)`` on the same textual defects ``parse`` rejects."""
-    if _CONTROL_OR_SPACE_RE.search(reference):
+    if re.search(_CONTROL_OR_SPACE_RE, reference):
         _parse_error(
             reference,
             "contains a control character or space; percent-encode it (a space is %20)",
@@ -347,6 +361,8 @@ def join(base: str, reference: str) -> str:
 
 def encode(value: str) -> str:
     """Percent-encode every reserved character in *value*."""
+    from urllib.parse import quote
+
     return quote(value, safe="")
 
 
@@ -355,6 +371,8 @@ def decode(value: str) -> str:
 
     Raises ``UrlParseError(raw=value)`` on a malformed escape or invalid UTF-8.
     """
+    from urllib.parse import unquote
+
     try:
         _require_valid_percent_encoding(value)
     except ValueError as exc:
@@ -364,6 +382,8 @@ def decode(value: str) -> str:
 
 def encode_query(fields: object) -> str:
     """Render ordered *fields* as a form-encoded query string."""
+    from urllib.parse import urlencode
+
     return urlencode(_pairs(fields))
 
 

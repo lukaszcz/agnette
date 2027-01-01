@@ -325,18 +325,40 @@ def test_a_home_pin_brings_a_global_package_into_a_global_sync() -> None:
     assert _PIN_REPAIR not in result.diagnostics[0].message
 
 
+def _make_stale(overlay: Path, interpreter: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Give *overlay* and the interpreter different versions of one distribution."""
+    write_distribution(interpreter, "agm-test-absent-distribution", "2.0")
+    monkeypatch.syspath_prepend(interpreter)
+    write_distribution(overlay, "agm-test-absent-distribution", "1.0")
+
+
 def test_a_stale_project_overlay_fails_the_check_and_stays_off_sys_path(
     project_package: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    interpreter = tmp_path / "interpreter"
-    write_distribution(interpreter, "agm-test-absent-distribution", "2.0")
-    monkeypatch.syspath_prepend(interpreter)
-    write_distribution(project_package, "agm-test-absent-distribution", "1.0")
+    _make_stale(project_package, tmp_path / "interpreter", monkeypatch)
     before = list(sys.path)
 
     result = _run_project_package(project_package)
 
     _assert_requirement_diagnostic(result, repair=_SYNC_PROJECT)
+    assert sys.path == before
+
+
+def test_a_project_package_without_requirements_runs_beside_a_stale_overlay(
+    project_package: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _make_stale(project_package, tmp_path / "interpreter", monkeypatch)
+    manifest = _project_tree(project_package) / "package.toml"
+    manifest.write_text(
+        f'[package]\nname = "python_requirement"\nversion = "{_package().manifest.version}"\n',
+        encoding="utf-8",
+    )
+    before = list(sys.path)
+
+    result = _run_project_package(project_package)
+
+    assert result.ok, result.diagnostics
+    assert result.bindings["r"] == IntValue(42)
     assert sys.path == before
 
 

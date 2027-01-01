@@ -159,6 +159,7 @@ from agnette.agl.ir.program import (
     IrFunctionBody,
     NominalDescriptor,
     ValueDescriptors,
+    installed_function,
     nominal_conforms,
 )
 from agnette.agl.ir.static_keys import FunctionParamKey, FunctionParamSlot, StaticBindingKey
@@ -1721,20 +1722,14 @@ class IrInterpreter:
         """
         for module in self._program.modules.values():
             for node in module.initializers:
-                match node:
-                    case IrBind(
-                        symbol=sym,
-                        value=IrMakeClosure(function_id=fn_id, captures=()) as closure_node,
-                    ):
-                        if self._program.functions[fn_id].function_symbol != sym:
-                            continue
-                        value = self._eval(closure_node)
-                        self._frames[0][sym] = value
-                        self.module_completed_initializer_indices.setdefault(
-                            module.module_id, set()
-                        ).add(self._initializer_indices[id(node)])
-                    case _:
-                        continue
+                function_id = installed_function(self._program, node)
+                if function_id is None:
+                    continue
+                symbol = self._program.functions[function_id].function_symbol
+                self._frames[0][symbol] = IrClosureValue(function_id=function_id, captures=())
+                self.module_completed_initializer_indices.setdefault(module.module_id, set()).add(
+                    self._initializer_indices[id(node)]
+                )
 
     def _recursion_error(self, message: str | None = None) -> AglRaise:
         """Build the catchable AgL ``RecursionError`` for an exceeded call depth.

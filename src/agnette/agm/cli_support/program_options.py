@@ -51,6 +51,7 @@ end-of-options marker visible to it across Click's own parse.
 
 from __future__ import annotations
 
+import inspect
 import os
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
@@ -76,7 +77,6 @@ from agnette.agm.cli_support.execution_options import (
     execution_option_flags,
     write_execution_options,
 )
-from agnette.agm.parser import error_clause
 from agnette.core.origin import UNNAMED_ARGUMENT, HostValue, ValueOrigin
 from agnette.host_params.projection import (
     ProjectedOption,
@@ -89,7 +89,7 @@ from agnette.host_params.projection import (
     token_raw_value,
 )
 from agnette.host_params.surface import ParamSurface, ParamSurfaceEntry, build_param_surface
-from agnette.util.text import keep_indented_paragraphs
+from agnette.util.text import error_clause, keep_indented_paragraphs
 
 __all__ = [
     "DuplicateOptionFlagError",
@@ -202,14 +202,16 @@ def _help_callback(ctx: click.Context, param: click.Parameter, value: object) ->
 
 def _help_option() -> click.Option:
     """Return the ``-h``/``--help`` option every program command carries."""
-    return click.Option(
+    option = click.Option(
         [*HELP_FLAGS],
         is_flag=True,
         is_eager=True,
         expose_value=False,
         callback=_help_callback,
-        help="Show this message and exit.",
     )
+    # Given to the constructor, it would load ``inspect`` to lay it out.
+    option.help = "Show this message and exit."
+    return option
 
 
 def _positional_argument() -> click.Argument:
@@ -259,8 +261,6 @@ _BUILTIN_EXEC_FLAGS: frozenset[str] = frozenset(
 EXEC_RESERVED_FLAGS: frozenset[str] = _BUILTIN_EXEC_FLAGS | execution_option_flags()
 
 # ``agm exec``'s run-time options a package-registered command parses too.
-# ``agnette.agm.cli_dispatch`` takes the options themselves from ``agm exec``'s command
-# by these spellings.
 REGISTERED_RUN_FLAGS: frozenset[str] = execution_option_flags()
 
 # A package-registered command's reserved flag strings: its run-time options
@@ -735,7 +735,22 @@ class _ProgramOption(click.Option):
     supplies an environment value only when it is non-empty, so ``VAR=""``
     reads as unset and an environment fallback can never deliver an empty
     ``text``.
+
+    Its ``help`` is the parameter's documentation, laid out once a help page or a
+    completion reads it: Click would prepare it for every run.
     """
+
+    _documentation: str | None
+
+    @property
+    def help(self) -> str | None:
+        if self._documentation is None:
+            return None
+        return inspect.cleandoc(keep_indented_paragraphs(self._documentation))
+
+    @help.setter
+    def help(self, documentation: str | None) -> None:
+        self._documentation = documentation
 
     def value_from_envvar(self, ctx: click.Context) -> list[str] | None:
         """Return this option's environment value as a single occurrence."""
@@ -818,7 +833,7 @@ def _positive_option(
             envvar=spec.envs,
             hidden=True,
         )
-    return _ProgramOption(
+    option = _ProgramOption(
         [_positive_dest(index), *declarations],
         is_flag=is_flag,
         type=value_type,
@@ -826,9 +841,10 @@ def _positive_option(
         default=None,
         multiple=True,
         envvar=spec.envs,
-        help=None if spec.doc is None else keep_indented_paragraphs(spec.doc),
         hidden=spec.hidden,
     )
+    option.help = spec.doc
+    return option
 
 
 def _negative_option(

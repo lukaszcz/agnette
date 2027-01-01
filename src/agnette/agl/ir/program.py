@@ -25,7 +25,13 @@ from agnette.agl.ir.builtin_nominals import NO_BUILTIN_DECLARATIONS, BuiltinNomi
 from agnette.agl.ir.builtin_vars import BuiltinVarKey
 from agnette.agl.ir.contracts import ExceptionFieldEncode, ParamDecoder, TypeDescriptor
 from agnette.agl.ir.ids import DescriptorId, FunctionId, NominalId, SourceId, SymbolId
-from agnette.agl.ir.nodes import IrExpr, IrFunctionParam, IrMakeClosure, IrParseDefinition
+from agnette.agl.ir.nodes import (
+    IrBind,
+    IrExpr,
+    IrFunctionParam,
+    IrMakeClosure,
+    IrParseDefinition,
+)
 from agnette.agl.ir.show_plans import ShowPlan
 from agnette.agl.ir.static_keys import FunctionParamKey, HostParamKey, StaticBindingKey
 from agnette.agl.ir.type_terms import DescriptorTemplate, NominalFacts, NominalShape, TypeTerm
@@ -48,6 +54,7 @@ __all__ = [
     "SymbolDescriptor",
     "ValueDescriptors",
     "VariantDescriptor",
+    "installed_function",
     "nominal_conforms",
 ]
 
@@ -645,3 +652,15 @@ class ExecutableProgram:
     )
     tests: Mapping[int, IrTest] = field(default_factory=dict)
     parse_definitions: Mapping[SymbolId, IrParseDefinition] = field(default_factory=dict)
+
+
+def installed_function(program: ExecutableProgram, initializer: IrExpr) -> FunctionId | None:
+    """Return the function whose own binding the module-level *initializer* is, if it is one.
+
+    Such a binding captures nothing, so the evaluator installs it before anything runs.
+    """
+    match initializer:
+        case IrBind(symbol=symbol, value=IrMakeClosure(function_id=function, captures=())):
+            return function if program.functions[function].function_symbol == symbol else None
+        case _:
+            return None

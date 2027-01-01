@@ -70,6 +70,7 @@ def _decode(data: bytes) -> str:
 _PRELOADED = (
     "agnette.agm.cli",
     "agnette.agm.cli_dispatch",
+    "agnette.agm.registered_commands",
     "agnette.agm.cli_support.program_options",
     "agnette.agm.commands.exec_program",
     "agnette.agl.pipeline",

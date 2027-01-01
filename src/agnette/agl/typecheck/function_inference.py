@@ -284,7 +284,7 @@ def _candidate_methods_by_name(functions: dict[int, _CandidateFunction]) -> dict
     return by_name
 
 
-@dataclass
+@dataclass(slots=True)
 class _CandidateDependencyWalk:
     """One body's traversal state; recursive calls borrow it without a closure cycle."""
 

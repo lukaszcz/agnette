@@ -80,7 +80,7 @@ def read_deps_table(config_file: Path) -> dict[str, str]:
     return result
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class WorkspaceDependency:
     """A workspace's selected checkout of a dependency."""
 

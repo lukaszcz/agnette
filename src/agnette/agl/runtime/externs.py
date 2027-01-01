@@ -654,6 +654,8 @@ class ExternRegistry:
         self._resolved: dict[tuple[ModuleId, int], dict[str, ExternCallable]] = {}
         self._nominal_classes: dict[NominalId, type[object]] = {}
         self._nominal_by_id: dict[NominalId, NominalDescriptor] = {}
+        # What companion imports see until the nominals change: :meth:`_exposed_nominals`.
+        self._exposed: tuple[dict[tuple[str, ...], NominalId], ModuleType] | None = None
         self._function_by_id: dict[FunctionId, FunctionDescriptor] = {}
         self._exception_field_encodes: dict[NominalId, tuple[ExceptionFieldEncode, ...]] = {}
         # Keyed by descriptor value (hash cached on the descriptor), so the cache is bounded by
@@ -714,6 +716,7 @@ class ExternRegistry:
             )
             self._nominal_classes.update(classes)
         self._nominal_by_id.update(descriptors)
+        self._exposed = None
         self._function_by_id.update(functions)
         self._exception_field_encodes.update(exception_field_encodes)
 
@@ -731,6 +734,13 @@ class ExternRegistry:
             functions=self._function_by_id,
             exception_field_encodes=self._exception_field_encodes,
         )
+
+    def _exposed_nominals(self) -> tuple[dict[tuple[str, ...], NominalId], ModuleType]:
+        """The nominals a companion import can name now, and the ``agl`` module exposing them."""
+        if self._exposed is None:
+            nameable = self._nameable_nominals()
+            self._exposed = (nameable, self._agl_module(nameable))
+        return self._exposed
 
     def _nameable_nominals(self) -> dict[tuple[str, ...], NominalId]:
         """The nominals a companion import can name now, by identity path.
@@ -758,7 +768,7 @@ class ExternRegistry:
         }
 
     def _agl_module(self, nameable: Mapping[tuple[str, ...], NominalId]) -> ModuleType:
-        """Build the temporary ``agl`` module exposed while importing a companion.
+        """Build the ``agl`` module exposed while importing companions.
 
         *nameable* is :meth:`_nameable_nominals`.
         """
@@ -841,7 +851,7 @@ class ExternRegistry:
         bound = self._by_module.get(key)
         if bound is not None and (bound.path, bound.stamp) == (canonical, stamp):
             return bound.module
-        nameable = self._nameable_nominals()
+        nameable, agl = self._exposed_nominals()
         cached = self._by_path.get(canonical)
         if (
             cached is not None
@@ -863,7 +873,7 @@ class ExternRegistry:
         module = importlib.util.module_from_spec(spec)
         sys.modules[synthetic_name] = module
         previous_agl = sys.modules.get("agl")
-        sys.modules["agl"] = self._agl_module(nameable)
+        sys.modules["agl"] = agl
         try:
             with active_descriptors(self._program_descriptors()):
                 loader.exec_module(module)
