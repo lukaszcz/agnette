@@ -365,12 +365,15 @@ def never-satisfied(call: AgentCall) -> text =
 @doc("Fail during revision or after staging for commit, or terminate after staging.")
 def fail-at(stage: text, call: AgentCall) -> text =
   if
-    | stage != "revision" and call.prompt.starts-with("Commit") =>
+    | stage == "revision" and call.agent == reviser => raise Abort(message = "No revision")
+    | call.agent == reviser =>
+      fs::append("one.txt", "revised\n")
+      refine-quietly(call)
+    | call.prompt.starts-with("Commit") =>
       git::add(["."])
       if stage == "termination" =>
         os::exit(3)
       raise Abort(message = "No commit")
-    | stage == "revision" and call.agent == reviser => raise Abort(message = "No revision")
     | else => work("two.txt", call)
 
 @doc("Offer both tasks at every selection, complete or not, and do the rest as `work` does.")
@@ -398,29 +401,27 @@ record ParallelCase
 
 let parallel-cases = [
   ParallelCase("ignored reviews", true, false, "two.txt", 2, 0),
-  ParallelCase("tracked reviews, cleanups and a conflict", false, true, "one.txt", 10, 1),
+  ParallelCase("cleanups and a conflict", true, true, "one.txt", 10, 1),
+  ParallelCase("missing review ignore rule", false, false, "two.txt", 2, 0),
 ]
 
 scope parallel-delivery
   @test
-  @cases([true, false])
-  @doc("Reviews are copied to the main repository unless the task's commit carries them.")
-  def delivers-a-task-in-the-current-worktree(ignored: bool) -> unit =
+  @doc("Saved reviews are copied to the main repository and stay out of git.")
+  def delivers-a-task-in-the-current-worktree() -> unit =
     init-repo()
-    ignore-working-files(ignored)
+    ignore-working-files()
     let main-dir = "%{os::temp-dir()}/main"
     let base = git::resolve("HEAD")
     let calls = fake-agent(work("two.txt", ?))
     deliver-task("tasks/TASK_1.md", main-dir, orchestrator, executor, reviewer, reviser, false, 1,
       false, true, false)
-    let commits = if ignored => [] else => [executor]
-    assert-eq(calls.all().map(.agent), [executor, reviewer, reviser].concat(commits))
+    assert-eq(calls.all().map(.agent), [executor, reviewer, reviser])
     assert-sent(calls.all()[1], [base])
     assert-clean-at("one.txt")
     assert-eq(saved-reviews().size(), 1)
-    assert-eq(fs::exists("%{main-dir}/.agent-files"), ignored)
-    if ignored =>
-      assert-eq(saved-reviews(main-dir), saved-reviews())
+    assert-eq(saved-reviews(main-dir), saved-reviews())
+    assert(git::files([".agent-files"]).is-empty())
 
   @test
   @cases([true, false])
@@ -439,6 +440,7 @@ scope parallel-delivery
   @doc("Reviews reach the main repository even if the task is never committed.")
   def keeps-the-reviews-of-a-task-that-fails(failing: text) -> unit =
     init-repo()
+    ignore-working-files()
     let main-dir = "%{os::temp-dir()}/main"
     let calls = fake-agent(fail-at(failing, ?))
     let error = raised(fn() =>
@@ -450,8 +452,10 @@ scope parallel-delivery
     assert-eq(saved-reviews(main-dir), saved-reviews())
 
   @test
-  def keeps-staged-reviews-when-a-worker-exits() -> unit =
+  @cases([true, false])
+  def keeps-untracked-reviews-when-a-worker-exits(ignored: bool) -> unit =
     init-repo()
+    ignore-working-files(ignored)
     let main-dir = "%{os::temp-dir()}/main"
     let _ = fake-agent(fail-at("termination", ?))
     let child = ps::fork(fn() =>
@@ -463,7 +467,8 @@ scope parallel-delivery
     catch ProcessExitError as error =>
       assert-eq(error.exit-code, Some(3))
     assert-eq(saved-reviews().size(), 1)
-    assert-eq(saved-reviews(main-dir), saved-reviews())
+    let expected = if ignored => saved-reviews() else => []
+    assert-eq(saved-reviews(main-dir), expected)
 
   @test
   def keeps-one-session-to-verify-a-task() -> unit =
@@ -491,7 +496,9 @@ scope parallel-delivery
     assert-clean-at(case-data.second)
     assert-eq(git::worktree::list().size(), 1)
     assert-eq(git::branch::list().map(.name), ["main"])
-    assert-eq(saved-reviews().size(), 2)
+    if case-data.ignored =>
+      assert-eq(saved-reviews().size(), 2)
+      assert(git::files([".agent-files"]).is-empty())
 
     let executed = prompts-of-agent(calls, executor)
     for n in [1, 2] do
