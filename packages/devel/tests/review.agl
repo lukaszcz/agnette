@@ -7,7 +7,7 @@ let issue = Issue(HIGH, "main.agl:3:1", "Off by one")
 let other-issue = Issue(NIT, "util.agl:7:2", "Unclear name")
 
 def found() -> text = "%{Review([issue]) as json}"
-def response(value: ReviseIssueResponse) -> text = "%{value as json}"
+def response(value: IssueStatus) -> text = "%{value as json}"
 def fixed() -> text = response(Valid("Fixed the bound"))
 def rejected() -> text = response(Invalid("Already handled"))
 
