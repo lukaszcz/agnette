@@ -119,7 +119,7 @@ def parse(value: str) -> object:
         _parse_error(value, "missing scheme, such as 'https://'")
     if value[len(parts.scheme) : len(parts.scheme) + 3] != "://":
         _parse_error(value, "expected '://' after the scheme")
-    if parts.username is not None or parts.password is not None:
+    if parts.username is not None:
         _parse_error(value, "URL carries userinfo, which Url cannot represent")
     try:
         host = parts.hostname or ""

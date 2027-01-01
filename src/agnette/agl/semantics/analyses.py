@@ -511,11 +511,7 @@ def compute_declaration_flags(table: TypeTable, policy: LeafPolicy) -> Declarati
                 )
                 for t in templates
             )
-            inherited_field_bad = (
-                typedef.kind == "exception"
-                and typedef.base is not None
-                and typedef.base in field_flagged
-            )
+            inherited_field_bad = typedef.base is not None and typedef.base in field_flagged
             exact_bad = decl_id in field_flagged or template_bad or inherited_field_bad
             if exact_bad and decl_id not in field_flagged:
                 field_flagged.add(decl_id)

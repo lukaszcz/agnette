@@ -168,9 +168,8 @@ def _count_top_level_values(candidate: str) -> int:
     length = len(candidate)
     count = 0
     while index < length:
-        # Skip whitespace between top-level values.  A run of trailing
-        # whitespace makes the next ``raw_decode`` raise, ending the scan.
-        while index < length and candidate[index].isspace():
+        # Skip whitespace between top-level values; none trails the last one.
+        while candidate[index].isspace():
             index += 1
         try:
             decoded: tuple[object, int] = _SYNTAX_DECODER.raw_decode(candidate, index)

@@ -414,8 +414,6 @@ def _lower_host_evidence(
     lowerer: _Lowerer, module_id: ModuleId, cm: CheckedModule
 ) -> dict[HostParamKey, HostEvidence]:
     """Lower what the host reads *cm*'s parameters with."""
-    if not cm.host_evidence:
-        return {}
     return {
         key: lowerer.lower_host_evidence(terms, span)
         for key, node_id, span in _host_parameters(module_id, cm)

@@ -53,7 +53,7 @@ from agnette.agl.runtime.convert import (
     parse_json_strict,
     resolve_decode,
 )
-from agnette.agl.runtime.serialize import JsonShaped, dumps_exact, stringified_key_text
+from agnette.agl.runtime.serialize import JsonShaped, stringified_key_text
 from agnette.agl.runtime.slot_reading import PlanCursor, SlotText, UnreadText, wire_value
 from agnette.agl.semantics.arguments import (
     ArgumentBindingError,
@@ -714,8 +714,6 @@ def host_data_to_json(
     resolved = resolve_decode(schema, defs)
     if cursor is not None:
         if isinstance(value, str) and (marked := cursor.mark(value)) is not None:
-            if isinstance(resolved, ScalarDecode) and resolved.kind is ScalarKind.JSON:
-                return marked.slot.read(value, dumps_exact(value, indent=None))
             return _read_slot(marked)
         cursor = cursor.structure()
     if isinstance(resolved, ScalarDecode) and resolved.kind is ScalarKind.JSON:

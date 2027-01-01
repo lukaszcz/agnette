@@ -3019,9 +3019,7 @@ class TypeTable:
             parts = chain(type_children(node), *(ref.type_args for ref in node.aliases))
             below = any(id(part) in changed for part in parts)
             # Dropping an alias of a node leaves what its other aliases match unchanged.
-            affected = (
-                through if below or _GROWN_ALIAS in node.aliases else through & growth.aliases
-            )
+            affected = through if below else through & growth.aliases
             if affected and (instance := self._instance_written_as(affected, typ)) is not None:
                 raise DependsOnGrown(instance)
             if below or any(ref in _MARKERS for ref in node.aliases):

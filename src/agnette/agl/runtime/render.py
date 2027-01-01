@@ -181,11 +181,11 @@ def _has_top_level_arrow(label: str) -> bool:
     for index, char in enumerate(label):
         if char == "[":
             square_depth += 1
-        elif char == "]" and square_depth > 0:
+        elif char == "]":
             square_depth -= 1
         elif char == "(":
             paren_depth += 1
-        elif char == ")" and paren_depth > 0:
+        elif char == ")":
             paren_depth -= 1
         elif (
             char == "-"

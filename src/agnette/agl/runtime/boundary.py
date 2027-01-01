@@ -388,7 +388,6 @@ class _AglNominal:
         encoded = object.__new__(cls)
         fields: dict[str, object] = {}
         object.__setattr__(encoded, "_agl_values", fields)
-        memo[id(value)] = encoded
         fields.update(
             {
                 name: _encode_boundary_value(field, descriptors, memo)

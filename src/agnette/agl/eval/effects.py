@@ -427,10 +427,7 @@ class EffectHandlers:
         return {
             "variant": agent_member_name(agent, self._ctx._program.builtin_nominals),
             "payload": {
-                name: value.value
-                if isinstance(value, TextValue)
-                else render_value(value, descriptors)
-                for name, value in agent.fields.items()
+                name: render_value(value, descriptors) for name, value in agent.fields.items()
             },
         }
 

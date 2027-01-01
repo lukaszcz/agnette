@@ -136,10 +136,6 @@ def _nominal_plan(
 ) -> CastPlan:
     source_shape, target_shape = shapes[source.nominal], shapes[target.nominal]
     if isinstance(source_shape, ExceptionShape) or isinstance(target_shape, ExceptionShape):
-        if not (
-            isinstance(source_shape, ExceptionShape) and isinstance(target_shape, ExceptionShape)
-        ):
-            return CastPlan(CastAction.NONE)
         if _extends(source.nominal, target.nominal, shapes):
             return CastPlan(CastAction.KEEP)
         if _extends(target.nominal, source.nominal, shapes):

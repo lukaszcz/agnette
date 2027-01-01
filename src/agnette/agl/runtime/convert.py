@@ -403,8 +403,6 @@ def decode_value(
             return RecordValue(nominal=nominal, fields=record_fields)
         case EnumDecode():
             if is_plain_enum(schema):
-                if not isinstance(obj, str):
-                    raise ValueError(enum_member_mismatch(schema, obj))
                 return RecordValue(nominal=_enum_variant(schema, obj).nominal, fields={})
             if not isinstance(obj, dict):
                 raise _mismatch(
@@ -541,7 +539,7 @@ def _stringified_key_json(kind: ScalarKind | None, text: object) -> object:
         raise ValueError(f"unrepresentable number as a dict key: {json_excerpt(text)}") from exc
 
 
-def _enum_variant(schema: EnumDecode, tag: str) -> VariantDecode:
+def _enum_variant(schema: EnumDecode, tag: object) -> VariantDecode:
     """Return *schema*'s member whose JSON tag is *tag*."""
     variant = find_enum_variant(schema, tag)
     if variant is None:
