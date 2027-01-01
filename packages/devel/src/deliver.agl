@@ -258,7 +258,8 @@ def deliver-task(task-file: path, main-dir: path, verify-agent: Agent, exec-agen
     exec-agent.commit()
     committed := true
   finally =>
-    # A tracked review arrives with the merge, which an untracked copy of it would block.
+    # The merge writes committed reviews into the main worktree. Copying them first can
+    # leave untracked files at those paths that Git refuses to overwrite.
     let skipped = if committed => git::files([".agent-files/reviews"]) else => []
     copy-reviews(main-dir, skipped)
 
