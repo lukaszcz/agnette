@@ -593,11 +593,19 @@ def types_can_unify(
         return part
 
     def occurs(variable: InferenceVarType, part: Type) -> bool:
-        part = resolve(part)
-        arguments = [arg for ref in part.aliases if exact_aliases for arg in ref.type_args]
-        return part == variable or any(
-            occurs(variable, child) for child in (*type_children(part), *arguments)
-        )
+        pending = [part]
+        seen: dict[int, Type] = {}  # Keeps the resolved types alive, so that no id recurs.
+        while pending:
+            node = resolve(pending.pop())
+            if id(node) in seen:
+                continue
+            seen[id(node)] = node
+            if node == variable:
+                return True
+            pending.extend(type_children(node))
+            if exact_aliases:
+                pending.extend(arg for ref in node.aliases for arg in ref.type_args)
+        return False
 
     def unify_chains(a: tuple[AliasRef, ...], b: tuple[AliasRef, ...]) -> bool:
         return len(a) == len(b) and all(
@@ -624,7 +632,7 @@ def types_can_unify(
                 if rest is None:
                     continue
                 if rest == variable:
-                    return not (exact_aliases and rest.aliases)
+                    return not rest.aliases
                 if occurs(variable, rest):
                     return False
                 bindings[variable] = rest

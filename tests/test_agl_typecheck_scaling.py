@@ -7,8 +7,10 @@ from pathlib import Path
 
 import pytest
 
+from agnette.agl.semantics.values import ArrayValue, IntValue
 from agnette.agm.cli_support.args import CheckArgs
 from agnette.agm.commands import check as check_command
+from tests.agl.ir_harness import evaluate_ir
 from tests.agl.loop_steps import assert_linear
 
 
@@ -48,3 +50,27 @@ def test_checking_costs_work_linear_in_the_size_of_the_module(
         check_command.run(CheckArgs(files=[str(entry)]))
 
     assert_linear(check, 50)
+
+
+def test_evidence_shared_by_both_arguments_of_every_nested_type_is_built_once() -> None:
+    """Unfolded, the evidence doubles with each level: work on every copy would never end."""
+    depth = 40
+
+    def nested(name: str) -> str:
+        return f"type {name}0 = int\n" + "".join(
+            f"type {name}{level + 1} = Two[{name}{level}, {name}{level}]\n"
+            for level in range(depth)
+        )
+
+    source = (
+        "record Two[A, B]\n  a: int\n\n"
+        "trait Depth[A]\n  def depth(x: array[A]) -> int\n\n"
+        "instance Depth[int]\n  def depth(x) = 0\n\n"
+        "instance[A, B]{Depth[A], Depth[B]} Depth[Two[A, B]]\n"
+        "  def depth(x) = 1 + Depth::depth::[A]([])\n\n"
+        f"{nested('Left')}{nested('Right')}\n"
+        "def depth-of[A]{Depth[A]}() -> int = Depth::depth::[A]([])\n\n"
+        f"let depths = [depth-of::[Left{depth}](), depth-of::[Right{depth}]()]\n"
+    )
+
+    assert evaluate_ir(source)["depths"] == ArrayValue([IntValue(depth), IntValue(depth)])

@@ -539,12 +539,14 @@ def _evaluated_instances(term: EvidenceTerm) -> Iterator[int]:
         }
         term = term.root
     pending = [term]
-    seen: set[ParseRefEv] = set()
+    seen: set[int] = set()
     while pending:
         current = pending.pop()
+        if id(current) in seen:
+            continue
+        seen.add(id(current))
         match current:
-            case ParseRefEv() if current not in seen:
-                seen.add(current)
+            case ParseRefEv():
                 if (value := values[current]) is not None:
                     pending.append(value)
             case InstanceEv():
