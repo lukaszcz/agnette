@@ -1,6 +1,7 @@
 """Native TextMate execution, run whenever node is installed."""
 
 import json
+import resource
 import shutil
 import subprocess
 from pathlib import Path
@@ -28,6 +29,13 @@ def textmate_dependencies() -> None:
         for name in ("vscode-textmate", "vscode-oniguruma")
     ):
         pytest.fail("TextMate npm dependencies are missing; run `just setup`")
+
+
+@pytest.fixture(autouse=True)
+def memory_for_node() -> None:
+    """Lift the suite's memory limit, which the next test sets anew: node needs more than it."""
+    hard = resource.getrlimit(resource.RLIMIT_DATA)[1]
+    resource.setrlimit(resource.RLIMIT_DATA, (hard, hard))
 
 
 def test_native_textmate_source_offsets_and_roundtrip(tmp_path: Path) -> None:
