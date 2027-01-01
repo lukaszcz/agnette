@@ -2025,6 +2025,11 @@ class ModuleSources(SourcesHost):
         for path, node in self._scope_nodes.items():
             for name in node.members:
                 yield self._module_id, (*path, name)
+        # A redeclared enum's members are declared no more, but an earlier alias still reads them.
+        for path, owner in self._repl_session_type_paths.items():
+            for name, member in owner.members.items():
+                if not is_current(self._module_id, self._owner_at, member):
+                    yield self._module_id, (*path, name)
         for contribution in self.contributions():
             for atom in contribution.members:
                 yield contribution.module, _bare_path(atom)

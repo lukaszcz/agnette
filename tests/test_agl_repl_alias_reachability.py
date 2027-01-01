@@ -124,6 +124,19 @@ def test_an_alias_of_a_superseded_generic_type_keeps_naming_it(
     assert session.eval_entry(superseding).failure is not None
 
 
+def test_an_unknown_member_of_a_superseded_enums_alias_is_answered_with_its_own_members() -> None:
+    session = ReplSession(default_stdlib=False)
+    for entry in ("enum E = Old | Both", "type P = E", "enum E = New | Both"):
+        result = session.eval_entry(entry)
+        assert result.ok, result.diagnostics
+
+    message = str(session.eval_entry("P::New").failure)
+
+    assert "'Old'" in message
+    assert "'Both'" in message
+    assert "'P::Old'" in str(session.eval_entry("Old").failure)
+
+
 def test_an_enum_injects_the_record_behind_an_earlier_entrys_alias() -> None:
     session = ReplSession(default_stdlib=False)
     for entry in (
