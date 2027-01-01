@@ -174,7 +174,6 @@ def _prepare_workspace(
     parent: str | None,
     branch: str,
     create_branch: bool,
-    no_fetch: bool = True,
     cwd: Path,
 ) -> None:
     current = cwd.resolve()
@@ -196,7 +195,7 @@ def _prepare_workspace(
         existing_ok=not create_branch,
         cwd=project_repo_dir(proj_dir),
         start_point=start_point if create_branch else None,
-        fetch=not no_fetch,
+        fetch=False,
         env=env,
     )
     commit_config_dir_changes(
@@ -221,7 +220,6 @@ def create_workspace(
     parent: str | None,
     branch: str,
     cwd: Path,
-    no_fetch: bool = True,
 ) -> None:
     _prepare_workspace(
         detached=detached,
@@ -229,7 +227,6 @@ def create_workspace(
         parent=parent,
         branch=branch,
         create_branch=True,
-        no_fetch=no_fetch,
         cwd=cwd,
     )
 
@@ -240,7 +237,6 @@ def checkout_workspace(
     pane_count: str | None,
     branch: str,
     cwd: Path,
-    no_fetch: bool = True,
 ) -> None:
     _prepare_workspace(
         detached=detached,
@@ -248,7 +244,6 @@ def checkout_workspace(
         parent=None,
         branch=branch,
         create_branch=False,
-        no_fetch=no_fetch,
         cwd=cwd,
     )
 
@@ -321,7 +316,6 @@ def open_or_create_workspace(
             detached=detached,
             pane_count=pane_count,
             branch=branch,
-            no_fetch=no_fetch,
             cwd=current,
         )
         return
@@ -330,7 +324,6 @@ def open_or_create_workspace(
         pane_count=pane_count,
         parent=parent,
         branch=branch,
-        no_fetch=no_fetch,
         cwd=current,
     )
 

@@ -702,6 +702,34 @@ class TestOpenWorkspaceRemoteBranches:
         assert (workspace / ".git").exists()
         assert (workspace / "fork.txt").exists() is not no_fetch
 
+    @pytest.mark.parametrize("branch", ["branch-x", "brand-new"])
+    def test_a_requested_fetch_happens_once(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        env: dict[str, str],
+        capsys: pytest.CaptureFixture[str],
+        branch: str,
+    ) -> None:
+        project = self._project(tmp_path, env)
+        for name, value in env.items():
+            monkeypatch.setenv(name, value)
+        use_fake_tmux(tmp_path, monkeypatch)
+
+        dry_run.set_enabled(True)
+
+        open_or_create_workspace(
+            detached=True,
+            pane_count=None,
+            parent=None,
+            branch=branch,
+            no_fetch=False,
+            cwd=project,
+        )
+
+        planned = [line for line in capsys.readouterr().out.splitlines() if line.endswith(" fetch")]
+        assert planned == [f"dry-run: git -C {project / 'repo'} fetch"]
+
     def test_exits_when_the_branch_lives_on_several_remotes(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, env: dict[str, str]
     ) -> None:
