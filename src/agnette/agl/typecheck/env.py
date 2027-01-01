@@ -2512,7 +2512,7 @@ class TypeEnvironment:
         """Resolve *name*, a type this module stores, written *spelling* and used unapplied."""
         # Reject a bare reference to a generic type that requires type arguments.
         gdef = self._generic_types.get(name)
-        if gdef is not None and len(gdef.type_params) > 0:
+        if gdef is not None:
             return self._bare_generic(spelling, gdef, span=span)
         # Reject a bare reference to a parameterized alias.
         alias_params = self._alias_type_params.get(name, ())
@@ -2655,10 +2655,7 @@ class TypeEnvironment:
         Also merges *other*'s ``type_table`` entries in, unless
         *merge_type_table* is ``False``: *other* is treated as authoritative,
         so an entry under a key already present in this environment's table
-        is overwritten (last-write-wins). For names present in *other*'s type
-        namespace, stale metadata in this environment is cleared before
-        copying so cross-kind REPL redefinitions do not leave old
-        generic/constructor/alias tables behind. See :meth:`TypeTable.merge_from`.
+        is overwritten (last-write-wins). See :meth:`TypeTable.merge_from`.
 
         *merge_type_table* is ``False`` for a caller whose ``_type_table``
         already holds *other*'s table: *other*'s table was merged into it when
@@ -2685,18 +2682,6 @@ class TypeEnvironment:
         def kept[V](items: Mapping[str, V]) -> dict[str, V]:
             return {name: value for name, value in items.items() if not retired(name)}
 
-        incoming_type_names = {
-            name
-            for name in (
-                {name for name in other._types if name not in BUILTIN_FALLBACK_TYPE_NAMES}
-                | set(other._alias_targets)
-                | set(other._generic_types)
-                | set(other._alias_type_params)
-            )
-            if not retired(name)
-        }
-        for name in incoming_type_names:
-            self.unregister_name(name)
         if merge_type_table:
             self._type_table.merge_from(other._type_table)
         self._types.update(kept(dict(other.non_builtin_type_items())))

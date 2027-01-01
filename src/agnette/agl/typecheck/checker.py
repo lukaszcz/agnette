@@ -2992,7 +2992,6 @@ class _Checker:
                         replace(
                             obligation,
                             target_type=region.engine.zonk(obligation.target_type),
-                            result_type=region.engine.zonk(obligation.result_type),
                         )
                     )
                 elif isinstance(obligation, _PendingCommand):
@@ -3708,7 +3707,6 @@ class _Checker:
                 kind,
                 node_id=node_id,
                 target_type=contract_target,
-                result_type=concrete.result,
                 span=span,
                 receiver_type=concrete.params[0] if ref.is_method else None,
             )
@@ -4466,7 +4464,7 @@ class _Checker:
             solve_goal(table.builtin_trait(BuiltinTrait.DECODABLE, (target,)), table, givens),
             Solved,
         )
-        required = has_data or (open_target and isinstance(source, TextType))
+        required = has_data or isinstance(source, TextType)
         component: Unreadable | None = None
         if isinstance(solved, Solved):
             term = self._trial_evidence(TraitRequest(goal, solved), givens)
@@ -7078,7 +7076,6 @@ class _Checker:
                 kind,
                 node_id=node.node_id,
                 target_type=target,
-                result_type=bound.result,
                 span=node.span,
                 receiver_type=typ.receiver_type,
             )

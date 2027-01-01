@@ -65,8 +65,6 @@ from agnette.util.text import counted
 if TYPE_CHECKING:
     from agnette.agl.scope.symbols import (
         AttributeFacts,
-        BindingRef,
-        ConstructorRef,
         ModuleResolution,
         ReceiverOwner,
     )
@@ -108,10 +106,6 @@ class CandidateSession:
     evidence: list[SourceSpan] = field(default_factory=list)
     binding_snapshots: dict[ModuleId, PersistentDict[int, Type]] = field(default_factory=dict)
     visible_binding_snapshots: dict[tuple[ModuleId, int], PersistentDict[int, Type]] = field(
-        default_factory=dict
-    )
-    slot_resolution_snapshots: dict[ModuleId, dict[int, "BindingRef"]] = field(default_factory=dict)
-    slot_constructor_ref_snapshots: dict[ModuleId, dict[int, "ConstructorRef"]] = field(
         default_factory=dict
     )
     generic_edges: list[GenericCandidateEdge] = field(default_factory=list)
@@ -511,10 +505,6 @@ def _seed_candidate_visible_bindings(
                         tainted.add(item.node_id)
                         continue
                     checker._check_item(item, expected=None)
-        session.slot_resolution_snapshots[module.module_id] = dict(checker._slot_resolution)
-        session.slot_constructor_ref_snapshots[module.module_id] = dict(
-            checker._slot_constructor_refs
-        )
 
 
 class _ProvisionalHeader(NamedTuple):
@@ -545,10 +535,6 @@ def _check_candidate_bodies(
                 resolved=module.resolved,
                 module_id=module.module_id,
                 declaration_spans=module.declaration_spans,
-            )
-            checker._slot_resolution.update(session.slot_resolution_snapshots[module.module_id])
-            checker._slot_constructor_refs.update(
-                session.slot_constructor_ref_snapshots[module.module_id]
             )
             candidate_type = checker.check_candidate_funcdef_body(node, body, signature, session)
             try:

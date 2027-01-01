@@ -75,16 +75,15 @@ class BuiltinObligationKind(StrEnum):
 class PendingBuiltinObligation:
     """Syntax-derived data needed to materialize one built-in contract later.
 
-    ``target_type`` and ``result_type`` may contain solver-owned variables while
-    the enclosing inference region is open.  The checker zonks both before
-    handing this record back to :class:`BuiltinCallChecker` at region close.
-    No callback captures checker state, so a failed region can discard its
-    whole obligation list without publishing partial side-table data.
+    ``target_type`` may contain solver-owned variables while the enclosing
+    inference region is open.  The checker zonks it before handing this record
+    back to :class:`BuiltinCallChecker` at region close.  No callback captures
+    checker state, so a failed region can discard its whole obligation list
+    without publishing partial side-table data.
     """
 
     node_id: int
     target_type: Type
-    result_type: Type
     span: SourceSpan
     kind: BuiltinObligationKind
     # ``None`` also covers a computed operand, checked at runtime against the descriptor.
@@ -206,7 +205,6 @@ class BuiltinCallChecker:
         *,
         node_id: int,
         target_type: Type,
-        result_type: Type,
         span: SourceSpan,
         receiver_type: Type | None = None,
     ) -> None:
@@ -218,12 +216,10 @@ class BuiltinCallChecker:
                     "agent"
                 ]
                 self._ctx._assert_assignable(receiver_type, expected_agent, span)
-            actual_result = agent_request_type if kind is BuiltinKind.ASK_REQUEST else result_type
             self._ctx._register_builtin_obligation(
                 PendingBuiltinObligation(
                     node_id=node_id,
                     target_type=target_type,
-                    result_type=actual_result,
                     span=span,
                     kind=(
                         BuiltinObligationKind.ASK
@@ -241,7 +237,6 @@ class BuiltinCallChecker:
                 PendingBuiltinObligation(
                     node_id=node_id,
                     target_type=target_type,
-                    result_type=result_type,
                     span=span,
                     kind=BuiltinObligationKind.EXEC,
                     format_name=None,
@@ -673,7 +668,6 @@ class BuiltinCallChecker:
             prompt,
             named,
             target_type=target_type,
-            result_type=target_type,
             kind=BuiltinObligationKind.ASK,
             receiver_type=receiver_type,
         )
@@ -723,7 +717,6 @@ class BuiltinCallChecker:
             prompt,
             named,
             target_type=target_type,
-            result_type=agent_request_type,
             kind=BuiltinObligationKind.ASK_REQUEST,
             receiver_type=receiver_type,
             agent_request_type=agent_request_type,
@@ -737,7 +730,6 @@ class BuiltinCallChecker:
         named: dict[str, NamedArg[CallArg]],
         *,
         target_type: Type,
-        result_type: Type,
         kind: BuiltinObligationKind,
         receiver_type: Type | None,
         agent_request_type: RecordType | None = None,
@@ -756,7 +748,6 @@ class BuiltinCallChecker:
             PendingBuiltinObligation(
                 node_id=node.node_id,
                 target_type=target_type,
-                result_type=result_type,
                 span=node.span,
                 kind=kind,
                 format_name=format_name,
@@ -872,7 +863,6 @@ class BuiltinCallChecker:
             PendingBuiltinObligation(
                 node_id=node.node_id,
                 target_type=target_type,
-                result_type=target_type,
                 span=node.span,
                 kind=BuiltinObligationKind.EXEC,
                 format_name=format_name,
