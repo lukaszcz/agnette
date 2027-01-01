@@ -176,6 +176,29 @@ def test_a_name_that_selects_nothing_is_answered_with_what_works(
 
 
 @pytest.mark.parametrize(
+    "source",
+    ["let y: helper = 1", "let y = helper::f()", "let y: limit = 1", "let y = limit::f()"],
+)
+def test_importing_a_value_is_not_advised_where_a_type_or_qualifier_is_read(
+    tmp_path: Path, source: str
+) -> None:
+    modules = {"lib": "let limit = 3\n\ndef helper() -> int = 1\n", "other": "import lib\n"}
+    assert "import lib" not in rejection(tmp_path, f"import other\n{source}\n", **modules)
+
+
+def test_an_unknown_operator_named_type_is_not_told_to_take_type_arguments(
+    tmp_path: Path,
+) -> None:
+    assert "[" not in rejection(tmp_path, "let y: <+> = 1\n")
+
+
+def test_an_ambiguous_name_is_reported_with_every_declaration_it_reaches(tmp_path: Path) -> None:
+    modules = dict.fromkeys(("a", "b", "c"), "def f() -> int = 1\n")
+    message = rejection(tmp_path, "import a::*\nimport b::*\nimport c::*\nlet y = f()\n", **modules)
+    assert all(f"'{name}::f'" in message for name in modules)
+
+
+@pytest.mark.parametrize(
     ("source", "advice"),
     [
         ('@docs("x")\nlet x = 1', "'@doc'"),

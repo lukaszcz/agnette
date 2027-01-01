@@ -37,7 +37,7 @@ def _write_program(root: Path, uses: int, form: str, callee: str) -> Path:
     entry.write_text(
         "import lib\n"
         + "".join(form.format(i=i) + "\n" for i in range(uses))
-        + f"def r() -> int = {callee}{uses - 1}()\n",
+        + f"def r() -> int = {callee.format(i=uses - 1)}()\n",
         encoding="utf-8",
     )
     return entry
@@ -46,11 +46,12 @@ def _write_program(root: Path, uses: int, form: str, callee: str) -> Path:
 @pytest.mark.parametrize(
     ("form", "callee"),
     [
-        ("use lib::f{i}", "f"),
-        ("use lib::f{i} as g{i}", "g"),
-        ("use lib::{{f{i} as g{i}}}", "g"),
+        ("use lib::f{i}", "f{i}"),
+        ("use lib::f{i} as g{i}", "g{i}"),
+        ("use lib::{{f{i} as g{i}}}", "g{i}"),
+        ("use lib as g{i}", "g{i}::f{i}"),
     ],
-    ids=("plain", "renamed", "tail"),
+    ids=("plain", "renamed", "tail", "module"),
 )
 def test_reading_use_items_costs_work_linear_in_their_number(
     tmp_path: Path, form: str, callee: str

@@ -28,6 +28,7 @@ from agnette.packages.layout import MODULE_TREE_DIRNAME
 from agnette.packages.model import PackageInfo
 from tests._agl_helpers import agl_roots, agl_std_package_roots
 from tests._package_helpers import package_info
+from tests.agl.loop_steps import assert_linear
 from tests.agl.module_graph import load_graph
 from tests.agl.qualifier_support import span_text
 
@@ -977,6 +978,23 @@ def test_standard_library_entry_is_package_owned(module: str) -> None:
     graph = load_graph(entry.read_text(), entry_path=entry, roots=agl_std_package_roots())
 
     assert graph.entry_id == ModuleId.from_path(f"std/{module}")
+
+
+def test_loading_layers_of_shared_imports_costs_work_linear_in_their_number(
+    tmp_path: Path,
+) -> None:
+    """Both modules of each layer import both of the next."""
+
+    def check(layers: int) -> None:
+        root = tmp_path / str(layers)
+        root.mkdir()
+        for i in range(layers):
+            imports = f"import a{i + 1}\nimport b{i + 1}\n" if i + 1 < layers else ""
+            for side in "ab":
+                (root / f"{side}{i}.agl").write_text(imports, encoding="utf-8")
+        load_graph("import a0\nimport b0\n", entry_path=None, roots=_roots(root))
+
+    assert_linear(check, 3)
 
 
 # ---------------------------------------------------------------------------

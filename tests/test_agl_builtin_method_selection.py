@@ -22,9 +22,10 @@ from agnette.agl.semantics.types import (
     Type,
     UnitType,
 )
+from agnette.agl.semantics.values import IntValue
 from agnette.packages.layout import MODULE_TREE_DIRNAME
 from tests._agl_helpers import agl_std_package_roots, preflight_arguments
-from tests.agl.ir_harness import evaluate_ir_output, run_inline_ir
+from tests.agl.ir_harness import evaluate_ir_graph, evaluate_ir_output, run_inline_ir
 
 _FIXTURE_STDLIB = Path(__file__).parent / "agl" / "program_modules" / "builtin_method_stdlib"
 _FIXTURE_ROOTS = RootSet(roots=frozenset(), stdlib_roots=frozenset({_FIXTURE_STDLIB}))
@@ -130,6 +131,36 @@ def test_prelude_hiding_receiver_scope_routes_resolves(hidden: str) -> None:
     )
 
     assert prepared.resolved is not None, prepared.diagnostics
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        """\
+import shapes::*
+
+scope Shape
+  def text::area(self) -> int = self.side
+end Shape
+
+let area = Shape::text(3).area()
+""",
+        """\
+import shapes
+import shapes::{Shape::Box as text}
+
+def text::area(self) -> int = self.side
+
+let area = shapes::Shape::Box(3).area()
+""",
+    ],
+    ids=["beneath-its-enum", "renamed"],
+)
+def test_an_enum_member_named_like_a_built_in_type_takes_methods(
+    tmp_path: Path, entry: str
+) -> None:
+    shapes = "enum Shape\n  | text(side: int)\n  | Box(side: int)\n"
+    assert evaluate_ir_graph(entry, {"shapes": shapes}, tmp_path)["area"] == IntValue(3)
 
 
 def test_prelude_hiding_a_method_keeps_other_receiver_methods_visible() -> None:

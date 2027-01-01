@@ -212,6 +212,23 @@ instance def recursive: Run[int] = Run::[int](run = read-via::{reader::{recursiv
         resolve_and_check_entry(source)
 
 
+def test_eager_member_evidence_after_a_lambda_cannot_reference_its_own_instance() -> None:
+    source = """\
+trait Pair[A]
+  def first(x: A) -> int
+  def second(x: A) -> int
+
+def use-first[A]{Pair[A]}(x: A) -> int = first(x)
+
+instance def recursive: Pair[int] = Pair(
+  first = fn(x: int) => 1,
+  second = use-first::{recursive},
+)
+"""
+    with pytest.raises(AglTypeError, match="defined in terms of itself"):
+        resolve_and_check_entry(source)
+
+
 _BUILD_DEFERRED = """\
 def build(skip: bool) -> Run[int] =
   Run::[int](run = read-with::{if skip => return fallback() else => passthrough::[int]()})

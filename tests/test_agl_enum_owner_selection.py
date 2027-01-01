@@ -1177,6 +1177,24 @@ def test_ambiguous_constructor_repair_resolves_where_written(
     )
 
 
+@pytest.mark.parametrize(
+    ("header", "spelling", "repair"),
+    [
+        ("import a/lib", "a/lib::Red", "a/lib::A::Red"),
+        ("import a/lib", "/a/lib::Red", "/a/lib::A::Red"),
+        ("import a/lib", "lib::Red", "lib::A::Red"),
+        ("import a/lib::*", "lib::Red", "lib::A::Red"),
+    ],
+)
+def test_ambiguous_constructor_repair_keeps_the_route_written(
+    tmp_path: Path, header: str, spelling: str, repair: str
+) -> None:
+    modules = {"a/lib": "enum A\n  | Red\n\nenum B\n  | Red\n"}
+    with pytest.raises(AmbiguousConstructorError) as caught:
+        check_agl_program(tmp_path, {"entry": f"{header}\nlet probe = {spelling}", **modules})
+    assert caught.value.repair == repair
+
+
 _AMBIGUOUS_BARE_REPORT = """\
 import sys
 from pathlib import Path

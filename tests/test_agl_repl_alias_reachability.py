@@ -102,6 +102,28 @@ def test_an_alias_of_a_retired_member_may_be_applied() -> None:
         session.type_of("f(E::B)")
 
 
+@pytest.mark.parametrize(
+    ("first", "second", "construction", "superseding"),
+    [
+        ("enum Box[T] = V(v: T) | N", "enum Box[T] = W(v: T) | N", "C::V(1)", "C::W(1)"),
+        ("record Box[T]\n  v: T", "record Box[T]\n  w: T", "C(v = 1)", "C(w = 1)"),
+    ],
+    ids=["enum", "record"],
+)
+def test_an_alias_of_a_superseded_generic_type_keeps_naming_it(
+    first: str, second: str, construction: str, superseding: str
+) -> None:
+    session = ReplSession(default_stdlib=False)
+    for entry in (first, "type A[T] = Box[T]", second, "type C = A[int]"):
+        result = session.eval_entry(entry)
+        assert result.ok, result.diagnostics
+
+    constructed = session.eval_entry(construction).value
+    assert isinstance(constructed, RecordValue)
+    assert constructed.fields == {"v": IntValue(1)}
+    assert session.eval_entry(superseding).failure is not None
+
+
 def test_an_enum_injects_the_record_behind_an_earlier_entrys_alias() -> None:
     session = ReplSession(default_stdlib=False)
     for entry in (

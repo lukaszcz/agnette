@@ -12,6 +12,7 @@ from agnette.agl.scope.symbols import NoVisibleConstructorError
 from agnette.agl.semantics.values import BoolValue, IntValue, TextValue, Value
 from tests._agl_helpers import check_agl_program, eval_ok, repl_session_with_root
 from tests.agl.ir_harness import evaluate_ir_graph
+from tests.agl.module_graph import resolve_and_check_entry
 from tests.agl.qualifier_support import span_text
 
 # Each position a built-in type is named in, with the name it uses bare.
@@ -163,6 +164,15 @@ let mine = try raise Mine(message = "q", n = 7) catch Abort as e => 6
             "mine": IntValue(6),
         }
         assert {name: bindings[name] for name in shown} == shown
+
+    def test_an_enum_member_an_import_hides_is_hidden(self) -> None:
+        entry = "import std/session::*{}\n\nlet x: SessionTransport = Cli"
+        resolve_and_check_entry(entry.format(""), default_stdlib=False)
+
+        with pytest.raises(HiddenMemberError):
+            resolve_and_check_entry(
+                entry.format(" hiding SessionTransport::Cli"), default_stdlib=False
+            )
 
     @pytest.mark.parametrize("modules", [{}, {"lib": _QUALIFYING}], ids=["reserved", "declared"])
     def test_an_enum_is_matched_by_its_bare_members(

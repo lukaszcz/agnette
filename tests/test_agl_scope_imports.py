@@ -16,7 +16,7 @@ from agnette.agl.scope.symbols import (
     UnknownMemberError,
     UnknownQualifierError,
 )
-from agnette.agl.semantics.values import IntValue, TextValue
+from agnette.agl.semantics.values import BoolValue, IntValue, TextValue
 from tests.agl._scope_helpers import find_varref
 from tests.agl.ir_harness import evaluate_ir_graph, make_inline_graph_from_files
 from tests.agl.qualifier_support import span_text
@@ -342,6 +342,26 @@ def test_a_value_named_through_an_alias_may_not_take_a_built_in_name(
     tmp_path: Path, entry: str
 ) -> None:
     _rejected_at_its_declaration(tmp_path, entry, _ALIASED_LIB)
+
+
+@pytest.mark.parametrize(("item", "value"), [("E", "print::One"), ("Num", "1")])
+def test_a_type_named_through_an_alias_may_take_a_built_in_name(
+    tmp_path: Path, item: str, value: str
+) -> None:
+    lib = """\
+record Base
+
+scope Base
+  enum E
+    | One
+
+  type Num = int
+end Base
+
+type Geo = Base
+"""
+    entry = f"import lib::{{Geo::{item} as print}}\nlet x: print = {value}\nlet same = x == {value}"
+    assert evaluate_ir_graph(entry, {"lib": lib}, tmp_path)["same"] == BoolValue(True)
 
 
 def test_a_function_named_through_an_alias_may_take_an_operator_name(tmp_path: Path) -> None:

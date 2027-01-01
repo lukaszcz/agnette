@@ -5662,6 +5662,15 @@ enum Agent
 
         assert isinstance(retired.failure, UnknownMemberError)
 
+    def test_a_type_under_a_member_its_entry_retires_takes_no_method(self) -> None:
+        session = open_session()
+        assert session.eval_entry("enum Color | Old").ok
+        assert session.eval_entry("record Color::Old::Meta\n  value: int").ok
+
+        rejected = session.eval_entry("enum Color | New\ndef Color::Old::Meta::m(self) -> int = 1")
+
+        assert isinstance(rejected.failure, UnknownMemberError)
+
     @pytest.mark.parametrize("replacement", ["enum Color | New", "record Color\n  z: int"])
     @pytest.mark.parametrize(
         ("declaration", "use"),

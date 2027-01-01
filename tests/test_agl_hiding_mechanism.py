@@ -503,6 +503,20 @@ _REGION_RE_EXPORTS = {
     ),
 }
 
+_NAMED_THROUGH_AN_ALIAS = {
+    "hiding-a-name-another-import-takes-through-an-alias": Scenario(
+        modules={
+            "lib": "record Geo\n\nscope Geo\n  record Inner\nend Geo\n\ntype Al = Geo\n",
+            "other": "record Q\n\nscope Q\n  def f() -> int = 1\nend Q\n",
+        },
+        header=("import lib::{Al::Inner as Q}\nimport other::* hiding Q",),
+        probes={
+            "never-declared": rejected("Q::nope()", UnknownMemberError, "Q::nope"),
+            "hidden": rejected("Q::f()", HiddenMemberError, "Q::f"),
+        },
+    ),
+}
+
 _PREFIX_VERDICTS = {
     "hidden-scope-another-import-declares": Scenario(
         modules={"lib": _LIB, "other": _OTHER},
@@ -582,7 +596,9 @@ class TestHidingMechanism:
     ) -> None:
         assert_scenario(tmp_path, scenario)
 
-    @pytest.mark.parametrize("scenario", scenario_params(_PREFIX_VERDICTS))
+    @pytest.mark.parametrize(
+        "scenario", scenario_params({**_PREFIX_VERDICTS, **_NAMED_THROUGH_AN_ALIAS})
+    )
     def test_prefix_is_hidden_only_when_no_step_reaches_it(
         self, tmp_path: Path, scenario: Scenario
     ) -> None:

@@ -762,6 +762,28 @@ class TestScopedModuleSelections:
         assert result.ok is True
         assert capsys.readouterr().out == "7\n"
 
+    @pytest.mark.parametrize(
+        "selection",
+        [
+            "Point, Point::distance",
+            "Point::distance, Point",
+            "Point::distance, Point::distance",
+            "Point as Location, Point as Location, Point",
+        ],
+    )
+    def test_an_export_may_select_one_declaration_twice(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str], selection: str
+    ) -> None:
+        self._write_geo(tmp_path)
+        (tmp_path / "facade.agl").write_text(f"export geo::{{{selection}}}\n")
+
+        result = _run_program(
+            "import facade\nprint facade::Point::distance()\n", roots_dirs=[tmp_path]
+        )
+
+        assert result.ok is True
+        assert capsys.readouterr().out == "7\n"
+
     def test_reexport_rename_preserves_scoped_origin_identity(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
     ) -> None:
