@@ -522,18 +522,29 @@ program = "review_tools/main::review"
             load_manifest(_write_manifest(tmp_path, self._ALIAS_TO_UNKNOWN))
 
     @pytest.mark.parametrize(
-        ("target", "named"),
-        (("devel reveiw", "'devel review'"), ("rev", "'devel review'"), ("nothing", "'devel re")),
+        ("target", "offered"),
+        (
+            ("devel reveiw", ["devel review"]),
+            ("rev", ["devel review"]),
+            ("nothing", ["devel review", "revise"]),
+            # An alias of itself or of another alias is no repair.
+            ("r", ["devel review", "revise"]),
+            ("again", ["devel review", "revise"]),
+        ),
     )
     def test_an_alias_to_no_command_names_the_commands_to_write_instead(
-        self, target: str, named: str
+        self, target: str, offered: list[str]
     ) -> None:
-        with pytest.raises(ManifestError, match=named):
+        with pytest.raises(ManifestError) as raised:
             load_manifest_text(
                 '[package]\nname = "review_tools"\nversion = "1.2.3"\n\n'
                 '[commands.devel.review]\nprogram = "review_tools/main::main"\n\n'
-                f'[aliases]\nrev = "devel review"\nr = "{target}"\n'
+                '[commands.revise]\nprogram = "review_tools/main::main"\n\n'
+                f'[aliases]\nrev = "devel review"\nr = "{target}"\nagain = "r"\n'
             )
+
+        message = str(raised.value)
+        assert [name for name in ("devel review", "revise") if f"'{name}'" in message] == offered
 
     def test_commands_complete_false_defers_the_lonely_group_check(self, tmp_path: Path) -> None:
         manifest = load_manifest(

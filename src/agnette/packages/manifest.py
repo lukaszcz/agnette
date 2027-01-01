@@ -200,10 +200,9 @@ def validate_command_set(manifest: PackageManifest) -> None:
     for alias, target in manifest.aliases.items():
         if target not in canonical_paths:
             message = f"alias {alias!r} names {target!r}, which is"
-            if target in manifest.aliases:
-                raise ManifestError(
-                    f"{message} itself an alias; name {manifest.aliases[target]!r} instead"
-                )
+            aliased = manifest.aliases.get(target)
+            if aliased in canonical_paths:
+                raise ManifestError(f"{message} itself an alias; name {aliased!r} instead")
             raise ManifestError(
                 with_known_names(
                     f"{message} no command of the package",
