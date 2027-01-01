@@ -583,7 +583,16 @@ class TestShippedSignatureFastPath:
     @pytest.mark.parametrize("cached", [False, True])
     @pytest.mark.parametrize(
         "damage",
-        ["removed", "modified", "extra", "extra-in-cache", "cache-link", "symlink", "unreadable"],
+        [
+            "removed",
+            "modified",
+            "extra",
+            "extra-bytecode",
+            "extra-in-cache",
+            "cache-link",
+            "symlink",
+            "unreadable",
+        ],
     )
     def test_damaged_store_payload_falls_back_to_shipped(
         self,
@@ -612,6 +621,8 @@ class TestShippedSignatureFastPath:
         elif damage in {"extra", "extra-in-cache"}:
             directory = cache if damage == "extra-in-cache" else probe.parent
             (directory / "extra.agl").write_text("()\n", encoding="utf-8")
+        elif damage == "extra-bytecode":
+            (probe.parent / "extra.pyc").write_bytes(b"bytecode")
         elif damage == "cache-link":
             (cache / "probe.cpython-314.pyc").symlink_to(probe)
         elif damage == "symlink":

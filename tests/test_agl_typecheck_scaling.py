@@ -10,7 +10,7 @@ import pytest
 from agnette.agl.semantics.values import ArrayValue, IntValue
 from agnette.agm.cli_support.args import CheckArgs
 from agnette.agm.commands import check as check_command
-from tests.agl.ir_harness import evaluate_ir
+from tests.agl.ir_harness import evaluate_ir, lower_inline_ir
 from tests.agl.loop_steps import assert_linear
 
 
@@ -50,6 +50,25 @@ def test_checking_costs_work_linear_in_the_size_of_the_module(
         check_command.run(CheckArgs(files=[str(entry)]))
 
     assert_linear(check, 50)
+
+
+def _reads_of_every_field(count: int) -> str:
+    fields = "".join(f"  f{i}: int\n" for i in range(count))
+    reads = "".join(f"  let v{i} = wide.f{i}\n" for i in range(count))
+    return f"record Wide\n{fields}\ndef read(wide: Wide) -> unit =\n{reads}  ()\n"
+
+
+def _values_of_every_member(count: int) -> str:
+    members = "".join(f"  | M{i}(x: int)\n" for i in range(count))
+    values = "".join(f"  let v{i}: Wide = M{i}({i})\n" for i in range(count))
+    return f"enum Wide\n{members}\ndef build() -> unit =\n{values}  ()\n"
+
+
+@pytest.mark.parametrize("program", [_reads_of_every_field, _values_of_every_member])
+def test_using_every_part_of_a_type_costs_work_linear_in_their_number(
+    program: Callable[[int], str],
+) -> None:
+    assert_linear(lambda count: lower_inline_ir(program(count)), 20)
 
 
 def test_evidence_shared_by_both_arguments_of_every_nested_type_is_built_once() -> None:

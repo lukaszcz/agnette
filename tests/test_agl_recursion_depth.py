@@ -435,9 +435,9 @@ class TestReplQueriesReportNestingAsDiagnostic:
         assert [type(r.failure) for r in results] == [NestingTooDeepError]
 
 
-@pytest.mark.parametrize("max_call_depth", [1000, 10])
+@pytest.mark.parametrize(("max_call_depth", "reported_links"), [(1000, 3000), (10, 0)])
 def test_an_uncaught_exception_holding_a_deeply_nested_value_is_reported(
-    max_call_depth: int,
+    max_call_depth: int, reported_links: int
 ) -> None:
     source = """\
 enum Chain
@@ -466,3 +466,9 @@ program def main() -> unit =
     assert result.error is not None, result.diagnostics
     assert result.error.type_name == "Oops"
     assert result.error.to_message().startswith("AgL exception: Oops(")
+    links = 0
+    chain = result.error.fields["chain"]
+    while isinstance(chain, dict) and chain["$case"] == "Link":
+        links += 1
+        chain = chain["next"]
+    assert links == reported_links

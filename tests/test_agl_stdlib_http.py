@@ -443,6 +443,8 @@ program def main() -> unit =
     adapter.assert_complete()
 
     records = read_jsonl(trace_path)
+    [request_rec] = [r for r in records if r.get("kind") == "http_request"]
+    assert request_rec["headers"] == {}
     response_recs = [r for r in records if r.get("kind") == "http_response"]
     assert response_recs
     assert response_recs[0]["receive"] == "save"

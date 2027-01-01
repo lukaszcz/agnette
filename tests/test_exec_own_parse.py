@@ -736,6 +736,8 @@ record Job
             ('whole = { waits = ["6s"] }', 'Option::Some(value = Job(waits = ["6s config"]))'),
             ('deep = [["7s"], []]', '[["7s config"], []]'),
             ('same = ["8s"]', 'Option::Some(value = ["8s config"])'),
+            # What the component's own reading refuses is read as its type is.
+            ('counts = ["7", "dozen", 1]', "[7, 12, 1]"),
         ],
     )
     def test_strings_of_native_config_data_are_read_with_their_components_parse(
@@ -751,11 +753,17 @@ record Job
             "whole": "Option[Job]",
             "deep": "array[array[Secs]]",
             "same": "Waits",
+            "counts": "array[Count]",
         }[name]
         source = self._SOURCE + (
             "type Waits = Option[array[Secs]]\n"
             "instance Parse[Waits]\n"
             "  def parse(source, origin) = None\n"
+            "type Count = int\n"
+            "instance Parse[Count]\n"
+            "  def parse(source, origin) =\n"
+            '    if source != "dozen" => raise Abort(message = "no count")\n'
+            "    12\n"
             f"program def main({name}: {declared}) = print({name})\n"
         )
 

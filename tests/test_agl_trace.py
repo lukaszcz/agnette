@@ -616,6 +616,28 @@ class TestRetryRecords:
         assert response["stderr_tail"] == "too slow"
         assert response["intermediate_output"] == [{"type": "progress", "text": "started\n"}]
 
+    def test_interrupted_call_has_a_cancelled_agent_response(self, tmp_path: Path) -> None:
+        trace_path = tmp_path / "trace.jsonl"
+
+        def agent(request: AgentRequest) -> AgentResponse:
+            assert request.output_callback is not None
+            request.output_callback("progress", "started\n")
+            raise KeyboardInterrupt
+
+        with pytest.raises(KeyboardInterrupt):
+            run_inline_code(
+                _agent_runtime(agent),
+                'let a = AgentCommand("a")\nlet value: text = a.ask("work")\nvalue',
+                trace_file=trace_path,
+            )
+
+        [response] = [
+            record for record in read_jsonl(trace_path) if record["kind"] == "agent_response"
+        ]
+        assert response["ok"] is False
+        assert response["cancelled"] is True
+        assert response["intermediate_output"] == [{"type": "progress", "text": "started\n"}]
+
     def test_successful_response_carries_sandboxed_and_permission_mode(
         self, tmp_path: Path
     ) -> None:

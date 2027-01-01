@@ -1,0 +1,18 @@
+record Box[A]
+  item: A
+
+trait Named[A]
+  def name(self) -> text
+
+instance[A]{Parse[A]} Parse[Box[A]]
+  def parse(source, origin) = Box(Parse::parse(source, origin))
+
+instance[A] Named[Box[A]]
+  def name(self) = "box"
+
+def Parse::tag(self) -> text = "parse"
+def Named::tag(self) -> text = "named"
+
+program def main() -> unit =
+  let boxed = Box(fn(x: int) => x)
+  print(boxed.tag())

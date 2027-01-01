@@ -260,6 +260,7 @@ def _at(
         # Declarations name themselves; the end of a name still selects it.
         ("main.agl", "def twice", 4, "main.agl", "def twice", 4),
         ("main.agl", "twice(p.x)", 5, "main.agl", "def twice", 4),
+        ("lib.agl", "exception Oops", 10, "lib.agl", "exception Oops", 10),
         # Imported functions, constructors, types, and scopes.
         ("main.agl", "area(Shape", 0, "lib.agl", "def area", 4),
         ("main.agl", "Point(x = 1", 0, "lib.agl", "record Point", 7),

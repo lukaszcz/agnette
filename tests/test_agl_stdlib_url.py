@@ -187,6 +187,7 @@ def test_render_canonicalizes_a_hand_built_record(
   print Url("https", "x", None, "/%7e", [], None).render()
   print Url("file", "", None, "/tmp/x", [], None).render()
   print Url("http", "fe80::1%25Eth0", None, "/", [], None).render()
+  print Url("https", "x", None, "/é41", [], None).render()
 """
     out = _run(tmp_path, capsys, body)
 
@@ -199,6 +200,7 @@ def test_render_canonicalizes_a_hand_built_record(
         "https://x/%7e\n"
         "file:///tmp/x\n"
         "http://[fe80::1%25Eth0]/\n"
+        "https://x/%C3%A941\n"
     )
 
 
