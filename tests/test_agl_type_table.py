@@ -99,6 +99,7 @@ from tests._agl_helpers import (
     builtin_traits_table,
     enum_typedef,
     eq_comparable,
+    generic_instance,
     next_decl_id,
     record_type,
     register_typedef,
@@ -2646,7 +2647,7 @@ class TestEnvTypeHasMatchingTableDefSingleModule:
         typedef = table.get(ENTRY_ID, "Maybe")
         assert typedef is not None
         assert typedef.type_params == ("T",)
-        maybe = checked.type_env.instantiate_nominal("Maybe", (IntType(),))
+        maybe = generic_instance(checked.type_env, "Maybe", (IntType(),))
         assert isinstance(maybe, EnumType)
         result = _enum_fields(table, maybe)
         assert {v: dict(f) for v, f in result.items()} == {

@@ -114,6 +114,7 @@ from tests._agl_helpers import (
     all_node_ids,
     assert_no_inference_placeholder,
     check_agl_program,
+    generic_instance,
     strip_decl_ids,
 )
 from tests.agl.module_graph import (
@@ -606,16 +607,6 @@ class TestTypeEnvironment:
             generic.template, ("T",)
         )
         assert environment.declared_type_template(ENTRY_ID, "Plain") == TypeTemplate(plain)
-
-    def test_resolve_unknown_type_expr_kind_raises(self) -> None:
-        env = TypeEnvironment()
-        with pytest.raises(AglTypeError):
-            env.resolve_type_expr("not_a_type_expr")
-
-    def test_instantiate_nominal_unknown_raises(self) -> None:
-        env = TypeEnvironment()
-        with pytest.raises(AglTypeError):
-            env.instantiate_nominal("NotRegistered", ())
 
 
 # ---------------------------------------------------------------------------
@@ -4539,7 +4530,7 @@ class TestPartialConstructorAndValueCalls:
         )
         call = self._let_call(checked, "make")
         assert checked.node_types[call.node_id] == FunctionType(
-            params=(TextType(),), result=checked.type_env.instantiate_nominal("Box", (TextType(),))
+            params=(TextType(),), result=generic_instance(checked.type_env, "Box", (TextType(),))
         )
 
     def test_generic_constructor_expected_type_with_non_hole_fields(self) -> None:
@@ -4553,7 +4544,7 @@ class TestPartialConstructorAndValueCalls:
         call = self._let_call(checked, "make")
         assert checked.node_types[call.node_id] == FunctionType(
             params=(TextType(),),
-            result=checked.type_env.instantiate_nominal("Pair", (IntType(), TextType())),
+            result=generic_instance(checked.type_env, "Pair", (IntType(), TextType())),
         )
 
     def test_qualified_generic_constructor_partial(self) -> None:
@@ -4565,7 +4556,7 @@ class TestPartialConstructorAndValueCalls:
             "make"
         )
         call = self._let_call(checked, "make")
-        option = checked.type_env.instantiate_nominal("Option", (IntType(),))
+        option = generic_instance(checked.type_env, "Option", (IntType(),))
         assert checked.node_types[call.node_id] == FunctionType(
             params=(IntType(),),
             result=option,
@@ -4586,10 +4577,10 @@ class TestPartialConstructorAndValueCalls:
         pair_call = self._let_call(checked, "pair-with-one")
         box_call = self._let_call(checked, "make-box")
         assert checked.node_types[pair_call.node_id] == FunctionType(
-            params=(IntType(),), result=checked.type_env.instantiate_nominal("Pair", (IntType(),))
+            params=(IntType(),), result=generic_instance(checked.type_env, "Pair", (IntType(),))
         )
         assert checked.node_types[box_call.node_id] == FunctionType(
-            params=(TextType(),), result=checked.type_env.instantiate_nominal("Box", (TextType(),))
+            params=(TextType(),), result=generic_instance(checked.type_env, "Box", (TextType(),))
         )
 
     def test_partial_constructor_rejects_bad_type_arguments(self) -> None:
@@ -6296,7 +6287,7 @@ class TestFieldAccess:
         )
         decl = checked.resolved.program.body.items[3]
         assert isinstance(decl, LetDecl)
-        box_decimal = checked.type_env.instantiate_nominal("Box", (DecimalType(),))
+        box_decimal = generic_instance(checked.type_env, "Box", (DecimalType(),))
         assert checked.node_types[decl.value.node_id] == FunctionType((DecimalType(),), box_decimal)
 
     @pytest.mark.parametrize("result", ["array[U]", "int"])
@@ -6530,8 +6521,8 @@ class TestIsTest:
         node = r.resolved.program.body.items[2]
         assert isinstance(node, IsTest)
         assert r.node_types[node.node_id] == BoolType()
-        assert r.node_types[node.expr.node_id] == r.type_env.instantiate_nominal(
-            "Option", (IntType(),)
+        assert r.node_types[node.expr.node_id] == generic_instance(
+            r.type_env, "Option", (IntType(),)
         )
 
     def test_is_enum_variant_with_explicit_owner_type_arguments(self) -> None:
@@ -7683,7 +7674,7 @@ class TestBareConstructorTypeApply:
         binding = checked.resolved.program.body.items[-2]
         assert isinstance(binding, LetDecl)
         binding_type = checked.type_env.get_binding_type(binding.node_id)
-        option_type = checked.type_env.instantiate_nominal("Option", (IntType(),))
+        option_type = generic_instance(checked.type_env, "Option", (IntType(),))
         assert binding_type == option_type
 
     def test_owner_apply_on_a_record_selects_only_its_own_constructor(self) -> None:
@@ -10767,8 +10758,8 @@ class TestGenericConstructorInference:
             "let n = fallback(none, 3)\n"
             "n"
         )
-        box_type = checked.type_env.instantiate_nominal("Box", (IntType(),))
-        option_type = checked.type_env.instantiate_nominal("Option", (IntType(),))
+        box_type = generic_instance(checked.type_env, "Box", (IntType(),))
+        option_type = generic_instance(checked.type_env, "Option", (IntType(),))
         assert (
             checked.type_env.get_binding_type(checked.resolved.program.body.items[5].node_id)
             == box_type
@@ -10791,7 +10782,7 @@ class TestGenericConstructorInference:
             "let pair = use(Pair(left = ?, right = 1), 1)\n"
             "pair"
         )
-        pair_type = checked.type_env.instantiate_nominal("Pair", (IntType(),))
+        pair_type = generic_instance(checked.type_env, "Pair", (IntType(),))
         pair_call = checked.resolved.program.body.items[2]
         assert isinstance(pair_call, LetDecl)
         assert checked.type_env.get_binding_type(pair_call.node_id) == pair_type

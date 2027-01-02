@@ -1730,26 +1730,6 @@ class TypeEnvironment:
                 return local
         return self._program_generic_table.get((module_id, scope_path[:-1], scope_path[-1]))
 
-    def instantiate_nominal(
-        self,
-        name: str,
-        args: tuple[Type, ...],
-        span: SourceSpan | None = None,
-    ) -> RecordType | EnumType:
-        """Instantiate a generic type named *name* with *args*.
-
-        Returns a ``RecordType``/``EnumType`` handle with ``type_args`` set to
-        the supplied arguments; field/variant shapes are resolved later, by
-        handle, from the shared ``TypeTable``.
-
-        Raises ``AglTypeError`` for unknown names or arity mismatches.
-        The optional *span* is forwarded to the error for source-location reporting.
-        """
-        gdef = self._generic_types.get(name)
-        if gdef is None:
-            raise AglTypeError(f"Unknown generic type '{name}'.", span=span)
-        return self.instantiate_from_gdef(name, gdef, args, span=span)
-
     def instantiate_from_gdef(
         self,
         name: str,
@@ -1757,13 +1737,12 @@ class TypeEnvironment:
         args: tuple[Type, ...],
         span: SourceSpan | None = None,
     ) -> RecordType | EnumType:
-        """Instantiate a :class:`GenericTypeDef` with *args*, substituting type parameters.
+        """Instantiate *gdef*, the generic type named *name*, with *args*.
 
-        Unlike :meth:`instantiate_nominal`, this method accepts a pre-looked-up
-        ``GenericTypeDef`` directly, so callers that already have the definition
-        (e.g. cross-module generic constructor checks) do not need to register it
-        in the own-module ``_generic_types`` table.
-        The optional *span* is forwarded to any ``AglTypeError`` raised.
+        Returns a ``RecordType``/``EnumType`` handle with ``type_args`` set to
+        the supplied arguments; field/variant shapes are resolved later, by
+        handle, from the shared ``TypeTable``. Raises ``AglTypeError``, located
+        at *span*, for the wrong number of arguments.
         """
         if len(args) != len(gdef.type_params):
             raise AglTypeError(
@@ -2303,7 +2282,7 @@ class TypeEnvironment:
         """Apply *args* to *name*, a type this module's own namespace stores."""
         gdef = self._generic_types.get(name)
         if gdef is not None:
-            return self.instantiate_nominal(name, args, span=span)
+            return self.instantiate_from_gdef(name, gdef, args, span=span)
         alias_def = self._resolved_aliases.get(name)
         if alias_def is not None:
             return self.instantiate_alias(name, alias_def, args, span=span)
@@ -2368,7 +2347,7 @@ class TypeEnvironment:
 
     def resolve_type_expr(
         self,
-        type_expr: object,
+        type_expr: "TypeExpr",
         *,
         span: SourceSpan | None = None,
         _resolving: tuple[str, ...] = (),
@@ -2465,39 +2444,32 @@ class TypeEnvironment:
                 _resolving=_resolving,
                 type_vars=type_vars,
             )
-        if isinstance(type_expr, AppliedT):
-            eff_span = span if span is not None else type_expr.span
-            qualifier = type_expr.qualifier
-            owner_member = (
-                None
-                if qualifier is None
-                else self.resolve_owner_applied_inline_member_type(
-                    qualifier, type_expr.name, type_vars=type_vars, span=eff_span
-                )
+        eff_span = span if span is not None else type_expr.span
+        qualifier = type_expr.qualifier
+        owner_member = (
+            None
+            if qualifier is None
+            else self.resolve_owner_applied_inline_member_type(
+                qualifier, type_expr.name, type_vars=type_vars, span=eff_span
             )
-            resolved_args = tuple(
-                self.resolve_type_expr(a, span=None, _resolving=_resolving, type_vars=type_vars)
-                for a in type_expr.args
-            )
-            rendered = render_qualified_name(qualifier, type_expr.name)
-            if owner_member is not None:
-                raise AglTypeError(
-                    f"Type '{rendered}' does not take type arguments.", span=eff_span
-                )
-            selected = self._selected_key(selection_node_id(type_expr))
-            return self._resolve_applied_key(
-                selected,
-                self._local_type_name(type_expr.name, selected),
-                rendered,
-                resolved_args,
-                eff_span,
-                body_span=span,
-                resolving=_resolving,
-                type_vars=type_vars,
-            )
-        raise AglTypeError(
-            f"Unknown type expression: {type_expr!r}",
-            span=span,
+        )
+        resolved_args = tuple(
+            self.resolve_type_expr(a, span=None, _resolving=_resolving, type_vars=type_vars)
+            for a in type_expr.args
+        )
+        rendered = render_qualified_name(qualifier, type_expr.name)
+        if owner_member is not None:
+            raise AglTypeError(f"Type '{rendered}' does not take type arguments.", span=eff_span)
+        selected = self._selected_key(selection_node_id(type_expr))
+        return self._resolve_applied_key(
+            selected,
+            self._local_type_name(type_expr.name, selected),
+            rendered,
+            resolved_args,
+            eff_span,
+            body_span=span,
+            resolving=_resolving,
+            type_vars=type_vars,
         )
 
     def _resolve_name_type(

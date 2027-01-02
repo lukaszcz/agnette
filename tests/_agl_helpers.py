@@ -166,7 +166,7 @@ from agnette.agl.type_schema import (
     derive_schema_and_decode,
     engine_setting_decoders,
 )
-from agnette.agl.typecheck.env import CheckedModule
+from agnette.agl.typecheck.env import CheckedModule, TypeEnvironment
 from agnette.agl.typecheck.program import CheckedProgram, check_program
 from agnette.agl.warning_policy import WarningPolicy
 from agnette.agl.zones import ParamZone
@@ -614,6 +614,13 @@ def all_node_ids(obj: object, seen: set[int] | None = None) -> set[int]:
         for item in obj:
             all_node_ids(item, seen)
     return seen
+
+
+def generic_instance(
+    environment: TypeEnvironment, name: str, args: tuple[Type, ...]
+) -> RecordType | EnumType:
+    """The generic type *name* of *environment*'s own module applied to *args*."""
+    return environment.instantiate_from_gdef(name, environment.generic_type_of(name), args)
 
 
 def strip_decl_ids(t: Type) -> Type:
