@@ -455,8 +455,8 @@ Paths are dotted in flags and TOML; `::` is only for declaration paths in AgL so
   completion without disabling it.
 
 **Help.** Selected-program help shows its usual options first, then one `Parameters of MODULE`
-section for each module declaring a reached module or function parameter, then an
-`Execution options` section listing the engine settings and the shared execution options. Each
+section for each module declaring a reached module or function parameter (`Module parameters`
+for those the file itself declares), then an `Execution options` section listing the engine settings and the shared execution options. Each
 visible parameter appears under its shortest resolving spelling, so a shadowed one shows only
 qualified spellings; one with no resolving spelling is omitted.
 

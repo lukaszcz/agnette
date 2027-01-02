@@ -948,6 +948,8 @@ def _help_section_title(entry: ParamSurfaceEntry) -> str:
     """Return the help section *entry* is listed under."""
     if entry.param.kind is HostParamKind.ENGINE:
         return EXECUTION_OPTIONS_SECTION
+    if entry.param.module.is_entry:
+        return "Module parameters"
     return f"Parameters of {entry.section}"
 
 
