@@ -78,8 +78,8 @@ def installed_versions(path: Sequence[str] | None = None) -> dict[str, str]:
 
     versions: dict[str, str] = {}
     for distribution in metadata.distributions(path=list(sys.path if path is None else path)):
-        name = distribution.metadata.get("Name")
-        version = distribution.metadata.get("Version")
+        fields = distribution.metadata  # Parsed on every access.
+        name, version = fields.get("Name"), fields.get("Version")
         if name is not None and version is not None:
             versions.setdefault(canonicalize_name(name), version)
     return versions

@@ -36,13 +36,16 @@ __all__ = [
 SignalMask = set[int | signal.Signals]
 _DRAIN_CHUNK = 512
 
+# What ``valid_signals`` makes anew on each call; a platform's never change.
+_VALID_SIGNALS = signal.valid_signals()
+
 
 def handled_signals() -> SignalMask:
     """The signals that now have a Python handler: the only ones whose delivery runs Python code.
 
     A section holding them does not cover a handler installed inside it for another signal.
     """
-    return {number for number in signal.valid_signals() if callable(signal.getsignal(number))}
+    return {number for number in _VALID_SIGNALS if callable(signal.getsignal(number))}
 
 
 @contextmanager
