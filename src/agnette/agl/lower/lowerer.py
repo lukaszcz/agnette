@@ -29,6 +29,7 @@ from agnette.agl.ir.builtin_nominals import (
 from agnette.agl.ir.builtin_vars import builtin_var_key
 from agnette.agl.ir.contracts import (
     ConversionFailureMode,
+    ConversionStrategy,
     DecodeSource,
     ExceptionFieldEncode,
 )
@@ -2900,8 +2901,6 @@ class _Lowerer:
                         failure_mode=failure_mode,
                         source_label=runtime_label(source_type),
                     )
-                if spec.kind is CastKind.IDENTITY_UPCAST and not test_only:
-                    return inner
                 if spec.kind is CastKind.GENERIC:
                     operands = self._evidence_operands(nid, span)
                     show = operands[0] if spec.generic_show else None
@@ -2925,7 +2924,7 @@ class _Lowerer:
                         target_label=runtime_label(spec.target_type),
                         evidence=self._show_operand(nid, span),
                     )
-                converted = self._lower_conversion(
+                return self._lower_conversion(
                     inner,
                     source_type,
                     spec.target_type,
@@ -2934,9 +2933,6 @@ class _Lowerer:
                     node_id=nid,
                     failure_mode=failure_mode,
                 )
-                if isinstance(converted, IrConvert):
-                    return replace(converted, evidence=self._show_operand(nid, span))
-                return converted
 
             case IsTest(expr=operand, negated=negated, span=span, node_id=nid):
                 member = cast(ConstructorRef, self._checked.constructor_ref_for(nid))
@@ -4306,6 +4302,8 @@ class _Lowerer:
     ) -> IrExpr:
         """Plan *kind*'s conversion and wrap *value_ir* in an ``IrConvert`` or ``IrDecode``.
 
+        An ``as`` that keeps its value is *value_ir* itself; ``as?`` still wraps it in ``Some``.
+
         A decoding conversion reads its target descriptor from the evidence the checker
         recorded at *node_id* (a closed target's descriptor, or one composed from the
         enclosing function's evidence).
@@ -4319,6 +4317,11 @@ class _Lowerer:
         )
         match plan:
             case TotalConversion():
+                if (
+                    plan.conversion is ConversionStrategy.NOOP
+                    and failure_mode is not ConversionFailureMode.RETURN_OPTION
+                ):
+                    return value_ir
                 return IrConvert(
                     location=self._loc(span),
                     value=value_ir,
@@ -4326,6 +4329,7 @@ class _Lowerer:
                     source_label=plan.source_label,
                     target_label=plan.target_label,
                     failure_mode=failure_mode,
+                    evidence=self._show_operand(node_id, span),
                 )
             case DecodingConversion():
                 descriptor, *show = self._evidence_operands(node_id, span)

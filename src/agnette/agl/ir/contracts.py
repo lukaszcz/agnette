@@ -482,7 +482,7 @@ class ParamDecoder:
 class ConversionStrategy(enum.Enum):
     """How a total cast other than ``as json`` realizes its conversion (resolved at lowering)."""
 
-    NOOP = "noop"  # identity / already-assignable (return value unchanged)
+    NOOP = "noop"  # the value unchanged; only ``as?`` reaches the IR, to build its ``Some``
     WIDEN_INT_TO_DECIMAL = "widen_int_to_decimal"
     NARROW_DECIMAL_TO_INT = "narrow_decimal_to_int"  # fallible: a non-integral decimal fails
     RENDER_TO_TEXT = "render_to_text"

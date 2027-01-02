@@ -730,6 +730,55 @@ def test_golden_total_as_question_lowers_to_ir_convert() -> None:
     assert value.conversion is ConversionStrategy.WIDEN_INT_TO_DECIMAL
 
 
+_ALIASES = """\
+type Name = text
+type Ref = text
+type Names = array[Name]
+"""
+
+
+def test_noop_as_lowers_to_the_operand() -> None:
+    """An `as` that keeps its value, through aliases or not, adds no node."""
+    program = _lower(
+        f"{_ALIASES}"
+        'let raw = "a"\n'
+        "let texts = [raw]\n"
+        "let same = raw as text\n"
+        "let name = raw as Name\n"
+        "let sibling = name as Ref\n"
+        "let back = name as text\n"
+        "let names = texts as Names\n"
+        "()\n"
+    )
+    for bound in ("same", "name", "sibling", "back", "names"):
+        assert isinstance(_program_bound_value(program, bound), IrLoad), bound
+
+
+def test_noop_as_keeps_the_value_itself() -> None:
+    values = evaluate_ir(
+        f"{_ALIASES}"
+        'let texts = ["a"]\n'
+        "let names = texts as Names\n"
+        "let back = names as array[text]\n"
+        "()\n"
+    )
+    assert values["names"] is values["texts"]
+    assert values["back"] is values["texts"]
+
+
+def test_noop_as_around_a_rendering_keeps_its_custom_show() -> None:
+    values = evaluate_ir(
+        f"{_ALIASES}"
+        "record Point\n"
+        "  x: int\n"
+        "instance Show[Point]\n"
+        '  def show(self) -> text = "custom"\n'
+        "let shown = (Point(x = 1) as text) as Name\n"
+        "()\n"
+    )
+    assert values["shown"] == TextValue("custom")
+
+
 def _strategy_of(program, name: str) -> ConversionStrategy:
     value = _program_bound_value(program, name)
     assert isinstance(value, IrConvert)
@@ -739,15 +788,10 @@ def _strategy_of(program, name: str) -> ConversionStrategy:
 
 def test_golden_widen_and_render_and_tojson_strategies() -> None:
     program = _lower(
-        "let widened = 3 as decimal\n"
-        "let identity = 42 as int\n"
-        "let rendered = 42 as text\n"
-        "let encoded = 42 as json\n"
-        "()\n"
+        "let widened = 3 as decimal\nlet rendered = 42 as text\nlet encoded = 42 as json\n()\n"
     )
 
     assert _strategy_of(program, "widened") is ConversionStrategy.WIDEN_INT_TO_DECIMAL
-    assert _strategy_of(program, "identity") is ConversionStrategy.NOOP
     assert _strategy_of(program, "rendered") is ConversionStrategy.RENDER_TO_TEXT
     encoded = _program_bound_value(program, "encoded")
     assert isinstance(encoded, IrConvert)
@@ -799,13 +843,6 @@ _BOTTOM_JSON_CAST_SOURCES = (
     'let result: json = (raise Abort(message = "stop")) as json\n()\n',
     'let result = (raise Abort(message = "stop")) as? json\n()\n',
 )
-
-
-@pytest.mark.parametrize("source", _BOTTOM_JSON_CAST_SOURCES)
-def test_golden_bottom_json_cast_lowers_to_noop(source: str) -> None:
-    value = _bound_value(source, "result")
-    assert isinstance(value, IrConvert)
-    assert value.conversion is ConversionStrategy.NOOP
 
 
 @pytest.mark.parametrize("source", _BOTTOM_JSON_CAST_SOURCES)
