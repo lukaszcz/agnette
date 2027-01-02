@@ -109,8 +109,8 @@ class EntryResult:
     ``ok``
         ``True`` iff there are no error diagnostics AND no runtime error.
     ``installed``
-        Names installed before a failed entry stopped. Empty for pre-execution
-        failures and successful entries.
+        Full names (``Scope::name``) of the declarations installed before a failed entry
+        stopped. Empty for pre-execution failures and successful entries.
     ``quote_strings``
         Whether REPL echo should quote a top-level text value. This is normally
         ``True``. The only exception is a standalone ``ask`` builtin entry,

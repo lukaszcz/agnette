@@ -4875,6 +4875,26 @@ class TestFailureEffects:
         assert use.ok
         assert use.value is not None and _int(use.value) == 30
 
+    def test_a_failed_entry_reports_the_scoped_declarations_it_installed(self) -> None:
+        session = open_session(default_stdlib=False)
+        failed = session.eval_entry(
+            "record Box\n  size: int\n"
+            "def Box::double(self) -> int = self.size * 2\n"
+            "\n"
+            "scope Shop\n"
+            "  enum Size\n    | Small\n    | Large\n"
+            "\n"
+            "  scope Till\n    let open = 1\n  end Till\n"
+            "\n"
+            "  let closed = [1][4]\n"
+            "  let never = 2\n"
+            "end Shop"
+        )
+
+        assert not failed.ok
+        assert failed.installed == ("Box", "Box::double", "Shop::Size", "Shop::Till::open")
+        assert loop_output(session, "Box(2).double() + Shop::Till::open") == ["5"]
+
     def test_forward_let_argument_failure_precedes_later_written_argument(self) -> None:
         session = open_session(default_stdlib=False)
         assert session.eval_entry("var marked = false").ok
@@ -5176,6 +5196,7 @@ class TestFailureEffects:
                         "scope A\n  record T\n    value: int\nend A\n\n"
                         "def keep(value: A::T) -> A::T = value\n",
                         "\nscope B\n  record T\n    value: int\nend B",
+                        "A::T",
                         "keep",
                     ),
                     {

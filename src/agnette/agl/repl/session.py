@@ -1623,7 +1623,11 @@ class ReplSession:
         entry_module_id: ModuleId,
         unpromoted_library_modules: "Iterable[CheckedModule]",
     ) -> tuple[str, ...]:
-        """Promote declarations whose IR initialization completed in this entry."""
+        """Promote declarations whose IR initialization completed in this entry.
+
+        Returns the full names of those declared in a *partial* entry, in source order, and
+        nothing for a complete one.
+        """
         from agnette.agl.scope.symbols import ScopeNode
         from agnette.agl.scope.type_owners import beneath, replaced_aliases
         from agnette.agl.syntax.nodes import (
@@ -1636,6 +1640,7 @@ class ReplSession:
             VarDecl,
             VariantDef,
             scope_names,
+            scoped_public_name,
             static_items,
         )
         from agnette.agl.typecheck.declaration_validation import (
@@ -1764,15 +1769,15 @@ class ReplSession:
                 continue
             self._session_scope.bindings[name] = ref
         installed = (
-            self._installed_report(
-                program,
-                promoted_binding_node_ids=promoted_binding_node_ids,
-                promoted_type_names=frozenset(
-                    name for path, name in promoted_type_name_paths if not path
-                ),
+            tuple(
+                scoped_public_name(item.scope_path, item.name)
+                for item in entry_declarations
+                if isinstance(item, named_declarations)
+                and item.name is not None
+                and item.node_id in promoted_declaration_ids
             )
             if partial
-            else []
+            else ()
         )
 
         # Keep only namespace paths reached by execution or required by a
@@ -1918,38 +1923,6 @@ class ReplSession:
             if isinstance(item, InfixDecl) and item.node_id in promoted_declaration_ids
         )
         self._next_node_id = next_start_id
-        return tuple(installed)
-
-    @staticmethod
-    def _installed_report(
-        program: "Program",
-        *,
-        promoted_binding_node_ids: set[int],
-        promoted_type_names: frozenset[str],
-    ) -> list[str]:
-        """Return every promoted declaration name for a partial entry's report.
-
-        Ordered by the entry's source items: a promoted value binding (function /
-        var) or a promoted type declaration (record / enum /
-        exception / type alias) contributes its declared name. An enum's
-        variant names are never listed separately, only the enum's own declared name.
-        """
-        from agnette.agl.syntax.nodes import (
-            FuncDef,
-            InstanceDeclaration,
-            LetDecl,
-            TypeNamespaceDeclaration,
-            VarDecl,
-        )
-
-        binding_items = (FuncDef, LetDecl, VarDecl, InstanceDeclaration)
-        installed: list[str] = []
-        for item in program.body.items:
-            if isinstance(item, binding_items):
-                if item.name is not None and item.node_id in promoted_binding_node_ids:
-                    installed.append(item.name)
-            elif isinstance(item, TypeNamespaceDeclaration) and item.name in promoted_type_names:
-                installed.append(item.name)
         return installed
 
     def frame_value(self, symbol: "SymbolId | None") -> "Value | None":
