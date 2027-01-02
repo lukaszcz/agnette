@@ -950,17 +950,19 @@ class _Resolver(ModuleSources):
         module before any walks its bodies (:meth:`resolve`): a path read
         through another module's alias reads that module's tables.
         """
-        type_owners = self._declared_type_owners()
-        # A retained path's owner is re-derived through the index rather than
-        # read off its stored, declaration-time value: an alias's
-        # reachable members/hidden set can go stale as later entries change
-        # what is imported (``TypeOwnerIndex.owner``). Constructor candidates
-        # read this one derivation.
-        current_type_owners = {
-            path: owner
-            for path in {**self._repl_session_type_paths, **type_owners}
-            if (owner := self._type_owners.owner((self._module_id, _bare_atom(path)))) is not None
-        }
+        with self._uses.resolving_types():
+            type_owners = self._declared_type_owners()
+            # A retained path's owner is re-derived through the index rather than
+            # read off its stored, declaration-time value: an alias's
+            # reachable members/hidden set can go stale as later entries change
+            # what is imported (``TypeOwnerIndex.owner``). Constructor candidates
+            # read this one derivation.
+            current_type_owners = {
+                path: owner
+                for path in {**self._repl_session_type_paths, **type_owners}
+                if (owner := self._type_owners.owner((self._module_id, _bare_atom(path))))
+                is not None
+            }
         # Pre-pass 3: collect constructor candidates from the module's current
         # types: the earlier REPL entries' this entry leaves current, then its own.
         self._collect_constructor_candidates(current_type_owners)

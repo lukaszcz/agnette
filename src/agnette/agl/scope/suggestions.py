@@ -132,7 +132,7 @@ class Suggestions:
 
     def close(self, name: str, selects: Callable[[str], bool], names: Iterable[str]) -> str:
         """The advice offering the names spelled like bare *name*, as :meth:`bare` finds them."""
-        return close_name_hint(name, filter(selects, {*names, *self._declared_names()}))
+        return close_name_hint(name, {*names, *self._declared_names()}, selects)
 
     def _close_qualified(self, name: str, kind: LookupKind) -> str:
         """The advice offering the closest name to *name* reached only qualified, so spelled."""
@@ -171,9 +171,10 @@ class Suggestions:
                 for path in deeper
             )
             return spelled_hint(spelled)
-        members = sorted(name for name in self._declared_names() if selects((name,)))
+        names = self._declared_names()
         if not chain.segments:
-            return close_name_hint(chain.member, members)
+            return close_name_hint(chain.member, names, lambda name: selects((name,)))
+        members = sorted(name for name in names if selects((name,)))
         return name_hint(chain.member, members, "known members")
 
     def qualifier(self, chain: QualifierChain) -> str:

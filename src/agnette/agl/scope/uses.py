@@ -293,6 +293,10 @@ class UseReader:
         self._reads: _UseReads | None = None
         # What every read learned, once the tables are complete.
         self._shared: _UseReads | None = None
+        # While the module's types are resolved (:meth:`resolving_types`), what reads learned
+        # since the type-owner index last progressed, and where it stood.
+        self._resolving_types = False
+        self._provisional: tuple[tuple[int, int], _UseReads] | None = None
         # How many outermost reads began: what each learned is its own.
         self._outermost_reads = 0
         # Whether each use is a single-item rename, the target it names, and
@@ -347,7 +351,7 @@ class UseReader:
         horizon, reads = self._horizon, self._reads
         if reads is None:
             self._outermost_reads += 1
-            current = self._shared or _UseReads(self._value_reads)
+            current = self._learned() or _UseReads(self._value_reads)
         else:
             current = reads
         self._horizon, self._reads = decl.node_id, current
@@ -407,9 +411,10 @@ class UseReader:
         first name rather than on every path read. This keeps the reads of paths through
         many globs from multiplying.
         """
-        reads = self._shared
-        if reads is None:
+        learned = self._learned()
+        if learned is None:
             return None
+        reads = self._reads or learned
         first = relative[0]
         index = self._indexes[id(layer)]
         horizon = self._horizon
@@ -517,6 +522,28 @@ class UseReader:
     def share_reads(self) -> None:
         """Share what reads learn among all later reads: the module's tables are complete."""
         self._shared = _UseReads(self._value_reads)
+
+    @contextmanager
+    def resolving_types(self) -> Iterator[None]:
+        """Share what reads learn while the block, which changes no table, resolves types.
+
+        A read presumes the types being resolved, so what it learns holds only until the
+        type-owner index progresses.
+        """
+        self._resolving_types = True
+        try:
+            yield
+        finally:
+            self._resolving_types = False
+
+    def _learned(self) -> _UseReads | None:
+        """What an outermost read beginning now shares with others; ``None`` for nothing."""
+        if self._shared is not None or not self._resolving_types:
+            return self._shared
+        progress = self._type_owners.progress
+        if self._provisional is None or self._provisional[0] != progress:
+            self._provisional = progress, _UseReads(self._value_reads)
+        return self._provisional[1]
 
     def _use_renames(self, site: ScopePath, decl: UseDecl) -> bool:
         """Whether *decl*, written in region *site*, is a single-item rename.

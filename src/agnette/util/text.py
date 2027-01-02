@@ -14,7 +14,8 @@ from __future__ import annotations
 
 import json
 import textwrap
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
+from itertools import chain, islice
 
 from agnette.util.unicode import visible_text
 
@@ -227,6 +228,8 @@ def matching_candidates(candidates: Iterable[str], prefix: str) -> tuple[str, ..
 
 #: Names a message lists before it counts the rest, and the longest name it looks for a match to.
 _LISTED_NAMES = 12
+#: The most spellings offered for a mistyped name, not counting case and word separators.
+_CLOSE_SPELLINGS = 3
 _MATCHED_NAME_LENGTH = 64
 
 
@@ -235,10 +238,13 @@ def _spelling_key(name: str) -> str:
     return name.casefold().replace("_", "-")
 
 
-def close_names(name: str, known: Iterable[str]) -> list[str]:
+def close_names(
+    name: str, known: Iterable[str], accept: Callable[[str], bool] | None = None
+) -> list[str]:
     """Return the *known* names spelled like *name*, closest first; none for an overlong *name*.
 
-    Names differing in case and separators alone come in alphabetical order.
+    Names differing in case and separators alone come in alphabetical order. Only names that
+    *accept* takes count; it is asked of no name spelled otherwise.
     """
     if len(name) > _MATCHED_NAME_LENGTH:
         return []
@@ -247,11 +253,11 @@ def close_names(name: str, known: Iterable[str]) -> list[str]:
     spelled: dict[str, list[str]] = {}
     for candidate in dict.fromkeys(known, ""):
         spelled.setdefault(_spelling_key(candidate), []).append(candidate)
-    return [
-        candidate
-        for key in get_close_matches(_spelling_key(name), list(spelled), cutoff=0.7)
-        for candidate in sorted(spelled[key])
-    ]
+    if not spelled:
+        return []
+    alike = get_close_matches(_spelling_key(name), list(spelled), n=len(spelled), cutoff=0.7)
+    accepted = (sorted(filter(accept, spelled[key])) for key in alike)
+    return list(chain.from_iterable(islice(filter(None, accepted), _CLOSE_SPELLINGS)))
 
 
 def name_clause(name: str, known: Iterable[str], label: str) -> str:

@@ -2152,3 +2152,23 @@ def test_an_alias_of_what_its_import_cycle_exports_has_the_members_of_its_target
     )
 
     assert (phase, identity) == ("accepted", "record c::K::R::Red")
+
+
+def test_an_alias_to_a_nested_type_is_read_past_a_glob_from_its_import_cycle(
+    tmp_path: Path,
+) -> None:
+    """``a`` reads ``b``'s ``V`` before ``b``'s own turn; ``b``'s glob exposes none of its path."""
+    phase, _error, _span, identity = inline_verdict(
+        tmp_path,
+        {
+            "entry": "import a\na::T::Red",
+            "a": "import b\ntype T = b::V\n",
+            "b": (
+                "import a\nuse Near::*\ntype V = Far::Deep::R\ntype W = a::T\n\n"
+                "scope Near\n  def f() -> int = 1\nend Near\n\n"
+                "scope Far\n\n  scope Deep\n    enum R = Red | Blue\n  end Deep\nend Far\n"
+            ),
+        },
+    )
+
+    assert (phase, identity) == ("accepted", "record b::Far::Deep::R::Red")

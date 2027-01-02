@@ -331,17 +331,22 @@ class TypeOwnerIndex:
         finally:
             self._projected = None
 
+    @property
+    def progress(self) -> tuple[int, int]:
+        """How many types are resolved, and being resolved: equal only where the same ones are."""
+        return self._resolved, len(self._resolving)
+
     def _view(self, module_id: ModuleId) -> object:
         """What a read made now in *module_id* sees that another of the same outermost read may not.
 
-        The module's uses (*read_view*), and which
-        types are resolved and which presumed (being resolved): types
-        resolve in order and those being resolved nest, so the two counts
-        name both. One outermost read changes nothing else a projection
-        reads, and a count once passed never returns: a projection is found
-        again only where reading it afresh gives the same.
+        The module's uses (*read_view*), and which types are resolved and
+        which presumed (:attr:`progress`): types resolve in order and those
+        being resolved nest, so the two counts name both. One outermost read
+        changes nothing else a projection reads, and a count once passed never
+        returns: a projection is found again only where reading it afresh
+        gives the same.
         """
-        return self._read_view(module_id), self._resolved, len(self._resolving)
+        return self._read_view(module_id), self.progress
 
     def _projected_owner(self, qname: QName, retained: TypeOwner, alias: TypeAlias) -> TypeOwner:
         """Project retained alias *alias* at *qname* (:meth:`_current_retained_owner`)."""

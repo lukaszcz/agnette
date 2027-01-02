@@ -74,6 +74,18 @@ def test_close_names_do_not_depend_on_the_order_of_the_known_ones() -> None:
     assert close_names("shown", known) == close_names("shown", known[::-1])
 
 
+def test_only_close_names_are_asked_for_and_those_refused_make_room_for_others() -> None:
+    known = ["zzz", *(f"retry-limit{end}" for end in "abcdef")]
+    asked: list[str] = []
+
+    def accept(name: str) -> bool:
+        asked.append(name)
+        return name[-1] not in "df"
+
+    assert close_names("retry-limit", known, accept) == [f"retry-limit{end}" for end in "ecb"]
+    assert "zzz" not in asked
+
+
 def test_a_long_list_of_known_names_is_cut_and_counts_the_rest() -> None:
     clause = name_clause("zzz", [f"option{index}" for index in range(15)], "known options")
     assert "'option11'" in clause

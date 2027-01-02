@@ -174,18 +174,19 @@ def test_a_name_beneath_globs_costs_work_linear_in_their_number(tmp_path: Path, 
     assert_linear(run, 4)
 
 
-def test_advice_on_a_mistyped_member_does_not_multiply_with_each_retained_glob(
-    tmp_path: Path,
+@pytest.mark.parametrize("mistyped", ["Color::Rde", "Rde", "fn(c: Color::Rde) => c"])
+def test_a_mistyped_name_does_not_cost_more_with_each_retained_glob(
+    tmp_path: Path, mistyped: str
 ) -> None:
     def steps(globs: int) -> int:
         root = tmp_path / str(globs)
         root.mkdir()
         session = repl_session_with_root(root)
-        for i in range(globs):
-            eval_ok(session, f"scope s{i}\n  enum E{i}\n    | A{i}\nend s{i}")
-            eval_ok(session, f"use s{i}::*")
+        regions = [f"scope s{i}\n  enum E{i}\n    | A{i}\nend s{i}\n" for i in range(globs)]
+        eval_ok(session, "".join(regions))
+        eval_ok(session, "".join(f"use s{i}::*\n" for i in range(globs)))
         eval_ok(session, "enum Color\n  | Red\n  | Green")
         session.eval_entry("Color::Blue")  # Loads what the first error of a process needs.
-        return loop_steps_in(lambda: session.eval_entry("Color::Rde"))
+        return loop_steps_in(lambda: session.eval_entry(mistyped))
 
-    assert steps(3) < 2 * steps(1)
+    assert steps(8) < 2 * steps(1)

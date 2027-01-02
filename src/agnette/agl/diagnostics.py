@@ -265,12 +265,15 @@ def name_hint(name: str, known: Iterable[str], label: str) -> str:
     return f" {clause}{'' if clause.endswith('?') else '.'}" if clause else ""
 
 
-def close_name_hint(name: str, known: Iterable[str]) -> str:
+def close_name_hint(
+    name: str, known: Iterable[str], accept: Callable[[str], bool] | None = None
+) -> str:
     """Return the sentence, led by a space, offering the *known* names spelled like *name*.
 
-    Empty when none is; for a *known* too many to list, such as every name of a scope.
+    Empty when none is; for a *known* too many to list, such as every name of a scope. See
+    :func:`~agnette.util.text.close_names` for *accept*.
     """
-    return name_hint(name, close_names(name, known), "")
+    return name_hint(name, close_names(name, known, accept), "")
 
 
 #: At most this many spellings of what an unresolved name may mean are offered.
