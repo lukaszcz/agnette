@@ -6,12 +6,11 @@ import re
 from importlib.metadata import version
 
 from click.testing import CliRunner
-from typer.main import get_command
 
-import agnette.agm.cli as cli
 from agnette.packages.manifest import load_manifest
 from agnette.stdlib_locator import shipped_stdlib_root
 from agnette.version import AGM_VERSION
+from tests._cli_command import agm_command
 
 
 def test_agm_version_has_plain_semver_shape() -> None:
@@ -31,7 +30,7 @@ def test_shipped_standard_library_matches_runtime_version() -> None:
 def test_bare_version_option_displays_agm_and_agl_stdlib_versions() -> None:
     manifest = load_manifest(shipped_stdlib_root() / "package.toml")
 
-    result = CliRunner().invoke(get_command(cli.app), ["--version"], prog_name="agm")
+    result = CliRunner().invoke(agm_command(), ["--version"], prog_name="agm")
 
     assert result.exit_code == 0
     agm_line, stdlib_line = result.stdout.splitlines()

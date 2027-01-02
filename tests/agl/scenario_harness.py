@@ -32,11 +32,12 @@ from agnette.agent.session.protocol import (
 )
 from agnette.agent.session.service import SessionService
 from agnette.agent.spec import PermissionMode
+from agnette.agl.compiled_entry import CompiledEntry
 from agnette.agl.diagnostics import Diagnostic
 from agnette.agl.ir.builtin_vars import builtin_var_key
 from agnette.agl.ir.contracts import JsonContractRequest
 from agnette.agl.modules.ids import STD_CONFIG_ID
-from agnette.agl.pipeline import PreparedProgram, ProgramDiscovery
+from agnette.agl.pipeline import PreparedProgram
 from agnette.agl.runtime import host_session
 from agnette.agl.runtime.externs import active_call_site
 from agnette.agl.runtime.fork_participants import register_built_ins
@@ -1153,7 +1154,7 @@ def agent_from_spec(name: str, spec: Any) -> ScriptedAgent:
     )
 
 
-type CompilationCache = dict[tuple[bool, bool], list[tuple[PreparedProgram, ProgramDiscovery]]]
+type CompilationCache = dict[tuple[bool, bool], list[tuple[PreparedProgram, CompiledEntry]]]
 
 
 def argument_value(value: object) -> HostValue:
@@ -1183,7 +1184,7 @@ def _run_prepared_entry(
     positional: list[Any] | None = None,
     process_environment: dict[str, str] | None = None,
     engine_seeds: dict[Any, Value] | None = None,
-    discovery: ProgramDiscovery | None = None,
+    compiled: CompiledEntry | None = None,
     trace_file: Path | None = None,
 ) -> Any:
     """Run the sole selected file-style entry through the public pipeline seams.
@@ -1194,16 +1195,16 @@ def _run_prepared_entry(
     setting — is evaluated and seeded exactly like one that declares
     parameters or receives module parameters.
     """
-    if discovery is None:
-        discovery = runtime.discover_programs(prepared)
-    if discovery.compiled is None:
+    if compiled is None:
+        compiled = runtime.compile_entry(prepared)
+    if compiled.linked is None and not compiled.lowering_failure:
         return runtime.run_prepared(
             prepared,
             builtin_var_seeds=engine_seeds,
             process_environment=process_environment,
             trace_file=trace_file,
         )
-    entry_programs = [item for item in discovery.programs if item.module.is_entry]
+    entry_programs = [item for item in compiled.programs if item.module.is_entry]
     assert len(entry_programs) == 1
     entry_program = entry_programs[0]
 
@@ -1215,7 +1216,7 @@ def _run_prepared_entry(
         )
 
     params: dict[object, ProgramParamInfo | HostParamInfo] = {
-        **{param.key: param for param in discovery.params_for(entry_program)},
+        **{param.key: param for param in compiled.params_for(entry_program)},
         **{entry_program.param_key(item.name): item for item in entry_program.parameters},
     }
     positional = positional or []
@@ -1223,6 +1224,7 @@ def _run_prepared_entry(
         runtime,
         prepared,
         entry_program,
+        entry=compiled,
         positional=tuple(
             map(
                 argument_value,
@@ -1236,7 +1238,7 @@ def _run_prepared_entry(
         param_values={
             key: argument_value(projected_raw(params[key], value) if key in params else value)
             for key, value in {
-                **module_param_values(discovery, entry_program, module_params),
+                **module_param_values(compiled, entry_program, module_params),
                 **function_param_values(entry_program, function_params),
                 **{
                     entry_program.param_key(name): value
@@ -1681,9 +1683,9 @@ def _run_program(
         key = (default_stdlib, bool(scenario.get("inline_entry")))
         cached = next(
             (
-                (prepared, discovery)
-                for prepared, discovery in (compilations or {}).get(key, [])
-                if discovery.compiled is not None
+                (prepared, compiled)
+                for prepared, compiled in (compilations or {}).get(key, [])
+                if compiled.linked is not None
             ),
             None,
         )
@@ -1691,11 +1693,11 @@ def _run_program(
             prepared = prepare(
                 source, entry_path=entry_path, roots=roots, default_stdlib=default_stdlib
             )
-            discovery = runtime.discover_programs(prepared)
-            if compilations is not None and discovery.compiled is not None:
-                compilations.setdefault(key, []).append((prepared, discovery))
+            compiled = runtime.compile_entry(prepared)
+            if compilations is not None and compiled.linked is not None:
+                compilations.setdefault(key, []).append((prepared, compiled))
         else:
-            prepared, discovery = cached
+            prepared, compiled = cached
 
         try:
             result = _run_prepared_entry(
@@ -1707,13 +1709,13 @@ def _run_program(
                 positional=scenario.get("positional"),
                 process_environment=scenario.get("process_environment"),
                 engine_seeds=engine_seeds,
-                discovery=discovery,
+                compiled=compiled,
                 trace_file=trace_file,
             )
         except _TERMINATIONS as exc:
             result = exc
-    # A terminated run reports no result; discovery holds the static warnings.
-    warnings = discovery.warnings if isinstance(result, _TERMINATIONS) else tuple(result.warnings)
+    # A terminated run reports no result; compilation holds the static warnings.
+    warnings = compiled.warnings if isinstance(result, _TERMINATIONS) else tuple(result.warnings)
     return result, boundaries, scripts, warnings
 
 

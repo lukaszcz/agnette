@@ -11,7 +11,6 @@ from click.testing import CliRunner, Result
 from typer import Abort as TyperAbort
 from typer._click import Context as TyperContext
 from typer.core import TyperCommand, TyperGroup
-from typer.main import get_command
 
 import agnette.agm.cli as cli
 import agnette.agm.commands.config.copy as config_copy_command
@@ -38,6 +37,7 @@ import agnette.agm.parser as parser_helpers
 from agnette.core import dry_run as dry_run_state
 from agnette.core.toml import TomlFileError
 from agnette.packages.layout import MODULE_TREE_DIRNAME
+from tests._cli_command import agm_command
 from tests._help_helpers import assert_lists_engine_settings, assert_lists_execution_options
 
 
@@ -51,7 +51,7 @@ def runner() -> CliRunner:
 
 
 def invoke(runner: CliRunner, argv: list[str]) -> Result:
-    return runner.invoke(get_command(cli.app), argv, prog_name="agm")
+    return runner.invoke(agm_command(), argv, prog_name="agm")
 
 
 def make_recorder(
@@ -1254,7 +1254,7 @@ class TestEveryCommandHasHelpText:
                     assert subcommand is not None
                     walk(subcommand, (*path, name))
 
-        root = get_command(cli.app)
+        root = agm_command()
         assert isinstance(root, TyperGroup)
         for name in root.list_commands(TyperContext(root)):
             command = root.get_command(TyperContext(root), name)
@@ -1265,11 +1265,7 @@ class TestEveryCommandHasHelpText:
         import re
         from pathlib import Path
 
-        from typer.main import get_command
-
-        from agnette.agm.cli import app
-
-        cli_commands = set(get_command(app).list_commands(None))
+        cli_commands = set(agm_command().list_commands(None))
         docs_dir = Path(__file__).resolve().parents[1] / "docs" / "commands"
         doc_text = "\n".join(
             path.read_text(encoding="utf-8") for path in sorted(docs_dir.glob("*.md"))

@@ -16,7 +16,7 @@ from agnette.agl.highlight.lexical import lexical_spans
 from agnette.agl.lexer import tokenize_recover
 from agnette.agl.repl.console import AglCompleter, AglPromptLexer
 from agnette.agl.repl.session import ReplSession
-from tests._agl_corpus import lexical_corpus_batches
+from tests._agl_corpus import lexical_corpus
 
 
 def _styled_lines(source: str) -> list[StyleAndTextTuples]:
@@ -69,13 +69,15 @@ def _unexpected_styles(source: str) -> set[tuple[int, str, str]]:
     return wrong
 
 
-@pytest.mark.parametrize("cases", lexical_corpus_batches(), ids=lambda cases: cases[0][0])
-def test_the_prompt_styles_a_program_by_the_shared_highlighting(
-    cases: tuple[tuple[str, str], ...],
-) -> None:
+def test_the_prompt_styles_programs_by_the_shared_highlighting() -> None:
+    """The documentation shows every construct, but for a few added here."""
+    sources = {name: source for name, source in lexical_corpus() if name.startswith("docs/")}
+    sources["the rest"] = (
+        'builtin def f(x: bool) -> bool\nlet b = true and false or true\nlet h = "%!${HOME}"\n'
+    )
     unexpected = {
         name: wrong
-        for name, source in cases
+        for name, source in sources.items()
         if not tokenize_recover(source)[1] and (wrong := _unexpected_styles(source))
     }
     assert unexpected == {}

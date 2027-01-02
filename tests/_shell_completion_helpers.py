@@ -8,7 +8,6 @@ import select
 import shlex
 import shutil
 import subprocess
-import sys
 import time
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
@@ -21,7 +20,7 @@ from typer.main import get_command
 
 from agnette.agm.cli_dispatch import RegisteredCommandGroup
 from agnette.agm.shell_completion import install_script
-from tests._completion_helpers import AGM_WITH_AN_AMPLE_LIMIT
+from tests._agm_zygote import ENTRY_ENV
 from tests._timeouts import DEADLOCK_TIMEOUT
 
 SHELLS = tuple(
@@ -29,8 +28,6 @@ SHELLS = tuple(
     for name in ("bash", "zsh")
 )
 
-# The body of an ``agm`` executable offering given candidates, in place of AgM itself.
-OFFERING_AGM = "from tests._shell_completion_helpers import offering_main\noffering_main()\n"
 _ITEMS_VARIABLE = "COMPLETION_TEST_ITEMS"
 
 _PROMPT = "ready> "
@@ -56,7 +53,10 @@ bindkey '^X^B' _dump
 
 def offering(items: Sequence[tuple[str, str]]) -> dict[str, str]:
     """Return the environment under which :func:`offering_main` offers *items*."""
-    return {_ITEMS_VARIABLE: json.dumps(items)}
+    return {
+        _ITEMS_VARIABLE: json.dumps(items),
+        ENTRY_ENV: f"{offering_main.__module__}:{offering_main.__name__}",
+    }
 
 
 def offering_main() -> None:
@@ -78,47 +78,34 @@ def offering_main() -> None:
 
 
 def shell_setup(
-    shell: str, home: Path, env: Mapping[str, str], program: str = AGM_WITH_AN_AMPLE_LIMIT
+    shell: str, home: Path, env: Mapping[str, str], agm: Path
 ) -> tuple[Path, dict[str, str]]:
-    """Install the completion script and its test executable for a shell."""
-    bin_dir = home / "bin"
-    bin_dir.mkdir(parents=True, exist_ok=True)
-    agm = bin_dir / "agm"
-    agm.write_text(f"#!{sys.executable}\n{program}", encoding="utf-8")
-    agm.chmod(0o755)
+    """Install the completion script for a shell and put the executable *agm* on its path."""
+    home.mkdir(exist_ok=True)
     script = home / f"agm.{shell}"
     install_script()
     script.write_text(
         get_completion_script(prog_name="agm", complete_var="_AGM_COMPLETE", shell=shell),
         encoding="utf-8",
     )
-    return script, {
-        **env,
-        "PATH": os.pathsep.join([str(bin_dir), env.get("PATH", os.defpath)]),
-        "PYTHONPATH": str(Path(__file__).parents[1]),
-    }
+    return script, {**env, "PATH": os.pathsep.join([str(agm.parent), env.get("PATH", os.defpath)])}
 
 
 class CompletionShell:
     """An interactive *shell* completing ``agm`` in *cwd* with Typer's installed script.
 
-    The shell's startup files live under *root*; *program* is the ``agm`` it runs.
+    The shell's startup files live under *root*; *agm* is the executable it runs.
     """
 
     def __init__(
-        self,
-        shell: str,
-        root: Path,
-        cwd: Path,
-        env: Mapping[str, str],
-        program: str = AGM_WITH_AN_AMPLE_LIMIT,
+        self, shell: str, root: Path, cwd: Path, env: Mapping[str, str], agm: Path
     ) -> None:
         self.shell = shell
         self.cwd = cwd
         executable = shutil.which(shell)
         assert executable is not None
         home = root / "shell-home"
-        script, env = shell_setup(shell, home, env, program)
+        script, env = shell_setup(shell, home, env, agm)
         self._out = home / "line"
         template = _BASH_RC if shell == "bash" else _ZSH_RC
         rc = home / (".bashrc" if shell == "bash" else ".zshrc")

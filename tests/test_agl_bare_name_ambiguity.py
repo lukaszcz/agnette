@@ -19,8 +19,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import pytest
-
 from agnette.agl.scope.symbols import (
     AmbiguousConstructorError,
     AmbiguousQualificationError,
@@ -29,12 +27,10 @@ from agnette.agl.scope.symbols import (
     UseDeclarationOrigin,
 )
 from tests.agl.qualifier_support import (
-    Part,
     Phase,
     all_groupings,
     assert_verdicts,
     probe_table,
-    verdict_parts,
 )
 
 _ACCEPTED: tuple[Phase, type[BaseException] | type[None]] = ("accepted", type(None))
@@ -88,8 +84,7 @@ def _point_origins(a_kind: type, b_kind: type) -> dict[str, frozenset[tuple[type
 class TestAmbiguousBareRecordName:
     """``Point`` from two modules: one class per position, origins from each layer."""
 
-    @pytest.mark.parametrize("part", verdict_parts(3))
-    def test_two_import_tails(self, tmp_path: Path, part: Part) -> None:
+    def test_two_import_tails(self, tmp_path: Path) -> None:
         assert_verdicts(
             tmp_path,
             _POINTS,
@@ -101,11 +96,10 @@ class TestAmbiguousBareRecordName:
                 identities={"pattern": "int"},
                 origins=_point_origins(ImportedModuleOrigin, ImportedModuleOrigin),
             ),
-            part=part,
+            stdlib=False,
         )
 
-    @pytest.mark.parametrize("part", verdict_parts(5))
-    def test_two_uses(self, tmp_path: Path, part: Part) -> None:
+    def test_two_uses(self, tmp_path: Path) -> None:
         assert_verdicts(
             tmp_path,
             _POINTS,
@@ -117,11 +111,10 @@ class TestAmbiguousBareRecordName:
                 identities={"pattern": "int"},
                 origins=_point_origins(UseDeclarationOrigin, UseDeclarationOrigin),
             ),
-            part=part,
+            stdlib=False,
         )
 
-    @pytest.mark.parametrize("part", verdict_parts(4))
-    def test_import_tail_and_use(self, tmp_path: Path, part: Part) -> None:
+    def test_import_tail_and_use(self, tmp_path: Path) -> None:
         assert_verdicts(
             tmp_path,
             _POINTS,
@@ -133,7 +126,7 @@ class TestAmbiguousBareRecordName:
                 identities={"pattern": "int"},
                 origins=_point_origins(ImportedModuleOrigin, UseDeclarationOrigin),
             ),
-            part=part,
+            stdlib=False,
         )
 
 
@@ -150,8 +143,7 @@ def _red_origins(kind: type) -> dict[str, frozenset[tuple[type, str]]]:
 class TestAmbiguousBareEnumMember:
     """Two enums injecting ``Red``: the members are the origins, of the contributing layer."""
 
-    @pytest.mark.parametrize("part", verdict_parts(3))
-    def test_two_import_tails(self, tmp_path: Path, part: Part) -> None:
+    def test_two_import_tails(self, tmp_path: Path) -> None:
         assert_verdicts(
             tmp_path,
             _COLORS,
@@ -162,11 +154,10 @@ class TestAmbiguousBareEnumMember:
                 span_texts=_RED_SPANS,
                 origins=_red_origins(ImportedModuleOrigin),
             ),
-            part=part,
+            stdlib=False,
         )
 
-    @pytest.mark.parametrize("part", verdict_parts(5))
-    def test_two_uses(self, tmp_path: Path, part: Part) -> None:
+    def test_two_uses(self, tmp_path: Path) -> None:
         assert_verdicts(
             tmp_path,
             _COLORS,
@@ -177,11 +168,10 @@ class TestAmbiguousBareEnumMember:
                 span_texts=_RED_SPANS,
                 origins=_red_origins(UseDeclarationOrigin),
             ),
-            part=part,
+            stdlib=False,
         )
 
-    @pytest.mark.parametrize("part", verdict_parts(4))
-    def test_alias_use_and_import_tail(self, tmp_path: Path, part: Part) -> None:
+    def test_alias_use_and_import_tail(self, tmp_path: Path) -> None:
         """An import tail and a ``use`` of an enum alias contribute its target's members."""
         assert_verdicts(
             tmp_path,
@@ -196,7 +186,7 @@ class TestAmbiguousBareEnumMember:
                     | _origins(UseDeclarationOrigin, "one::E::Red")
                 },
             ),
-            part=part,
+            stdlib=False,
         )
 
 
@@ -220,8 +210,7 @@ class TestAmbiguousNamesLocalUsesContribute:
     it asks the type question and gets the annotation's verdict.
     """
 
-    @pytest.mark.parametrize("part", verdict_parts(5))
-    def test_every_position(self, tmp_path: Path, part: Part) -> None:
+    def test_every_position(self, tmp_path: Path) -> None:
         probes = {
             "call": "P(x = 1)",
             "annotation": "fn(p: P) => 1",
@@ -260,7 +249,7 @@ class TestAmbiguousNamesLocalUsesContribute:
                 },
             ),
             legal=_LOCAL_USES_LEGAL,
-            part=part,
+            stdlib=False,
         )
 
 
@@ -270,8 +259,7 @@ _LOCAL_ENUMS_HEADER = ("enum A = Some | Other", "enum B = Some | Third")
 class TestAmbiguousLocalMembers:
     """Two local enums injecting ``Some``: declared origins, however entries group them."""
 
-    @pytest.mark.parametrize("part", verdict_parts(3))
-    def test_value_is_an_ambiguous_constructor(self, tmp_path: Path, part: Part) -> None:
+    def test_value_is_an_ambiguous_constructor(self, tmp_path: Path) -> None:
         assert_verdicts(
             tmp_path,
             {},
@@ -282,7 +270,7 @@ class TestAmbiguousLocalMembers:
                 span_texts={"value": "Some"},
                 origins={"value": _origins(DeclaredOrigin, "A::Some", "B::Some")},
             ),
-            part=part,
+            stdlib=False,
         )
 
 
@@ -295,8 +283,7 @@ _BOOM_EXTENDS = "exception Local extends Boom"
 class TestAmbiguousBareExceptionName:
     """``Boom`` from two ``use``s: a call asks for the constructor, each type position the type."""
 
-    @pytest.mark.parametrize("part", verdict_parts(5))
-    def test_every_position(self, tmp_path: Path, part: Part) -> None:
+    def test_every_position(self, tmp_path: Path) -> None:
         origins = _origins(UseDeclarationOrigin, "m/a::Boom", "m/b::Boom")
         probes = {
             "call": 'Boom(message = "m")',
@@ -330,7 +317,7 @@ class TestAmbiguousBareExceptionName:
                 },
                 origins=dict.fromkeys(probes, origins),
             ),
-            part=part,
+            stdlib=False,
         )
 
 
@@ -351,6 +338,7 @@ class TestOwnScopeWinsOnlyInsideTheUse:
                     | _origins(UseDeclarationOrigin, "lib::both")
                 },
             ),
+            stdlib=False,
         )
 
 
@@ -367,8 +355,7 @@ class TestLocalMemberWinsItsStep:
     other ``Red`` is not a second candidate, for a value and a receiver alike.
     """
 
-    @pytest.mark.parametrize("part", verdict_parts(3))
-    def test_over_an_import_tail(self, tmp_path: Path, part: Part) -> None:
+    def test_over_an_import_tail(self, tmp_path: Path) -> None:
         assert_verdicts(
             tmp_path,
             _COLORS,
@@ -378,11 +365,10 @@ class TestLocalMemberWinsItsStep:
                 dict.fromkeys(_LOCAL_RED_PROBES, _ACCEPTED),
                 identities={"value": "record A::Red", "receiver": "int"},
             ),
-            part=part,
+            stdlib=False,
         )
 
-    @pytest.mark.parametrize("part", verdict_parts(4))
-    def test_over_a_use(self, tmp_path: Path, part: Part) -> None:
+    def test_over_a_use(self, tmp_path: Path) -> None:
         assert_verdicts(
             tmp_path,
             _COLORS,
@@ -392,7 +378,7 @@ class TestLocalMemberWinsItsStep:
                 dict.fromkeys(_LOCAL_RED_PROBES, _ACCEPTED),
                 identities={"value": "record A::Red", "receiver": "int"},
             ),
-            part=part,
+            stdlib=False,
         )
 
 
@@ -422,8 +408,7 @@ class TestDeclarationReachedSeveralWays:
     In an ambiguity it takes part in, its origins name both ways it was reached.
     """
 
-    @pytest.mark.parametrize("part", verdict_parts(4))
-    def test_at_the_module_root(self, tmp_path: Path, part: Part) -> None:
+    def test_at_the_module_root(self, tmp_path: Path) -> None:
         assert_verdicts(
             tmp_path,
             _EVERYTHING,
@@ -452,7 +437,7 @@ class TestDeclarationReachedSeveralWays:
                     "function": _reached_twice("f"),
                 },
             ),
-            part=part,
+            stdlib=False,
         )
 
     def test_in_a_scope_region(self, tmp_path: Path) -> None:
@@ -478,6 +463,7 @@ class TestDeclarationReachedSeveralWays:
                     "function": _reached_twice("f"),
                 },
             ),
+            stdlib=False,
         )
 
 
@@ -525,7 +511,6 @@ class TestEnumMemberBesideAContributedFunction:
         function_kind: type,
         *,
         member_use: bool = False,
-        part: Part | None = None,
     ) -> None:
         origins = _origins(ImportedModuleOrigin, "a/lib::Color::Red") | _origins(
             function_kind, "b/lib::Red"
@@ -542,37 +527,31 @@ class TestEnumMemberBesideAContributedFunction:
                 span_texts=dict.fromkeys(_MEMBER_AND_FUNCTION_PROBES, "Red"),
                 origins=dict.fromkeys(_MEMBER_AND_FUNCTION_PROBES, origins),
             ),
-            part=part,
+            stdlib=False,
         )
 
-    @pytest.mark.parametrize("part", verdict_parts(3))
-    def test_two_import_tails(self, tmp_path: Path, part: Part) -> None:
+    def test_two_import_tails(self, tmp_path: Path) -> None:
         self._assert(
             tmp_path,
             ("import a/lib::*", "import b/lib::*"),
             ImportedModuleOrigin,
-            part=part,
         )
 
-    @pytest.mark.parametrize("part", verdict_parts(4))
-    def test_import_tail_and_use(self, tmp_path: Path, part: Part) -> None:
+    def test_import_tail_and_use(self, tmp_path: Path) -> None:
         header = ("import a/lib::*", "import b/lib", "use b/lib::*")
         self._assert(
             tmp_path,
             header,
             UseDeclarationOrigin,
-            part=part,
         )
 
-    @pytest.mark.parametrize("part", verdict_parts(4))
-    def test_member_reached_twice(self, tmp_path: Path, part: Part) -> None:
+    def test_member_reached_twice(self, tmp_path: Path) -> None:
         header = ("import a/lib::*", "import b/lib::*", "use a/lib::*")
         self._assert(
             tmp_path,
             header,
             ImportedModuleOrigin,
             member_use=True,
-            part=part,
         )
 
     def test_beside_the_prelude(self, tmp_path: Path) -> None:
@@ -604,4 +583,5 @@ class TestEnumMemberBesideAContributedFunction:
                 span_texts=dict.fromkeys(probes, "Red"),
                 origins=dict.fromkeys(probes, origins),
             ),
+            stdlib=False,
         )

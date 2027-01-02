@@ -5,8 +5,7 @@ from __future__ import annotations
 
 import json
 import shutil
-from collections.abc import Iterator
-from dataclasses import dataclass
+from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
 
 import pytest
@@ -24,7 +23,7 @@ from agnette.agl.scope.symbols import AglScopeError
 from agnette.agl.semantics.values import ArrayValue, TextValue
 from agnette.agl.typecheck.env import AglTypeError
 from agnette.util.text import matching_candidates
-from tests._agl_helpers import REPO_STDLIB_ROOT, run_inline_code
+from tests._agl_helpers import REPO_STDLIB_ROOT, agl_roots, run_inline_code
 from tests.agl.ir_harness import evaluate_ir_with_externs
 from tests.agl.module_graph import resolve_and_check_inline_program_ast
 
@@ -40,21 +39,37 @@ def stdlib(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[RootSet]
     clear_retained_artifacts()
 
 
-@dataclass
-class _Run:
-    roots: RootSet
-    capsys: pytest.CaptureFixture[str]
+type _Run = Callable[[str], str]
 
-    def __call__(self, source: str) -> str:
+
+def _runner(roots: RootSet, capsys: pytest.CaptureFixture[str]) -> _Run:
+    """Run a program over *roots* and return what it prints."""
+
+    def run(source: str) -> str:
         runtime = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
-        result = run_inline_code(runtime, source, roots=self.roots)
+        result = run_inline_code(runtime, source, roots=roots)
         assert result.ok, result.diagnostics
-        return self.capsys.readouterr().out
+        return capsys.readouterr().out
+
+    return run
 
 
 @pytest.fixture
-def run(stdlib: RootSet, capsys: pytest.CaptureFixture[str]) -> _Run:
-    return _Run(stdlib, capsys)
+def run(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> _Run:
+    """Run programs over the repository's standard library and modules of ``tmp_path``."""
+    return _runner(agl_roots(tmp_path), capsys)
+
+
+@pytest.fixture
+def run_over_own_stdlib(stdlib: RootSet, capsys: pytest.CaptureFixture[str]) -> _Run:
+    return _runner(stdlib, capsys)
+
+
+def _completions(run: _Run, declarations: str, calls: Iterable[str]) -> dict[str, list[str]]:
+    """What each of *calls* offers, in one program with *declarations*."""
+    calls = list(calls)
+    printed = run(declarations + "".join(f"print({call})\n" for call in calls))
+    return dict(zip(calls, map(json.loads, printed.splitlines()), strict=True))
 
 
 _BOX = """\
@@ -67,16 +82,9 @@ instance Show[Box]
 """
 
 
-@pytest.mark.parametrize(
-    "call",
-    [
-        "show(Box(1))",
-        "Box(1).show()",
-        "Show::show(Box(1))",
-    ],
-)
-def test_member_is_called_by_trait_function_and_by_dot(run: _Run, call: str) -> None:
-    assert run(_BOX + f"print({call})\n") == "box 1\n"
+def test_member_is_called_by_trait_function_and_by_dot(run: _Run) -> None:
+    calls = ("show(Box(1))", "Box(1).show()", "Show::show(Box(1))")
+    assert run(_BOX + "".join(f"print({call})\n" for call in calls)) == "box 1\n" * len(calls)
 
 
 def test_member_is_a_function_value_and_a_bound_method(run: _Run) -> None:
@@ -135,12 +143,12 @@ def test_cached_module_keeps_members_and_instances(run: _Run, tmp_path: Path) ->
     assert run(source) == "box 1\nbox 2\n"
 
 
-def test_go_to_definition_reaches_the_trait_member(stdlib: RootSet, tmp_path: Path) -> None:
+def test_go_to_definition_reaches_the_trait_member(tmp_path: Path) -> None:
     source = _BOX + "program def main() -> unit =\n  print(show(Box(1)))\n  print(Box(1).show())\n"
     entry = tmp_path / "entry.agl"
     entry.write_text(source)
     parsed = PipelineDriver.parse_entry(source, entry_path=entry)
-    prepared = PipelineDriver.prepare_parsed_entry(parsed, roots=stdlib)
+    prepared = PipelineDriver.prepare_parsed_entry(parsed, roots=agl_roots(tmp_path))
     assert prepared.resolved is not None, prepared.diagnostics
     checked = PipelineDriver.typecheck_resolved(prepared.resolved)
     for offset in (
@@ -154,7 +162,9 @@ def test_go_to_definition_reaches_the_trait_member(stdlib: RootSet, tmp_path: Pa
         ]
 
 
-def test_an_instance_is_declared_with_its_trait_or_head_type(run: _Run, stdlib: RootSet) -> None:
+def test_an_instance_is_declared_with_its_trait_or_head_type(
+    run_over_own_stdlib: _Run, stdlib: RootSet
+) -> None:
     value = next(iter(stdlib.stdlib_roots)) / "src" / "value.agl"
     instance = '\ninstance Show[int]\n  def show(self) = "int"\n'
     runtime = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
@@ -165,7 +175,7 @@ def test_an_instance_is_declared_with_its_trait_or_head_type(run: _Run, stdlib: 
     assert any("Show[int]" in d.message for d in elsewhere.diagnostics)
     value.write_text(value.read_text() + instance)
     clear_retained_artifacts()
-    assert run("print(show(1))\n") == "int\n"
+    assert run_over_own_stdlib("print(show(1))\n") == "int\n"
 
 
 def test_repl_a_later_instance_replaces_an_earlier_one() -> None:
@@ -238,13 +248,15 @@ def test_declaration_must_match_the_contract(declaration: str) -> None:
         "def parse(source: text, origin: ParseOrigin = Program) -> text",
     ],
 )
-def test_a_parse_declaration_must_match_the_contract(member: str, run: _Run) -> None:
-    [root] = run.roots.stdlib_roots
+def test_a_parse_declaration_must_match_the_contract(
+    member: str, run_over_own_stdlib: _Run, stdlib: RootSet
+) -> None:
+    [root] = stdlib.stdlib_roots
     module = root / "src" / "value.agl"
     declared = "def parse(source: text, origin: ParseOrigin = Program) -> A"
     module.write_text(module.read_text().replace(declared, member))
     with pytest.raises(AssertionError, match="must be declared as"):
-        run("()\n")
+        run_over_own_stdlib("()\n")
 
 
 def test_members_of_a_memberless_builtin_trait_are_rejected() -> None:
@@ -380,26 +392,22 @@ enum Color | Red | @name("lime") Green | Blue(shade: int) | Black(shade: int = 0
 """
 
 
-@pytest.mark.parametrize(
-    ("typ", "prefix", "expected"),
-    [
-        ("bool", "", ["true", "false"]),
-        ("bool", "f", ["false"]),
-        ("Color", "", ["Red", "lime", "Black"]),
-        ("Color", "l", ["lime"]),
-        ("Option[bool]", "", ["true", "false"]),
-        ("Optional[Color]", "", ["Red", "lime", "Black", "default"]),
-        ("Optional[Color]", "d", ["default"]),
-        ("Option[Option[bool]]", "", []),
-        ("Optional[Option[bool]]", "", []),
-        ("int", "", []),
-        ("array[bool]", "", []),
-    ],
-)
-def test_derived_completions(run: _Run, typ: str, prefix: str, expected: list[str]) -> None:
-    printed = run(_COLORS + f'print(completions::[{typ}]("{prefix}"))\n')
+def test_derived_completions(run: _Run) -> None:
+    expected = {
+        'completions::[bool]("")': ["true", "false"],
+        'completions::[bool]("f")': ["false"],
+        'completions::[Color]("")': ["Red", "lime", "Black"],
+        'completions::[Color]("l")': ["lime"],
+        'completions::[Option[bool]]("")': ["true", "false"],
+        'completions::[Optional[Color]]("")': ["Red", "lime", "Black", "default"],
+        'completions::[Optional[Color]]("d")': ["default"],
+        'completions::[Option[Option[bool]]]("")': [],
+        'completions::[Optional[Option[bool]]]("")': [],
+        'completions::[int]("")': [],
+        'completions::[array[bool]]("")': [],
+    }
 
-    assert json.loads(printed) == expected
+    assert _completions(run, _COLORS, expected) == expected
 
 
 _COMPLETE = (
@@ -426,32 +434,28 @@ enum Keyword
 )
 
 
-@pytest.mark.parametrize(
-    ("call", "expected"),
-    [
-        ('completions::[Box[int]]("R")', ["box", "R"]),
-        ('completions::[Box[Color]]("R")', ["box", "R", "Red"]),
-        ('completions::[Box[Option[bool]]]("t")', ["box", "t", "true"]),
-        ('completions::[Option[Box[bool]]]("t")', ["t", "true"]),
-        ('completions::[Optional[Box[int]]]("d")', ["d", "default"]),
-        ('completions::[Option[Option[Box[int]]]]("")', []),
-        ('given::[Box[bool]]("t")', ["box", "t", "true"]),
-        ('given::[Color]("R")', ["Red"]),
-        ('bare::[Color]("R")', ["Red"]),
-        ('optional::[Box[int]]("d")', ["d", "default"]),
-        ('optional::[Color]("R")', ["Red"]),
-        ('optional::[Option[Color]]("")', []),
-        ('unconstrained::[Color]("R")', ["Red"]),
-        ('arrays::[Box[int]]("")', []),
-        ('completions::[Keyword]("")', ["default", "Other"]),
-        ('completions::[Optional[Keyword]]("")', ["Other", "default"]),
-        ('optional::[Keyword]("d")', ["default"]),
-    ],
-)
-def test_completions_of_instances_and_in_generic_code(
-    run: _Run, call: str, expected: list[str]
-) -> None:
-    assert json.loads(run(_COMPLETE + f"print({call})\n")) == expected
+def test_completions_of_instances_and_in_generic_code(run: _Run) -> None:
+    expected = {
+        'completions::[Box[int]]("R")': ["box", "R"],
+        'completions::[Box[Color]]("R")': ["box", "R", "Red"],
+        'completions::[Box[Option[bool]]]("t")': ["box", "t", "true"],
+        'completions::[Option[Box[bool]]]("t")': ["t", "true"],
+        'completions::[Optional[Box[int]]]("d")': ["d", "default"],
+        'completions::[Option[Option[Box[int]]]]("")': [],
+        'given::[Box[bool]]("t")': ["box", "t", "true"],
+        'given::[Color]("R")': ["Red"],
+        'bare::[Color]("R")': ["Red"],
+        'optional::[Box[int]]("d")': ["d", "default"],
+        'optional::[Color]("R")': ["Red"],
+        'optional::[Option[Color]]("")': [],
+        'unconstrained::[Color]("R")': ["Red"],
+        'arrays::[Box[int]]("")': [],
+        'completions::[Keyword]("")': ["default", "Other"],
+        'completions::[Optional[Keyword]]("")': ["Other", "default"],
+        'optional::[Keyword]("d")': ["default"],
+    }
+
+    assert _completions(run, _COMPLETE, expected) == expected
 
 
 def test_optional_filters_custom_payload_candidates(run: _Run) -> None:
@@ -560,31 +564,29 @@ def optional[T]{Complete[T]}(prefix: text) -> array[text] = completions::[Option
 )
 
 
-@pytest.mark.parametrize(
-    ("call", "expected"),
-    [
-        ('completions::[Branch]("m")', ["main", "m"]),
-        ('completions::[Feature]("m")', ["main", "m"]),
-        ('completions::[text]("m")', []),
-        ('completions::[IntBox]("")', ["int box"]),
-        ('completions::[Box[int]]("")', []),
-        ('completions::[Color]("")', ["color"]),
-        ('completions::[Shade]("")', ["shade"]),
-        ('completions::[Option[Branch]]("m")', ["main", "m"]),
-        ('completions::[MaybeBranch]("m")', ["main", "m"]),
-        ('completions::[Optional[Feature]]("d")', ["d", "default"]),
-        ('completions::[Option[IntBox]]("")', ["int box"]),
-        ('completions::[Option[Box[int]]]("")', []),
-        ('completions::[Option[Shade]]("")', ["shade"]),
-        ('bare::[Branch]("m")', ["main", "m"]),
-        ('bare::[Option[Shade]]("")', ["shade"]),
-        ('bare::[Color]("")', ["color"]),
-        ('optional::[Feature]("d")', ["d", "default"]),
-        ('optional::[text]("d")', ["default"]),
-    ],
-)
-def test_completions_of_alias_instances(run: _Run, call: str, expected: list[str]) -> None:
-    assert json.loads(run(_ALIASES + f"print({call})\n")) == expected
+def test_completions_of_alias_instances(run: _Run) -> None:
+    expected = {
+        'completions::[Branch]("m")': ["main", "m"],
+        'completions::[Feature]("m")': ["main", "m"],
+        'completions::[text]("m")': [],
+        'completions::[IntBox]("")': ["int box"],
+        'completions::[Box[int]]("")': [],
+        'completions::[Color]("")': ["color"],
+        'completions::[Shade]("")': ["shade"],
+        'completions::[Option[Branch]]("m")': ["main", "m"],
+        'completions::[MaybeBranch]("m")': ["main", "m"],
+        'completions::[Optional[Feature]]("d")': ["d", "default"],
+        'completions::[Option[IntBox]]("")': ["int box"],
+        'completions::[Option[Box[int]]]("")': [],
+        'completions::[Option[Shade]]("")': ["shade"],
+        'bare::[Branch]("m")': ["main", "m"],
+        'bare::[Option[Shade]]("")': ["shade"],
+        'bare::[Color]("")': ["color"],
+        'optional::[Feature]("d")': ["d", "default"],
+        'optional::[text]("d")': ["default"],
+    }
+
+    assert _completions(run, _ALIASES, expected) == expected
 
 
 def _rejected(source: str) -> EntryResult:

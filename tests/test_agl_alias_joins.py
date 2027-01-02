@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from itertools import combinations_with_replacement, permutations
 from pathlib import Path
+from textwrap import indent
 
 import pytest
 
@@ -72,10 +73,10 @@ def _rejected_at(tmp_path: Path, source: str) -> str | None:
     return span_text(source, caught.value.span)
 
 
-def _joined(tmp_path: Path, expression: str, declarations: str = "") -> str:
-    """The type of *expression* over the declared parameters."""
-    [joined] = _let_types(tmp_path, _probe(declarations, [expression]))
-    return joined
+def _assert_joined(tmp_path: Path, joins: Mapping[str, str], declarations: str = "") -> None:
+    """Assert the type of each expression over the declared parameters, in one program."""
+    typed = _let_types(tmp_path, _probe(declarations, list(joins)))
+    assert dict(zip(joins, typed, strict=True)) == dict(joins)
 
 
 _FORMS = (
@@ -95,128 +96,190 @@ def _wrap(form: str, typ: str) -> str:
     return typ
 
 
-def _assert_every_order(
-    tmp_path: Path, operands: Sequence[str], expected: str, forms: Sequence[str] = _FORMS
-) -> None:
-    found: dict[str, str] = {}
-    for index, form in enumerate(forms):
-        for order, operand_order in enumerate(sorted(set(permutations(operands)))):
-            expression = form.format(*operand_order)
-            typ = _joined(tmp_path / f"{index}-{order}", expression)
-            if typ != _wrap(form, expected):
-                found[expression] = typ
-    assert not found, f"expected {expected}: {found}"
+def _in_every_order(forms: Mapping[str, str], operands: Sequence[str]) -> dict[str, str]:
+    """The type each form gives its expression, over every order of *operands*."""
+    return {
+        form.format(*order): typ
+        for form, typ in forms.items()
+        for order in sorted(set(permutations(operands)))
+    }
 
 
-@pytest.mark.parametrize(
-    ("operands", "expected"),
-    [
-        pytest.param(("p", "p", "p"), "P", id="same"),
-        pytest.param(("p", "r", "r"), "text", id="siblings"),
-        pytest.param(("p", "pp", "pp"), "P", id="chain"),
-        pytest.param(("pp", "p", "r"), "text", id="chain-sibling"),
-        pytest.param(("pp", "ip", "p"), "P", id="parameterized"),
-        pytest.param(("p", "t", "pp"), "text", id="underlying"),
-        pytest.param(("span", "span", "span"), "Span", id="numeric-same"),
-        pytest.param(("span", "span", "n"), "decimal", id="int-aliased-decimal"),
-        pytest.param(("span", "cost", "span"), "decimal", id="numeric-siblings"),
-        pytest.param(("count", "span", "n"), "decimal", id="numeric-mixed"),
-        pytest.param(("count", "count", "n"), "int", id="int-chain"),
-        pytest.param(("n", "d", "span"), "decimal", id="widening"),
-    ],
-)
-def test_scalar_joins(tmp_path: Path, operands: tuple[str, ...], expected: str) -> None:
-    forms = _FORMS
-    if len({operand in ("n", "count") for operand in operands}) > 1:
-        forms = tuple(form for form in _FORMS if not form.startswith("pick"))
-    _assert_every_order(tmp_path, operands, expected, forms)
+def test_scalar_joins(tmp_path: Path) -> None:
+    joins: dict[str, str] = {}
+    for operands, expected in [
+        (
+            ("p", "p", "p"),
+            "P",
+        ),
+        (
+            ("p", "r", "r"),
+            "text",
+        ),
+        (
+            ("p", "pp", "pp"),
+            "P",
+        ),
+        (
+            ("pp", "p", "r"),
+            "text",
+        ),
+        (
+            ("pp", "ip", "p"),
+            "P",
+        ),
+        (
+            ("p", "t", "pp"),
+            "text",
+        ),
+        (
+            ("span", "span", "span"),
+            "Span",
+        ),
+        (
+            ("span", "span", "n"),
+            "decimal",
+        ),
+        (
+            ("span", "cost", "span"),
+            "decimal",
+        ),
+        (
+            ("count", "span", "n"),
+            "decimal",
+        ),
+        (
+            ("count", "count", "n"),
+            "int",
+        ),
+        (
+            ("n", "d", "span"),
+            "decimal",
+        ),
+    ]:
+        forms = _FORMS
+        if len({operand in ("n", "count") for operand in operands}) > 1:
+            forms = tuple(form for form in _FORMS if not form.startswith("pick"))
+        joins |= _in_every_order({form: _wrap(form, expected) for form in forms}, operands)
+    _assert_joined(tmp_path, joins)
 
 
-@pytest.mark.parametrize(
-    ("operands", "expected"),
-    [
-        pytest.param(("[p]", "[r]", "[pp]"), "array[text]", id="arrays"),
-        pytest.param(("[p]", "[pp]", "[ip]"), "array[P]", id="arrays-chain"),
-        pytest.param(("[]", "[p]", "[r]"), "array[text]", id="flexible-arrays"),
-        pytest.param(("[]", "[pp]", "[p]"), "array[P]", id="flexible-chain"),
-        pytest.param(("none()", "[r]", "[p]"), "array[text]", id="flexible-result"),
-        pytest.param(("[[]]", "[[p]]", "[[r]]"), "array[array[text]]", id="nested-flexible"),
-        pytest.param(("Box(p)", "Box(r)", "Box(pp)"), "Box[text]", id="constructors"),
-        pytest.param(("Box(pp)", "Box(p)", "Box(ip)"), "Box[P]", id="constructors-chain"),
-        pytest.param(("Box([])", "Box([p])", "Box([r])"), "Box[array[text]]", id="partial"),
-        pytest.param(("[p]", "one([r])", "[one(pp)]"), "array[text]", id="nested-calls"),
-        pytest.param(
+def test_structured_joins(tmp_path: Path) -> None:
+    joins: dict[str, str] = {}
+    for operands, expected in [
+        (
+            ("[p]", "[r]", "[pp]"),
+            "array[text]",
+        ),
+        (
+            ("[p]", "[pp]", "[ip]"),
+            "array[P]",
+        ),
+        (
+            ("[]", "[p]", "[r]"),
+            "array[text]",
+        ),
+        (
+            ("[]", "[pp]", "[p]"),
+            "array[P]",
+        ),
+        (
+            ("none()", "[r]", "[p]"),
+            "array[text]",
+        ),
+        (
+            ("[[]]", "[[p]]", "[[r]]"),
+            "array[array[text]]",
+        ),
+        (
+            ("Box(p)", "Box(r)", "Box(pp)"),
+            "Box[text]",
+        ),
+        (
+            ("Box(pp)", "Box(p)", "Box(ip)"),
+            "Box[P]",
+        ),
+        (
+            ("Box([])", "Box([p])", "Box([r])"),
+            "Box[array[text]]",
+        ),
+        (
+            ("[p]", "one([r])", "[one(pp)]"),
+            "array[text]",
+        ),
+        (
             ("(fn(x: P) => x)", "(fn(x: R) => x)", "(fn(x: PP) => x)"),
             "text -> text",
-            id="functions",
         ),
-    ],
-)
-def test_structured_joins(tmp_path: Path, operands: tuple[str, ...], expected: str) -> None:
-    _assert_every_order(tmp_path, operands, expected)
+    ]:
+        joins |= _in_every_order({form: _wrap(form, expected) for form in _FORMS}, operands)
+    _assert_joined(tmp_path, joins)
 
 
-@pytest.mark.parametrize(
-    ("operands", "expected"),
-    [
-        pytest.param(("(p, [])", "(r, [p])", "(pp, [r])"), "text, array[text]", id="two-slots"),
-        pytest.param(("(p, [])", "(pp, [p])", "(ip, [pp])"), "P, array[P]", id="two-chains"),
-    ],
-)
-def test_two_parameter_records_join_each_slot(
-    tmp_path: Path, operands: tuple[str, ...], expected: str
-) -> None:
-    pair = "record Pair[A, B]\n  first: A\n  second: B\n"
-    for order, chosen in enumerate(permutations(operands)):
-        expression = "[" + ", ".join(f"Pair{operand}" for operand in chosen) + "]"
-        typ = _joined(tmp_path / str(order), expression, pair)
-        assert typ == f"array[Pair[{expected}]]", expression
+def test_two_parameter_records_join_each_slot(tmp_path: Path) -> None:
+    joins: dict[str, str] = {}
+    for operands, expected in [
+        (
+            ("(p, [])", "(r, [p])", "(pp, [r])"),
+            "text, array[text]",
+        ),
+        (
+            ("(p, [])", "(pp, [p])", "(ip, [pp])"),
+            "P, array[P]",
+        ),
+    ]:
+        joins |= _in_every_order(
+            {"[Pair{0}, Pair{1}, Pair{2}]": f"array[Pair[{expected}]]"}, operands
+        )
+    _assert_joined(tmp_path, joins, "record Pair[A, B]\n  first: A\n  second: B\n")
 
 
-@pytest.mark.parametrize(
-    ("operands", "expected"),
-    [
-        pytest.param(("Opt::One(p)", "Opt::One(r)", "Opt::One(pp)"), "Opt[text]", id="siblings"),
-        pytest.param(("Opt::One(pp)", "Opt::One(p)", "Opt::Zero"), "Opt[P]", id="members"),
-    ],
-)
-def test_enum_members_join_their_arguments(
-    tmp_path: Path, operands: tuple[str, ...], expected: str
-) -> None:
+def test_enum_members_join_their_arguments(tmp_path: Path) -> None:
+    joins: dict[str, str] = {}
+    for operands, expected in [
+        (
+            ("Opt::One(p)", "Opt::One(r)", "Opt::One(pp)"),
+            "Opt[text]",
+        ),
+        (
+            ("Opt::One(pp)", "Opt::One(p)", "Opt::Zero"),
+            "Opt[P]",
+        ),
+    ]:
+        joins |= _in_every_order({"consume({0}, {1}, {2})": expected}, operands)
     consume = "def consume[A](x: Opt[A], y: Opt[A], z: Opt[A]) -> Opt[A] = x\n"
-    for order, chosen in enumerate(permutations(operands)):
-        expression = "consume({0}, {1}, {2})".format(*chosen)
-        assert _joined(tmp_path / str(order), expression, consume) == expected, expression
+    _assert_joined(tmp_path, joins, consume)
 
 
-@pytest.mark.parametrize(
-    ("operands", "expected"),
-    [
-        pytest.param(("p", "r", "pp"), "text", id="siblings"),
-        pytest.param(("p", "pp", "ip"), "P", id="chain"),
-    ],
-)
-def test_argument_joins_do_not_depend_on_where_the_type_comes_from(
-    tmp_path: Path, operands: tuple[str, ...], expected: str
-) -> None:
+def test_argument_joins_do_not_depend_on_where_the_type_comes_from(tmp_path: Path) -> None:
     forms = (
         "pick(one({0}), one({1}), {2})",
         "pick(Box({0}), Box({1}), Box({2})).value",
         "pick-with({0}, fn(x) => x, pick({1}, {2}, {2}))",
         "keep(Box(pick({0}, {1}, {1})), {2})",
     )
-    for index, form in enumerate(forms):
-        for order, chosen in enumerate(permutations(operands)):
-            expression = form.format(*chosen)
-            assert _joined(tmp_path / f"{index}-{order}", expression) == expected, expression
+    joins: dict[str, str] = {}
+    for operands, expected in [
+        (
+            ("p", "r", "pp"),
+            "text",
+        ),
+        (
+            ("p", "pp", "ip"),
+            "P",
+        ),
+    ]:
+        joins |= _in_every_order(dict.fromkeys(forms, expected), operands)
+    _assert_joined(tmp_path, joins)
 
 
 def _outcome(tmp_path: Path, expression: str) -> str | None:
-    """:func:`_joined`, or ``None`` if *expression* is rejected."""
+    """The type of *expression* over the declared parameters, or ``None`` if it is rejected."""
     try:
-        return _joined(tmp_path, expression)
+        [joined] = _let_types(tmp_path, _probe("", [expression]))
     except AglTypeError:
         return None
+    return joined
 
 
 @pytest.mark.parametrize(
@@ -254,16 +317,13 @@ def test_generic_arguments_in_every_pair(tmp_path: Path) -> None:
     assert dict(zip(expected, typed, strict=True)) == expected
 
 
-@pytest.mark.parametrize(
-    ("expression", "expected"),
-    [
-        pytest.param("tagged(tag-p, p)", "P", id="same"),
-        pytest.param("tagged(tag-r, p)", "text", id="sibling"),
-        pytest.param("tagged(t, p)", "P", id="unaliased-tag"),
-    ],
-)
-def test_phantom_alias_arguments_take_part(tmp_path: Path, expression: str, expected: str) -> None:
-    assert _joined(tmp_path, expression) == expected
+def test_phantom_alias_arguments_take_part(tmp_path: Path) -> None:
+    joins = {
+        "tagged(tag-p, p)": "P",
+        "tagged(tag-r, p)": "text",
+        "tagged(t, p)": "P",
+    }
+    _assert_joined(tmp_path, joins)
 
 
 @pytest.mark.parametrize(
@@ -305,50 +365,94 @@ def recur-fold(n: int, a: P, b: R) =
 """
 
 
-@pytest.mark.parametrize(
-    ("expression", "expected"),
-    [
-        pytest.param("choose(p, fn(x) => x, r)", "text", id="lambda-siblings"),
-        pytest.param("choose(r, fn(x) => x, p)", "text", id="lambda-siblings-swapped"),
-        pytest.param("choose(p, fn(x) => x, p)", "P", id="lambda-same"),
-        pytest.param("choose(p, fn(x) => r, p)", "text", id="lambda-sibling-result"),
-        pytest.param("choose(r, fn(x) => p, r)", "text", id="lambda-sibling-result-swapped"),
-        pytest.param("choose([p], fn(x) => [r], [])", "array[text]", id="lambda-container"),
-        pytest.param("extend([p], r)", "array[text]", id="element-raises-container"),
-        pytest.param("extend([p], t)", "array[text]", id="element-underlying"),
-        pytest.param("extend([], r)", "array[R]", id="empty-container"),
-        pytest.param("[none(), [p], [r]]", "array[array[text]]", id="flexible-first"),
-        pytest.param('pick({"a": p}, {}, {"b": r})', "dict[text, text]", id="empty-dict"),
-        pytest.param(
-            "pick(if true => [] | else => [p], [r], [])", "array[text]", id="flexible-branches"
+def test_joins_in_context(tmp_path: Path) -> None:
+    _assert_joined(
+        tmp_path,
+        dict(
+            [
+                (
+                    "choose(p, fn(x) => x, r)",
+                    "text",
+                ),
+                (
+                    "choose(r, fn(x) => x, p)",
+                    "text",
+                ),
+                (
+                    "choose(p, fn(x) => x, p)",
+                    "P",
+                ),
+                (
+                    "choose(p, fn(x) => r, p)",
+                    "text",
+                ),
+                (
+                    "choose(r, fn(x) => p, r)",
+                    "text",
+                ),
+                (
+                    "choose([p], fn(x) => [r], [])",
+                    "array[text]",
+                ),
+                (
+                    "extend([p], r)",
+                    "array[text]",
+                ),
+                (
+                    "extend([p], t)",
+                    "array[text]",
+                ),
+                (
+                    "extend([], r)",
+                    "array[R]",
+                ),
+                (
+                    "[none(), [p], [r]]",
+                    "array[array[text]]",
+                ),
+                (
+                    'pick({"a": p}, {}, {"b": r})',
+                    "dict[text, text]",
+                ),
+                (
+                    "pick(if true => [] | else => [p], [r], [])",
+                    "array[text]",
+                ),
+                (
+                    "recur(2, p, r)",
+                    "text",
+                ),
+                (
+                    "recur-fold(2, p, r)",
+                    "text",
+                ),
+                (
+                    "pick(Box(span), Box(1), Box(cost))",
+                    "Box[decimal]",
+                ),
+            ]
         ),
-        pytest.param("recur(2, p, r)", "text", id="recursive-result"),
-        pytest.param("recur-fold(2, p, r)", "text", id="recursive-result-in-argument"),
-        pytest.param("pick(Box(span), Box(1), Box(cost))", "Box[decimal]", id="widened-argument"),
-    ],
-)
-def test_joins_in_context(tmp_path: Path, expression: str, expected: str) -> None:
-    assert _joined(tmp_path, expression, _HELPERS) == expected
+        _HELPERS,
+    )
 
 
-@pytest.mark.parametrize(
-    ("expression", "expected"),
-    [
-        pytest.param("none()", "array[P]", id="element"),
-        pytest.param("blank()", "Tag[P]", id="phantom"),
-        pytest.param("[blank()]", "array[Tag[P]]", id="phantom-element"),
-        pytest.param("pick(named(), named(), named())", "Id[P]", id="aliased-results"),
-    ],
-)
-def test_a_context_gives_its_aliases_to_an_unknown_argument(
-    tmp_path: Path, expression: str, expected: str
-) -> None:
+def test_a_context_gives_its_aliases_to_an_unknown_argument(tmp_path: Path) -> None:
+    contexts = {
+        "none()": "array[P]",
+        "blank()": "Tag[P]",
+        "[blank()]": "array[Tag[P]]",
+        "pick(named(), named(), named())": "Id[P]",
+    }
+    lets = "".join(
+        f"  let v{i}: {context} = {expression}\n"
+        for i, (expression, context) in enumerate(contexts.items())
+    )
     source = (
         f'{_DECLARATIONS}def blank[A]() -> Tag[A] = ""\n'
         "def named[A]() -> Id[A] = named()\n"
-        f"def probe() -> unit =\n  let v: {expected} = {expression}\n  ()\n()\n"
+        f"def probe() -> unit =\n{lets}  ()\n()\n"
     )
-    assert _let_types(tmp_path, source) == [expected]
+    assert _let_types(tmp_path, source) == list(contexts.values())
 
 
 def test_an_enum_member_takes_the_type_arguments_its_context_states(tmp_path: Path) -> None:
@@ -374,16 +478,13 @@ def numbered[A](x: dict[Tag[int], A]) -> A = x["a"]
 """
 
 
-@pytest.mark.parametrize(
-    ("expression", "expected"),
-    [
-        pytest.param("wider(Left(value = r) as Narrow[R], p)", "text", id="enum-subset"),
-        pytest.param('pick(p, raise Abort(message = "no"), r)', "text", id="divergence"),
-        pytest.param('numbered({"a": p} as dict[Tag[int], P])', "P", id="concrete-phantoms"),
-    ],
-)
-def test_solver_joins(tmp_path: Path, expression: str, expected: str) -> None:
-    assert _joined(tmp_path, expression, _SOLVER_CASES) == expected
+def test_solver_joins(tmp_path: Path) -> None:
+    joins = {
+        "wider(Left(value = r) as Narrow[R], p)": "text",
+        'pick(p, raise Abort(message = "no"), r)': "text",
+        'numbered({"a": p} as dict[Tag[int], P])': "P",
+    }
+    _assert_joined(tmp_path, joins, _SOLVER_CASES)
 
 
 def test_a_stated_alias_in_a_generic_slot_is_checked(tmp_path: Path) -> None:
@@ -416,9 +517,10 @@ _HOLDERS = (
 )
 
 
-def _typed(tmp_path: Path, declarations: str, expressions: Sequence[str]) -> list[str]:
-    """The types of *expressions*, checked in one program."""
-    return _let_types(tmp_path, _held_probe(declarations, expressions))
+def _assert_typed(tmp_path: Path, joins: Mapping[str, str], declarations: str = "") -> None:
+    """Assert the type of each expression over the declared holders, in one program."""
+    typed = _let_types(tmp_path, _held_probe(declarations, list(joins)))
+    assert dict(zip(joins, typed, strict=True)) == dict(joins)
 
 
 def _held_probe(declarations: str, expressions: Sequence[str]) -> str:
@@ -426,132 +528,110 @@ def _held_probe(declarations: str, expressions: Sequence[str]) -> str:
     return _probe(_PROBES + declarations, expressions, f"{_PARAMETERS}, {_HOLDERS}")
 
 
-def _assert_every_parameter_order(
-    tmp_path: Path,
-    type_params: str,
-    result: str,
-    arguments: Sequence[tuple[str, str]],
-    expected: str,
-    declarations: str = "",
-) -> None:
-    """Call a generic function with each (parameter type, argument) pair in every position."""
+def test_generic_calls_in_every_parameter_order(tmp_path: Path) -> None:
+    """A generic function takes each (parameter type, argument) pair in every position."""
     definitions: list[str] = []
-    calls: list[str] = []
-    for index, order in enumerate(permutations(arguments)):
-        params = ", ".join(f"x{i}: {typ}" for i, (typ, _) in enumerate(order))
-        definitions.append(
-            f'def f{index}[{type_params}]({params}) -> {result} = raise Abort(message = "no")\n'
-        )
-        calls.append(f"f{index}({', '.join(argument for _, argument in order)})")
-    found = _typed(tmp_path, declarations + "".join(definitions), calls)
-    assert found == [expected] * len(calls), dict(zip(calls, found, strict=True))
-
-
-@pytest.mark.parametrize(
-    ("type_params", "result", "arguments", "expected"),
-    [
-        pytest.param(
-            "A", "Opt[A]", (("Opt[A]", "op"), ("Opt[A]", "sr")), "Opt[text]", id="solved-member"
+    joins: dict[str, str] = {}
+    for type_params, result, arguments, expected in [
+        (
+            "A",
+            "Opt[A]",
+            (("Opt[A]", "op"), ("Opt[A]", "sr")),
+            "Opt[text]",
         ),
-        pytest.param(
-            "A", "Opt[A]", (("Opt[A]", "oq"), ("Opt[A]", "sp")), "Opt[text]", id="swapped-roles"
+        (
+            "A",
+            "Opt[A]",
+            (("Opt[A]", "oq"), ("Opt[A]", "sp")),
+            "Opt[text]",
         ),
-        pytest.param(
+        (
             "A",
             "Opt[A]",
             (("Opt[A]", "op"), ("Opt[A]", "Opt::Zero"), ("Opt[A]", "Opt::One(r)")),
             "Opt[text]",
-            id="built-members",
         ),
-        pytest.param(
+        (
             "A",
             "Option[A]",
             (("Option[A]", "maybe"), ("Option[A]", "None"), ("Option[A]", "Some(r)")),
             "std/option::Option[text]",
-            id="option",
         ),
-        pytest.param(
+        (
             "A",
             "Opt[A]",
             (("Opt[A]", "nested"), ("Opt[A]", "Opt::One([r])")),
             "Opt[array[text]]",
-            id="nested",
         ),
-        pytest.param(
+        (
             "B",
             "Opt[B]",
             (("() -> Opt[B]", "fn() => Opt::One(p)"), ("B", "r")),
             "Opt[text]",
-            id="member-lambda",
         ),
-        pytest.param(
+        (
             "B",
             "Opt[B]",
             (("() -> Opt[B]", "fn() => Opt::One(p)"), ("() -> Opt[B]", "fn() => Opt::One(r)")),
             "Opt[text]",
-            id="member-lambdas",
         ),
-        pytest.param(
+        (
             "U, V",
             "V",
             (("U", "p"), ("U -> V", "single"), ("U", "r")),
             "array[text]",
-            id="function",
         ),
-        pytest.param(
+        (
             "U, V",
             "V",
             (("U", "p"), ("U -> V", "GBox"), ("U", "r")),
             "GBox[text]",
-            id="constructor",
         ),
-        pytest.param(
+        (
             "U, V",
             "V",
             (("U", "p"), ("array[U -> V]", "[single]"), ("U", "r")),
             "array[text]",
-            id="reference-in-array",
         ),
-        pytest.param(
+        (
             "U, V",
             "V",
             (("U", "p"), ("dict[text, U -> V]", '{"k": GBox}'), ("U", "r")),
             "GBox[text]",
-            id="reference-in-dictionary",
         ),
-        pytest.param(
+        (
             "U, V",
             "V",
             (("U", "p"), ("U -> U", "fn(x) => r"), ("U -> V", "single")),
             "array[text]",
-            id="reference-and-lambda",
         ),
-        pytest.param(
+        (
             "A",
             "A",
             (("A", "span"), ("(A, A) -> A", "(+)"), ("A", "cost")),
             "decimal",
-            id="operator",
         ),
-        pytest.param(
-            "A", "A", (("Tag[A]", "tag-p"), ("Tag[A]", "tag-r"), ("A", "p")), "text", id="phantom"
+        (
+            "A",
+            "A",
+            (("Tag[A]", "tag-p"), ("Tag[A]", "tag-r"), ("A", "p")),
+            "text",
         ),
-    ],
-)
-def test_generic_calls_in_every_parameter_order(
-    tmp_path: Path,
-    type_params: str,
-    result: str,
-    arguments: tuple[tuple[str, str], ...],
-    expected: str,
-) -> None:
-    _assert_every_parameter_order(tmp_path, type_params, result, arguments, expected)
+    ]:
+        for order in permutations(arguments):
+            name = f"f{len(definitions)}"
+            params = ", ".join(f"x{i}: {typ}" for i, (typ, _) in enumerate(order))
+            definitions.append(
+                f'def {name}[{type_params}]({params}) -> {result} = raise Abort(message = "no")\n'
+            )
+            joins[f"{name}({', '.join(argument for _, argument in order)})"] = expected
+    _assert_typed(tmp_path, joins, "".join(definitions))
 
 
 def test_a_solved_enum_takes_a_sibling_member(tmp_path: Path) -> None:
     same = "def same[A](a: A, b: A) -> A = a\n"
-    found = _typed(tmp_path, same, ["same(op, sr)", "same(oq, sp)", "same(op, Opt::One(r))"])
-    assert found == ["Opt[text]"] * 3
+    calls = ("same(op, sr)", "same(oq, sp)", "same(op, Opt::One(r))")
+    _assert_typed(tmp_path, dict.fromkeys(calls, "Opt[text]"), same)
 
 
 @pytest.mark.parametrize(
@@ -569,53 +649,47 @@ def test_a_solved_enum_rejects_a_member_it_cannot_take(
     assert _rejected_at(tmp_path, source) == rejected
 
 
-def _judged_in_every_order(
-    tmp_path: Path, definitions: str, callee: str, operands: tuple[str, ...]
-) -> set[bool]:
-    """Whether the call of *callee* is accepted, over all orders of *operands*."""
-    outcomes: set[bool] = set()
-    for index, order in enumerate(permutations(operands)):
-        try:
-            _typed(tmp_path / str(index), definitions, [f"{callee}({', '.join(order)})"])
-        except AglTypeError:
-            outcomes.add(False)
-        else:
-            outcomes.add(True)
-    return outcomes
+def _calls_in_every_order(callee: str, operands: Sequence[str]) -> list[str]:
+    return [f"{callee}({', '.join(order)})" for order in permutations(operands)]
 
 
-@pytest.mark.parametrize(
-    ("functions", "accepted"),
-    [
-        pytest.param(("tag-of", "tag-r-of"), True, id="generic-and-concrete"),
-        pytest.param(("gid", "tag-p-of"), True, id="identity-and-concrete"),
-        pytest.param(("tag-of", "tag-p-of"), True, id="same"),
-        pytest.param(("gid", "tag-of"), True, id="identity-and-generic"),
-        pytest.param(("tag-p-of", "tag-r-of"), True, id="siblings"),
-        pytest.param(("tag-p-of", "tag-n-of"), False, id="unrelated"),
-    ],
-)
-def test_phantom_aliases_are_judged_the_same_in_every_order(
-    tmp_path: Path, functions: tuple[str, ...], accepted: bool
+def _assert_judged(
+    tmp_path: Path, definitions: str, accepted: Sequence[str], rejected: Sequence[str]
 ) -> None:
-    take = "def take[A](f: A -> Tag[A], g: A -> Tag[A]) -> unit = ()\n"
-    assert _judged_in_every_order(tmp_path, take, "take", functions) == {accepted}
+    """Assert that each call of *accepted* type-checks and each of *rejected* does not."""
+    assert _let_types(tmp_path, _held_probe(definitions, accepted))
+    for index, call in enumerate(rejected):
+        with pytest.raises(AglTypeError):
+            _let_types(tmp_path / str(index), _held_probe(definitions, [call]))
 
 
-@pytest.mark.parametrize(
-    ("operands", "accepted"),
-    [
-        pytest.param(("tag-p", "mk()", "tag-r"), True, id="siblings"),
-        pytest.param(('"a" as Tag[int]', "mk()", '"b" as Tag[text]'), False, id="unrelated"),
-    ],
-)
-def test_phantom_values_are_judged_the_same_in_every_order(
-    tmp_path: Path, operands: tuple[str, ...], accepted: bool
-) -> None:
+def test_phantom_aliases_are_judged_the_same_in_every_order(tmp_path: Path) -> None:
+    accepted = [
+        ("tag-of", "tag-r-of"),
+        ("gid", "tag-p-of"),
+        ("tag-of", "tag-p-of"),
+        ("gid", "tag-of"),
+        ("tag-p-of", "tag-r-of"),
+    ]
+    _assert_judged(
+        tmp_path,
+        "def take[A](f: A -> Tag[A], g: A -> Tag[A]) -> unit = ()\n",
+        accepted=[call for pair in accepted for call in _calls_in_every_order("take", pair)],
+        rejected=_calls_in_every_order("take", ("tag-p-of", "tag-n-of")),
+    )
+
+
+def test_phantom_values_are_judged_the_same_in_every_order(tmp_path: Path) -> None:
     three = (
         'def three[A](a: Tag[A], b: Tag[A], c: Tag[A]) -> Tag[A] = a\ndef mk[A]() -> Tag[A] = "m"\n'
     )
-    assert _judged_in_every_order(tmp_path, three, "three", operands) == {accepted}
+    unrelated = ('"a" as Tag[int]', "mk()", '"b" as Tag[text]')
+    _assert_judged(
+        tmp_path,
+        three,
+        accepted=_calls_in_every_order("three", ("tag-p", "mk()", "tag-r")),
+        rejected=_calls_in_every_order("three", unrelated),
+    )
 
 
 _ARMS = ("n == 0", "n == 1")
@@ -626,20 +700,14 @@ def _recursive(name: str, branches: Sequence[str], last: str) -> str:
     return f"def {name}(n: int, a: P, b: R) = if {arms} | else => {last}\n"
 
 
-@pytest.mark.parametrize(
-    "functions",
-    [
-        pytest.param(
+def test_recursive_results_join_in_every_declaration_order(tmp_path: Path) -> None:
+    orders = [
+        order
+        for functions in [
             (_recursive("rq", ["pick(rq(n - 1, a, b), a, a)"], "pick(rq(n - 1, a, b), b, b)"),),
-            id="own-result-first-a",
-        ),
-        pytest.param(
             (_recursive("rq", ["pick(rq(n - 1, a, b), b, b)"], "pick(rq(n - 1, a, b), a, a)"),),
-            id="own-result-first-b",
-        ),
-        pytest.param((_recursive("rq", ["a", "b"], "rq(n - 1, a, b)"),), id="plain"),
-        pytest.param((_recursive("rq", ["b", "a"], "rq(n - 1, a, b)"),), id="plain-swapped"),
-        pytest.param(
+            (_recursive("rq", ["a", "b"], "rq(n - 1, a, b)"),),
+            (_recursive("rq", ["b", "a"], "rq(n - 1, a, b)"),),
             (
                 "def rq(n: int, a: P, b: R) =\n"
                 "  if n == 0 => b\n"
@@ -647,39 +715,30 @@ def _recursive(name: str, branches: Sequence[str], last: str) -> str:
                 "    let y = [rq(n - 1, a, b), a]\n"
                 "    y[0]\n",
             ),
-            id="result-in-array",
-        ),
-        pytest.param(
             (
                 _recursive("rq", ["a"], "mg(n - 1, a, b)"),
                 _recursive("mg", ["b"], "rq(n - 1, a, b)"),
             ),
-            id="mutual",
-        ),
-        pytest.param(
             (
                 _recursive("rq", ["a"], "pick(mg(n - 1, a, b), a, a)"),
                 _recursive("mg", ["b"], "pick(rq(n - 1, a, b), b, b)"),
             ),
-            id="mutual-joining",
-        ),
-        pytest.param(
             (
                 _recursive("rq", ["a"], "mg(n - 1, a, b)"),
                 _recursive("mg", ["a"], "mh(n - 1, a, b)"),
                 _recursive("mh", ["b"], "rq(n - 1, a, b)"),
             ),
-            id="three",
-        ),
-    ],
-)
-def test_recursive_results_join_in_every_declaration_order(
-    tmp_path: Path, functions: tuple[str, ...]
-) -> None:
-    calls = [f"{function.split()[1].split('(')[0]}(2, p, r)" for function in functions]
-    for order, chosen in enumerate(permutations(functions)):
-        found = _typed(tmp_path / str(order), "".join(chosen), calls)
-        assert found == ["text"] * len(calls), "".join(chosen)
+        ]
+        for order in permutations(functions)
+    ]
+    scopes = []
+    calls = []
+    for index, order in enumerate(orders):
+        scope = f"Order{index}"
+        scopes.append(f"scope {scope}\n{indent(''.join(order), '  ')}end {scope}\n")
+        names = [function.split()[1].split("(")[0] for function in order]
+        calls += [f"{scope}::{name}(2, p, r)" for name in names]
+    _assert_typed(tmp_path, dict.fromkeys(calls, "text"), "".join(scopes))
 
 
 def test_mutually_recursive_generic_siblings_are_rejected_in_every_order(tmp_path: Path) -> None:
@@ -689,22 +748,10 @@ def test_mutually_recursive_generic_siblings_are_rejected_in_every_order(tmp_pat
     )
     for order, chosen in enumerate(permutations(functions)):
         with pytest.raises(AglTypeError):
-            _typed(tmp_path / str(order), "".join(chosen), ["mf(2, 1, p, r)"])
+            _let_types(tmp_path / str(order), _held_probe("".join(chosen), ["mf(2, 1, p, r)"]))
 
 
-@pytest.mark.parametrize(
-    ("expression", "expected"),
-    [
-        pytest.param("par(ip)", "P", id="parameter"),
-        pytest.param("res(ip)", "Id[Id[P]]", id="result"),
-        pytest.param("par(res(p))", "P", id="round-trip"),
-        pytest.param("fun(echo, p)", "P", id="function-type"),
-        pytest.param('deep([{"a": ip}])', "P", id="containers"),
-        pytest.param("both(ip, fn(x) => ())", "array[P]", id="lambda"),
-        pytest.param("held(Box(ip))", "P", id="nominal-argument"),
-    ],
-)
-def test_inference_strips_a_shared_alias(tmp_path: Path, expression: str, expected: str) -> None:
+def test_inference_strips_a_shared_alias(tmp_path: Path) -> None:
     declarations = """
 def par[T](x: Id[T]) -> T = x
 def res[T](x: T) -> Id[T] = x
@@ -714,22 +761,68 @@ def deep[T](x: array[dict[text, Id[T]]]) -> T = x[0]["a"]
 def both[T](x: Id[T], f: T -> unit) -> array[T] = [x]
 def held[T](x: Box[Id[T]]) -> T = x.value
 """
-    assert _typed(tmp_path, declarations, [expression]) == [expected]
+    _assert_typed(
+        tmp_path,
+        dict(
+            [
+                (
+                    "par(ip)",
+                    "P",
+                ),
+                (
+                    "res(ip)",
+                    "Id[Id[P]]",
+                ),
+                (
+                    "par(res(p))",
+                    "P",
+                ),
+                (
+                    "fun(echo, p)",
+                    "P",
+                ),
+                (
+                    'deep([{"a": ip}])',
+                    "P",
+                ),
+                (
+                    "both(ip, fn(x) => ())",
+                    "array[P]",
+                ),
+                (
+                    "held(Box(ip))",
+                    "P",
+                ),
+            ]
+        ),
+        declarations,
+    )
 
 
-@pytest.mark.parametrize(
-    ("expression", "expected"),
-    [
-        pytest.param("lp.concat([t])", "array[P]", id="receiver-kept"),
-        pytest.param("lp.concat([pp])", "array[P]", id="descendant-argument"),
-        pytest.param("[t].concat(lp)", "array[text]", id="underlying-receiver"),
-        pytest.param("[pp].concat(lp)", "array[PP]", id="descendant-receiver"),
-    ],
-)
-def test_concatenation_keeps_the_receiver_type(
-    tmp_path: Path, expression: str, expected: str
-) -> None:
-    assert _typed(tmp_path, "", [expression]) == [expected]
+def test_concatenation_keeps_the_receiver_type(tmp_path: Path) -> None:
+    _assert_typed(
+        tmp_path,
+        dict(
+            [
+                (
+                    "lp.concat([t])",
+                    "array[P]",
+                ),
+                (
+                    "lp.concat([pp])",
+                    "array[P]",
+                ),
+                (
+                    "[t].concat(lp)",
+                    "array[text]",
+                ),
+                (
+                    "[pp].concat(lp)",
+                    "array[PP]",
+                ),
+            ]
+        ),
+    )
 
 
 def test_a_shared_alias_is_stripped_in_a_function_typed_field(tmp_path: Path) -> None:
@@ -741,7 +834,7 @@ type IdPicker[T] = Picker[Id[T]]
 def use(picker: IdPicker[Name]) -> Name = picker.pick("a", "b")
 """
     call = "use(IdPicker(pick = fn(self: Name, other: Name) => other))"
-    assert _joined(tmp_path, call, declarations) == "Name"
+    _assert_joined(tmp_path, {call: "Name"}, declarations)
 
 
 _UNSOLVED = """
@@ -755,27 +848,51 @@ def kv3[V](x: V, y: V, z: V) -> V = y
 """
 
 
-@pytest.mark.parametrize(
-    ("function", "operands", "expected"),
-    [
-        pytest.param("both", ("wrap(p)", "Opt::One(r)"), "Opt[text]", id="unsolved-enum"),
-        pytest.param("kv", ("res(empty())", "p"), "P", id="alias-of-unsolved"),
-        pytest.param("kv", ("res(empty())", "r"), "R", id="alias-of-unsolved-sibling"),
-        pytest.param("kv3", ("res(empty())", "p", "res(r)"), "text", id="alias-then-siblings"),
-        pytest.param("kv", ("res(empty())", "res(p)"), "Id[P]", id="both-aliases"),
-        pytest.param("kv3", ("res(empty())", "res(empty())", "p"), "P", id="never-solved-twice"),
-        pytest.param("kv", ("par(empty())", "p"), "P", id="unsolved-under-alias"),
-    ],
-)
-def test_aliases_of_unsolved_types_join_in_every_order(
-    tmp_path: Path, function: str, operands: tuple[str, ...], expected: str
-) -> None:
-    calls = [f"{function}({', '.join(order)})" for order in permutations(operands)]
-    assert _typed(tmp_path, _UNSOLVED, calls) == [expected] * len(calls), calls
+def test_aliases_of_unsolved_types_join_in_every_order(tmp_path: Path) -> None:
+    joins: dict[str, str] = {}
+    for function, operands, expected in [
+        (
+            "both",
+            ("wrap(p)", "Opt::One(r)"),
+            "Opt[text]",
+        ),
+        (
+            "kv",
+            ("res(empty())", "p"),
+            "P",
+        ),
+        (
+            "kv",
+            ("res(empty())", "r"),
+            "R",
+        ),
+        (
+            "kv3",
+            ("res(empty())", "p", "res(r)"),
+            "text",
+        ),
+        (
+            "kv",
+            ("res(empty())", "res(p)"),
+            "Id[P]",
+        ),
+        (
+            "kv3",
+            ("res(empty())", "res(empty())", "p"),
+            "P",
+        ),
+        (
+            "kv",
+            ("par(empty())", "p"),
+            "P",
+        ),
+    ]:
+        joins |= dict.fromkeys(_calls_in_every_order(function, operands), expected)
+    _assert_typed(tmp_path, joins, _UNSOLVED)
 
 
 def test_a_solved_enum_widens_repeatedly(tmp_path: Path) -> None:
-    assert _typed(tmp_path, "", ["pick(op, sr, sr)"]) == ["Opt[text]"]
+    _assert_typed(tmp_path, {"pick(op, sr, sr)": "Opt[text]"})
 
 
 def test_widening_preserves_distinct_aliases_of_equal_argument_types(tmp_path: Path) -> None:
@@ -791,7 +908,7 @@ enum Duo[A, B]
         "pick(Both(first = p, second = r) as Duo[P, R], "
         "Both(first = p, second = r), Both(first = p, second = r))"
     )
-    assert _typed(tmp_path, declarations, [expression]) == ["Duo[P, R]"]
+    _assert_typed(tmp_path, {expression: "Duo[P, R]"}, declarations)
 
 
 def test_a_join_drops_an_alias_with_distinct_trait_arguments(tmp_path: Path) -> None:
@@ -801,5 +918,5 @@ trait Tr[A]
 """
     left = '"a" as Tag[Tr[P]]'
     right = '"b" as Tag[Tr[R]]'
-    assert _joined(tmp_path / "array", f"[{left}, {right}]", declarations) == "array[text]"
-    assert _joined(tmp_path / "call", f"pick({left}, {right}, {right})", declarations) == "text"
+    joins = {f"[{left}, {right}]": "array[text]", f"pick({left}, {right}, {right})": "text"}
+    _assert_joined(tmp_path, joins, declarations)

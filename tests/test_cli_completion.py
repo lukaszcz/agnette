@@ -10,7 +10,6 @@ from typing import Any, cast
 
 import click
 import pytest
-import typer
 from typer._completion_classes import ZshComplete
 
 import agnette.agm.completion as completion
@@ -18,6 +17,7 @@ import agnette.vcs.git as git_helpers
 from agnette.packages.layout import MODULE_TREE_DIRNAME
 from agnette.packages.record import write_record
 from agnette.packages.store import global_store
+from tests._cli_command import agm_command
 from tests._completion_helpers import values_here
 from tests._exec_helpers import use_home
 from tests._fs_helpers import make_undecodable_file
@@ -37,11 +37,8 @@ def _make_ctx(**params: Any) -> click.Context:
 
 def _root_ctx() -> click.Context:
     """Create a Context for the ``agm`` group, as shell completion resolves it."""
-    from typer.main import get_command
 
-    import agnette.agm.cli as cli
-
-    return click.Context(get_command(cli.app))
+    return click.Context(agm_command())
 
 
 def test_complete_registered_commands_reads_active_index(
@@ -104,9 +101,7 @@ review-tools = { program = "tools/review::main" }
     )
     use_home(monkeypatch, home, tmp_path)
 
-    from agnette.agm.cli import app
-
-    cli_command = typer.main.get_command(app)
+    cli_command = agm_command()
     shell_complete = ZshComplete(cli_command, {}, "agm", "_AGM_COMPLETE")
 
     first_segments = [item.value for item in shell_complete.get_completions([], "to")]
@@ -153,9 +148,8 @@ _PATH_PROGRAM = (
 
 
 def _completion_values(args: list[str], incomplete: str) -> list[str]:
-    from agnette.agm.cli import app
 
-    shell_complete = ZshComplete(typer.main.get_command(app), {}, "agm", "_AGM_COMPLETE")
+    shell_complete = ZshComplete(agm_command(), {}, "agm", "_AGM_COMPLETE")
     return [cast(str, item.value) for item in shell_complete.get_completions(args, incomplete)]
 
 
@@ -189,82 +183,48 @@ class TestExecPathParameterCompletion:
     """``agm exec FILE`` completes a path-typed program parameter's value from the filesystem."""
 
     @pytest.fixture
-    def program(self, tmp_path: Path) -> Path:
+    def program(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+        monkeypatch.chdir(tmp_path)
         source = tmp_path / "prog.agl"
         source.write_text(_PATH_PROGRAM, encoding="utf-8")
         (tmp_path / "data.txt").write_text("", encoding="utf-8")
         (tmp_path / "docs").mkdir()
         return source
 
-    @pytest.mark.parametrize("flag", ["--out", "-o", "--journal", "--extra"])
-    def test_a_path_option_value_completes_paths(self, program: Path, flag: str) -> None:
-        values = values_here(["exec", str(program), flag], f"{program.parent}/d")
-
-        assert f"{program.parent}/data.txt" in values
-        assert f"{program.parent}/docs/" in values
-
-    def test_an_attached_path_option_value_completes_paths(self, program: Path) -> None:
-        values = values_here(["exec", str(program)], f"--out={program.parent}/da")
-
-        assert values == [f"{program.parent}/data.txt"]
-
-    @pytest.mark.parametrize("flag", ["--out", "--library.out"])
-    def test_a_module_path_option_value_completes_paths(self, tmp_path: Path, flag: str) -> None:
-        modules = tmp_path / "modules"
-        modules.mkdir()
-        (modules / "library.agl").write_text('@param let out: path = "out.txt"\n', encoding="utf-8")
-        source = tmp_path / "prog.agl"
-        source.write_text(
-            "import library\nprogram def main() -> unit =\n  let _ = library::out\n",
-            encoding="utf-8",
-        )
-        (tmp_path / "data.txt").write_text("", encoding="utf-8")
-
-        values = values_here(["exec", "-I", str(modules), str(source), flag], f"{tmp_path}/da")
-
-        assert values == [f"{tmp_path}/data.txt"]
-
-    def test_an_attached_module_path_option_value_completes_paths(self, tmp_path: Path) -> None:
-        modules = tmp_path / "modules"
-        modules.mkdir()
-        (modules / "library.agl").write_text('@param let out: path = "out.txt"\n', encoding="utf-8")
-        source = tmp_path / "prog.agl"
-        source.write_text(
-            "import library\nprogram def main() -> unit =\n  let _ = library::out\n",
-            encoding="utf-8",
-        )
-        (tmp_path / "data.txt").write_text("", encoding="utf-8")
-
-        values = values_here(["exec", "-I", str(modules), str(source)], f"--out={tmp_path}/da")
-
-        assert values == [f"{tmp_path}/data.txt"]
-
-    def test_a_non_path_option_value_offers_nothing(self, program: Path) -> None:
-        assert values_here(["exec", str(program), "--name"], f"{program.parent}/d") == []
-
-    def test_a_path_positional_slot_completes_paths(self, program: Path) -> None:
-        values = values_here(["exec", str(program), "--out", "o.txt"], f"{program.parent}/d")
-
-        assert f"{program.parent}/data.txt" in values
-        assert f"{program.parent}/docs/" in values
-
-    def test_a_non_path_positional_slot_offers_nothing(self, program: Path) -> None:
-        assert values_here(["exec", str(program), "a.txt"], f"{program.parent}/d") == []
-
-    def test_an_unselected_program_offers_nothing(self, program: Path) -> None:
-        program.write_text(
+    def test_slots_and_options_taking_a_path_complete_paths(self, program: Path) -> None:
+        here = program.parent
+        (here / "two.agl").write_text(
             _PATH_PROGRAM + "program def other(@arg-pos target: path) -> unit = ()\n",
             encoding="utf-8",
         )
+        (here / "library.agl").write_text('@param let out: path = "out.txt"\n', encoding="utf-8")
+        (here / "module.agl").write_text(
+            "import library\nprogram def main() -> unit =\n  let _ = library::out\n",
+            encoding="utf-8",
+        )
+        data, paths = [f"{here}/data.txt"], [f"{here}/data.txt", f"{here}/docs/"]
+        expected = {
+            ("prog.agl --out", f"{here}/d"): paths,
+            ("prog.agl -o", f"{here}/d"): paths,
+            ("prog.agl --journal", f"{here}/d"): paths,
+            ("prog.agl --extra", f"{here}/d"): paths,
+            ("prog.agl", f"--out={here}/da"): data,
+            ("prog.agl --name", f"{here}/d"): [],
+            ("prog.agl --out o.txt", f"{here}/d"): paths,
+            ("prog.agl a.txt", f"{here}/d"): [],
+            # A program must be selected first.
+            ("two.agl", f"{here}/d"): [],
+            ("module.agl --out", f"{here}/da"): data,
+            ("module.agl --library.out", f"{here}/da"): data,
+            ("module.agl", f"--out={here}/da"): data,
+            # The FILE itself is an AgL source.
+            ("", f"{here}/p"): [str(program)],
+            ("", f"{here}/d"): [f"{here}/docs/"],
+        }
 
-        assert values_here(["exec", str(program)], f"{program.parent}/d") == []
+        answers = values_here(*((["exec", *words.split()], last) for words, last in expected))
 
-    def test_the_file_slot_still_completes_agl_sources(self, program: Path) -> None:
-        values = values_here(["exec"], f"{program.parent}/")
-
-        assert str(program) in values
-        assert f"{program.parent}/docs/" in values
-        assert f"{program.parent}/data.txt" not in values
+        assert dict(zip(expected, answers, strict=True)) == expected
 
 
 class TestEngineSettingCompletion:
@@ -290,9 +250,7 @@ class TestEngineSettingCompletion:
     def test_repl_offers_no_engine_flag_for_a_non_option_word(self) -> None:
         from typer._click.shell_completion import _resolve_context
 
-        from agnette.agm.cli import app
-
-        cli = typer.main.get_command(app)
+        cli = agm_command()
         ctx = _resolve_context(cli, {}, "agm", ["repl"])
         repl_cmd = cast(click.Group, cli).commands["repl"]
 
@@ -357,17 +315,19 @@ def test_registered_command_completes_path_parameter_values(
     (files / "data.txt").write_text("", encoding="utf-8")
     expected = f"{files}/data.txt"
 
-    assert expected in values_here(["tools", "lint", "--out"], f"{files}/d")
-    assert expected in values_here(["tools", "lint", "-o"], f"{files}/d")
-    assert values_here(["tools", "lint"], f"--journal={files}/d") == [expected]
-    assert expected in values_here(["tools", "lint"], f"{files}/d")
-    assert expected in values_here(
-        ["tools", "lint", "--trace-file", "trace.jsonl", "--no-trace"], f"{files}/d"
-    )
-    assert values_here(["tools", "lint", "--name"], f"{files}/d") == []
-    assert values_here(["tools", "lint", "--timeout"], f"{files}/d") == []
-    assert values_here(["tools", "lint", "a.txt"], f"{files}/d") == []
-    assert values_here(["tools", "lint", "a.txt", "3"], f"{files}/d") == []
+    answers = {
+        ("--out", f"{files}/d"): [expected],
+        ("-o", f"{files}/d"): [expected],
+        ("", f"--journal={files}/d"): [expected],
+        ("", f"{files}/d"): [expected],
+        ("--trace-file trace.jsonl --no-trace", f"{files}/d"): [expected],
+        ("--name", f"{files}/d"): [],
+        ("--timeout", f"{files}/d"): [],
+        ("a.txt", f"{files}/d"): [],
+        ("a.txt 3", f"{files}/d"): [],
+    }
+    found = values_here(*((["tools", "lint", *words.split()], last) for words, last in answers))
+    assert dict(zip(answers, found, strict=True)) == answers
     assert completion.registered_command_positional_completion(["nope"], "", _make_ctx()) == []
 
 
@@ -396,9 +356,7 @@ def test_installed_exec_reference_offers_program_value_argument_completion(
     )
     use_home(monkeypatch, home, tmp_path)
 
-    from agnette.agm.cli import app
-
-    shell_complete = ZshComplete(typer.main.get_command(app), {}, "agm", "_AGM_COMPLETE")
+    shell_complete = ZshComplete(agm_command(), {}, "agm", "_AGM_COMPLETE")
     values = [
         item.value for item in shell_complete.get_completions(["exec", "tools/review::main"], "--")
     ]
@@ -434,9 +392,7 @@ def test_installed_exec_reference_uses_its_selected_program_for_completion(
     )
     use_home(monkeypatch, home, tmp_path)
 
-    from agnette.agm.cli import app
-
-    shell_complete = ZshComplete(typer.main.get_command(app), {}, "agm", "_AGM_COMPLETE")
+    shell_complete = ZshComplete(agm_command(), {}, "agm", "_AGM_COMPLETE")
     values = [
         item.value
         for item in shell_complete.get_completions(["exec", "tools/review::second"], "--")
@@ -467,9 +423,7 @@ def test_completion_treats_an_unreadable_colon_named_file_as_a_file_not_a_refere
 
         assert is_installed_reference(str(unreadable), code=None) is False
 
-        from agnette.agm.cli import app
-
-        shell_complete = ZshComplete(typer.main.get_command(app), {}, "agm", "_AGM_COMPLETE")
+        shell_complete = ZshComplete(agm_command(), {}, "agm", "_AGM_COMPLETE")
         values = [
             item.value for item in shell_complete.get_completions(["exec", str(unreadable)], "--")
         ]
@@ -761,9 +715,6 @@ def test_complete_help_path_suggests_subcommands() -> None:
 
 def test_complete_help_path_offers_every_built_in_command() -> None:
     from typer.core import TyperGroup
-    from typer.main import get_command
-
-    import agnette.agm.cli as cli
 
     def missing(command: object, path: tuple[str, ...]) -> list[str]:
         if not isinstance(command, TyperGroup):
@@ -776,7 +727,7 @@ def test_complete_help_path_offers_every_built_in_command() -> None:
             gaps += missing(command.get_command(ctx, name), (*path, name))
         return gaps
 
-    assert missing(get_command(cli.app), ()) == []
+    assert missing(agm_command(), ()) == []
 
 
 def test_nested_registered_help_does_not_leak_builtin_children(
@@ -1007,9 +958,8 @@ class TestExecCommandShellComplete:
     """
 
     def _get_cli(self) -> click.BaseCommand:
-        from agnette.agm.cli import app
 
-        return typer.main.get_command(app)
+        return agm_command()
 
     def _complete(self, args: list[str], incomplete: str) -> list[str]:
         sc = ZshComplete(self._get_cli(), {}, "agm", "_AGM_COMPLETE")
@@ -1144,11 +1094,10 @@ class TestProgramArgumentCompletionItems:
 
     def _values(self, source: str, requested: str | None, incomplete: str) -> list[str]:
         """Return the completions offered after ``agm exec [-p REQUESTED] prog.agl``."""
-        from agnette.agm.cli import app
 
         Path("prog.agl").write_text(source, encoding="utf-8")
         selection = [] if requested is None else ["-p", requested]
-        shell_complete = ZshComplete(typer.main.get_command(app), {}, "agm", "_AGM_COMPLETE")
+        shell_complete = ZshComplete(agm_command(), {}, "agm", "_AGM_COMPLETE")
         base = {
             item.value
             for args in (["exec"], ["exec", "-c", "()"])
@@ -1227,14 +1176,12 @@ class TestExecCommandShellCompleteEdgeCases:
     """Coverage for edge branches in ``ExecCommand.shell_complete``."""
 
     def _get_cli(self) -> click.BaseCommand:
-        from agnette.agm.cli import app
 
-        return typer.main.get_command(app)
+        return agm_command()
 
     def _get_exec_cmd(self) -> completion.ExecCommand:
-        from agnette.agm.cli import app
 
-        cli = typer.main.get_command(app)
+        cli = agm_command()
         # cli is a TyperGroup (click.Group); .commands is dict[str, click.Command]
         cmd = cast(click.Group, cli).commands["exec"]
         assert isinstance(cmd, completion.ExecCommand)
@@ -1286,9 +1233,7 @@ def test_pkg_install_completion_includes_directories_and_archives(
     (work / "notes.txt").write_text("not a package", encoding="utf-8")
     monkeypatch.chdir(work)
 
-    from agnette.agm.cli import app
-
-    cli = typer.main.get_command(app)
+    cli = agm_command()
     shell_complete = ZshComplete(cli, {}, "agm", "_AGM_COMPLETE")
     candidates = [
         item.value for item in shell_complete.get_completions(["pkg", "install"], "package")
@@ -1345,10 +1290,9 @@ program def main(
 
 
 def _safe_completion_values(args: list[str], incomplete: str) -> list[str]:
-    from agnette.agm.cli import app
     from agnette.agm.shell_completion import SafeFishComplete
 
-    shell = SafeFishComplete(typer.main.get_command(app), {}, "agm", "_AGM_COMPLETE")
+    shell = SafeFishComplete(agm_command(), {}, "agm", "_AGM_COMPLETE")
     return [cast(str, item.value) for item in shell.get_completions(args, incomplete)]
 
 
@@ -1440,9 +1384,8 @@ class TestDerivedValueCompletion:
         assert declared
         assert _completion_values(["exec", flag], "") == declared
 
-    @pytest.mark.parametrize("command", [["exec"], ["repl"]])
-    def test_engine_sandbox_uses_selected_library_names(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, command: list[str]
+    def test_engine_sandbox_uses_names_of_the_selected_library_or_entry_checkout(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         library = tmp_path / "stdlib"
         shutil.copytree(Path(os.environ["AGM_STDLIB"]), library)
@@ -1451,31 +1394,26 @@ class TestDerivedValueCompletion:
             agent.read_text(encoding="utf-8").replace('@name("native", "auto")', '@name("local")'),
             encoding="utf-8",
         )
-        monkeypatch.setenv("AGM_STDLIB", str(library))
-        assert _completion_values([*command, "--sandbox"], "") == ["none", "local", "Sandbox"]
-        assert _completion_values([*command, "--sandbox"], "n") == ["none"]
-        assert _completion_values([*command, "--sandbox"], "l") == ["local"]
-        if command == ["exec"]:
-            program = tmp_path / "program.agl"
-            program.write_text("program def main() -> unit = ()\n", encoding="utf-8")
-            assert _completion_values([*command, str(program), "--sandbox"], "l") == ["local"]
+        source = "program def main() -> unit = ()\n"
+        program = tmp_path / "program.agl"
+        program.write_text(source, encoding="utf-8")
+        in_checkout = library / "src" / "example.agl"
+        in_checkout.write_text(source, encoding="utf-8")
 
-    def test_engine_sandbox_uses_entry_checkout(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        library = tmp_path / "checkout"
-        shutil.copytree(Path(os.environ["AGM_STDLIB"]), library)
-        agent = library / "src" / "agent.agl"
-        agent.write_text(
-            agent.read_text(encoding="utf-8").replace('@name("native", "auto")', '@name("local")'),
-            encoding="utf-8",
-        )
-        program = library / "src" / "example.agl"
-        program.write_text("program def main() -> unit = ()\n", encoding="utf-8")
+        monkeypatch.setenv("AGM_STDLIB", str(library))
+        for command in (["exec"], ["repl"], ["exec", str(program)]):
+            offered = {
+                word: _completion_values([*command, "--sandbox"], word) for word in ("", "n", "l")
+            }
+            assert offered == {
+                "": ["none", "local", "Sandbox"],
+                "n": ["none"],
+                "l": ["local"],
+            }, command
+
         monkeypatch.delenv("AGM_STDLIB")
         monkeypatch.chdir(tmp_path)
-
-        assert _completion_values(["exec", str(program), "--sandbox"], "") == [
+        assert _completion_values(["exec", str(in_checkout), "--sandbox"], "") == [
             "none",
             "local",
             "Sandbox",

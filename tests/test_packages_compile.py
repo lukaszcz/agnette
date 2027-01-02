@@ -6,10 +6,9 @@ from pathlib import Path
 
 import pytest
 from click.testing import CliRunner, Result
-from typer.main import get_command
 
-import agnette.agm.cli as cli
 from agnette.packages.archive import write_archive
+from tests._cli_command import agm_command
 from tests._package_helpers import write_tree
 
 _TYPE_ERROR = 'program def main() -> unit = ()\ndef count() -> int = "text"\n'
@@ -51,7 +50,7 @@ def _package(root: Path, name: str, source: str, dependencies: str = "") -> Path
 
 
 def _pkg(*args: str) -> Result:
-    return CliRunner().invoke(get_command(cli.app), ["pkg", *args])
+    return CliRunner().invoke(agm_command(), ["pkg", *args])
 
 
 @pytest.fixture
@@ -124,7 +123,7 @@ def test_failed_reinstall_keeps_the_installed_package(
 
     assert result.exit_code == 1
     assert location in result.stderr
-    assert CliRunner().invoke(get_command(cli.app), ["greet"]).stdout == "hi\n"
+    assert CliRunner().invoke(agm_command(), ["greet"]).stdout == "hi\n"
 
 
 @_FAILURES

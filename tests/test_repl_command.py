@@ -35,9 +35,7 @@ from click.testing import CliRunner, Result
 from prompt_toolkit.application.current import create_app_session
 from prompt_toolkit.input import create_pipe_input
 from prompt_toolkit.output import DummyOutput
-from typer.main import get_command
 
-import agnette.agm.cli as cli
 import agnette.agm.commands.repl as repl_command
 from agnette.agent.spec import AgentPi, AgentSpec, PermissionMode
 from agnette.agl.repl import ReplSession
@@ -48,6 +46,7 @@ from agnette.packages.layout import MODULE_TREE_DIRNAME
 from agnette.packages.stdlib import StdlibSelection
 from agnette.sandbox.request import SandboxLimits
 from tests._agl_helpers import write_sandbox_home
+from tests._cli_command import agm_command
 from tests._engine_flags import engine_flag_tokens
 
 
@@ -61,7 +60,7 @@ def runner() -> CliRunner:
 
 
 def invoke(runner: CliRunner, argv: list[str]) -> Result:
-    return runner.invoke(get_command(cli.app), argv, prog_name="agm", catch_exceptions=False)
+    return runner.invoke(agm_command(), argv, prog_name="agm", catch_exceptions=False)
 
 
 @pytest.fixture()
@@ -191,7 +190,7 @@ def test_agent_cancellation_is_reported_without_traceback(
     )
 
     result = runner.invoke(
-        get_command(cli.app),
+        agm_command(),
         ["repl", "--plain"],
         prog_name="agm",
         input='ask("hi")\n',

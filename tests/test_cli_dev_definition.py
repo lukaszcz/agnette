@@ -6,13 +6,12 @@ from pathlib import Path
 
 import pytest
 from click.testing import CliRunner, Result
-from typer.main import get_command
 
-import agnette.agm.cli as cli
 import agnette.agm.commands.dev.definition as definition_command
 from agnette.agm.cli_support.args import DevDefinitionArgs
+from tests._cli_command import agm_command
 
-_AGM_COMMAND = get_command(cli.app)
+_AGM_COMMAND = agm_command()
 
 _LIB = "def double(n: int) -> int = n * 2\n"
 _MAIN = "import lib::*\n\nprogram def main() -> unit =\n  print(double(21))\n"

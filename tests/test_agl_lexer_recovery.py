@@ -100,9 +100,8 @@ def test_scanner_error_recovery(source: str) -> None:
         assert any(t.type == "NAME" and str(t) == "later" for t in tokens)
 
 
-@pytest.mark.parametrize(
-    "source",
-    [
+def test_strict_accepted_tokens_are_identical() -> None:
+    for source in [
         "",
         "# only comment\n",
         "let x = 1\n    x\nnext",
@@ -113,27 +112,25 @@ def test_scanner_error_recovery(source: str) -> None:
         "import foo/bar\nfoo/bar::name",
         "let x = 1\r\nnext\r",
         "do\n    work()",
-        "($ text",  # an unclosed bracket belongs to the parser
-        '))"%{( $ text}"}',  # buffering must not delay outer bracket tracking
+        "($ text",
+        '))"%{( $ text}"}',
         "))'%{( $ text}'}",
-        '("""%{) $ text}"""\nlater',  # holes buffered by triple-template scanning
-        '"%{(}" $ text)',  # buffered tokens must not be tracked again on replay
-        '$ %{"""\nhi"""}\nlater',  # payload collection rewinds after multiline holes
+        '("""%{) $ text}"""\nlater',
+        '"%{(}" $ text)',
+        '$ %{"""\nhi"""}\nlater',
         "$ %{'''\nhi'''}\nlater",
         '$\n    %{"""\nhi"""}\nlater',
         '$\n    %{"""\n    hi"""}\n    still payload\nlater',
         "$\n    %{\"\"\"%{'''\n    hi'''}\"\"\"}\n    still payload\nlater",
         "$\n    %{\"%{'''\n    hi'''}\"}\n    still payload\nlater",
-        "\"%{'''\nhi'''}\"\nlater",  # single-template buffering
-        "\"\"\"%{'''\nhi'''}\"\"\"\nlater",  # triple-template buffering
-    ],
-)
-def test_strict_accepted_tokens_are_identical(source: str) -> None:
-    strict = list(tokenize(source))
-    tokens, errors = tokenize_recover(source)
-    assert not errors
-    assert positions(tokens) == positions(strict)
-    assert_source_coverage(source, tokens)
+        "\"%{'''\nhi'''}\"\nlater",
+        "\"\"\"%{'''\nhi'''}\"\"\"\nlater",
+    ]:
+        strict = list(tokenize(source))
+        tokens, errors = tokenize_recover(source)
+        assert not errors, source
+        assert positions(tokens) == positions(strict), source
+        assert_source_coverage(source, tokens)
 
 
 @pytest.mark.parametrize(

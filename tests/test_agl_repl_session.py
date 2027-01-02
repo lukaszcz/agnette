@@ -42,6 +42,7 @@ from agnette.agl.scope.symbols import (
     AmbiguousQualificationError,
     NoVisibleConstructorError,
     UnknownMemberError,
+    UnknownQualifierError,
     UseDeclarationOrigin,
 )
 from agnette.agl.semantics.type_table import BUILTIN_PRELUDE_TYPE_DEFS, create_seeded_type_table
@@ -53,7 +54,6 @@ from agnette.agl.semantics.types import (
     DecimalType,
     EnumType,
     ExceptionType,
-    FunctionType,
     IntType,
     JsonType,
     RecordType,
@@ -70,8 +70,8 @@ from agnette.agl.semantics.values import (
     RecordValue,
     TextValue,
     UnitValue,
-    Value,
 )
+from agnette.agl.typecheck.checker import EnumOwnerMismatchError
 from agnette.agl.typecheck.env import AglTypeError
 from agnette.agl.warnings import TAB_INDENTATION
 from agnette.core.origin import HostValue
@@ -89,14 +89,20 @@ from tests._agl_helpers import repl_session as open_session
 from tests._agl_interrupted_import import SLOW_PARAMETER, session_after_interrupted_import
 from tests._process_helpers import FakeShell
 from tests._repl_helpers import loop_output, trace_records
+from tests._repl_histories import (
+    ACCEPTED,
+    Fails,
+    History,
+    Outcome,
+    Rejected,
+    assert_histories,
+    assert_histories_apart,
+)
 from tests.agl.qualifier_support import (
     accepted,
-    all_groupings,
     assert_repl_verdicts,
     eval_grouped_final,
     eval_setup_entries,
-    legal_groupings,
-    module_root,
     origin_kinds,
     rejected,
 )
@@ -162,21 +168,21 @@ def _constructor_args(fields: dict[str, Type]) -> str:
 
 class TestPersistence:
     def test_scope_only_entry_is_a_declaration_without_an_initializer(self) -> None:
-        result = open_session().eval_entry("scope A\nend A")
+        result = open_session(default_stdlib=False).eval_entry("scope A\nend A")
 
         assert result.ok, result.diagnostics
         assert result.kind == "declaration"
         assert result.value is None
 
     def test_trait_declaration_is_acknowledged(self) -> None:
-        result = open_session().eval_entry("trait Show[A]")
+        result = open_session(default_stdlib=False).eval_entry("trait Show[A]")
 
         assert result.ok, result.diagnostics
         assert result.kind == "declaration"
         assert result.name == "Show"
 
     def test_trait_persists_for_later_extends_and_constraint_entries(self) -> None:
-        s = open_session()
+        s = open_session(default_stdlib=False)
         assert s.eval_entry("trait Show[A]").ok
 
         extended = s.eval_entry("trait Pretty[A] extends Show[A]")
@@ -192,7 +198,7 @@ class TestPersistence:
         assert called.value == IntValue(42)
 
     def test_trait_constructor_is_described_as_a_constructor(self) -> None:
-        s = open_session()
+        s = open_session(default_stdlib=False)
         assert s.eval_entry("trait Show[A]\n  def show(x: A) -> text").ok
 
         info = s.info_of("Show")
@@ -208,7 +214,7 @@ class TestPersistence:
         ],
     )
     def test_info_describes_a_trait_whose_constructor_is_not_a_value(self, trait: str) -> None:
-        s = open_session()
+        s = open_session(default_stdlib=False)
         assert s.eval_entry(trait).ok
 
         info = s.info_of("Show")
@@ -218,7 +224,7 @@ class TestPersistence:
         assert not s.eval_entry("Show").ok
 
     def test_info_renders_a_polymorphic_member_with_its_own_scheme(self) -> None:
-        s = open_session()
+        s = open_session(default_stdlib=False)
         assert s.eval_entry("trait Show[A]\n  def show(x: A) -> text").ok
         assert s.eval_entry("trait Fmt[A]\n  def fmt[B]{Show[B]}(x: A, y: B) -> B").ok
 
@@ -251,7 +257,7 @@ class TestPersistence:
         assert "{Show[A]}" in trait_info
 
     def test_info_shows_the_documentation_of_a_trait(self) -> None:
-        s = open_session()
+        s = open_session(default_stdlib=False)
         assert s.eval_entry('@doc("Renders things.")\ntrait Show[A]\n  def show(x: A) -> text').ok
 
         info = s.info_of("Show")
@@ -260,7 +266,7 @@ class TestPersistence:
         assert "Renders things." in info
 
     def test_trait_members_persist_and_inject_bare_in_later_entries(self) -> None:
-        s = open_session()
+        s = open_session(default_stdlib=False)
         declared = s.eval_entry("trait Show[A]\n  def show(x: A) -> text\n  def tag(self) -> text")
 
         later = s.eval_entry("def f(x: int) -> text = show(x)")
@@ -323,7 +329,7 @@ class TestPersistence:
         assert s.eval_entry("read-array(r)").value == ArrayValue([IntValue(1), IntValue(2)])
 
     def test_retained_user_trait_constrains_a_function_given_explicit_evidence(self) -> None:
-        s = open_session()
+        s = open_session(default_stdlib=False)
         assert s.eval_entry("trait Show[A]\n  def show(x: A) -> text").ok
         assert s.eval_entry("def display[T]{Show[T]}(a: T) -> text = show(a)").ok
         assert s.eval_entry('def show-int() -> Show[int] = Show(show = fn(x: int) => "i%{x}")').ok
@@ -349,7 +355,7 @@ class TestPersistence:
         assert result.value == TextValue("a report"), result.diagnostics
 
     def test_scoped_type_persists_with_a_same_named_root_type(self) -> None:
-        s = open_session()
+        s = open_session(default_stdlib=False)
         assert s.eval_entry("scope A\n  record Token\nend A").ok
         assert s.eval_entry("record Token").ok
 
@@ -362,7 +368,7 @@ class TestPersistence:
         assert not mismatch.ok
 
     def test_later_entry_extends_a_retained_scope_with_a_generic_type(self) -> None:
-        s = open_session()
+        s = open_session(default_stdlib=False)
         assert s.eval_entry("scope A\nend A").ok
         assert s.eval_entry("scope A\n  record Box[T]\n    value: T\nend A").ok
 
@@ -396,7 +402,7 @@ class TestPersistence:
         assert result.value == DecimalValue(Decimal("2"))
 
     def test_method_declared_after_its_type_is_callable_in_a_later_entry(self) -> None:
-        session = open_session()
+        session = open_session(default_stdlib=False)
         assert session.eval_entry("record Meter\n  value: int").ok
         assert session.eval_entry(
             "def Meter::add(self, amount: int) -> int = self.value + amount"
@@ -407,67 +413,137 @@ class TestPersistence:
         assert result.ok, result.diagnostics
         assert result.value == IntValue(42)
 
-    def test_later_method_cannot_collide_with_a_retained_owner_field(self) -> None:
-        session = open_session()
-        assert session.eval_entry("record Meter\n  value: int").ok
-
-        rejected = session.eval_entry("def Meter::value(self) -> int = 0")
-
-        assert not rejected.ok
-        message = rejected.diagnostics[0].message.lower()
-        assert "value" in message
-        assert "field" in message
-        assert "method" in message
-
-    def test_bound_method_binding_persists_across_entries(self) -> None:
-        session = open_session()
-        assert session.eval_entry("record Meter\n  value: int").ok
-        assert session.eval_entry(
-            "def Meter::add(self, amount: int) -> int = self.value + amount"
-        ).ok
-        assert session.eval_entry("let add = Meter(value = 40).add").ok
-
-        result = session.eval_entry("add(2)")
-
-        assert result.ok, result.diagnostics
-        assert result.value == IntValue(42)
-
-    def test_exception_method_declared_in_a_later_entry_is_callable(self) -> None:
-        session = open_session()
-        assert session.eval_entry("exception Fault extends Exception\n  code: int").ok
-        assert session.eval_entry('def Fault::label(self) -> text = "fault %{self.code}"').ok
-
-        result = session.eval_entry('Fault(message = "bad", code = 7).label()')
-
-        assert result.ok, result.diagnostics
-        assert result.value == TextValue("fault 7")
-
-    def test_exception_downcast_accepts_a_descendant_declared_in_a_later_entry(self) -> None:
-        session = open_session()
-        assert session.eval_entry(
-            "exception Problem extends Exception\n"
-            "  code: int\n"
-            "exception Detailed extends Problem\n"
-            "  detail: text\n"
-            "def detail-of(e: Problem) -> Option[Detailed] = e as? Detailed"
-        ).ok
-        assert session.eval_entry("exception VeryDetailed extends Detailed\n  hint: text").ok
-
-        result = session.eval_entry(
-            'case detail-of(VeryDetailed(message = "m", code = 1, detail = "d", hint = "h")) of\n'
-            "  | Some(value) => value.detail\n"
-            '  | None => "none"\n'
+    def test_a_method_or_alias_conflicting_with_a_retained_type_is_rejected(self) -> None:
+        session = open_session(default_stdlib=False)
+        eval_ok(
+            session,
+            "record Meter\n  value: int\n"
+            "type Callback = (int) -> bool\n"
+            "record Alias\n  x: int\n"
+            "record Box\n  x: int\n"
+            "record Box::Extra",
         )
-
-        assert result.ok, result.diagnostics
-        assert result.value == TextValue("d")
-
-        is_result = session.eval_entry(
-            'VeryDetailed(message = "m", code = 1, detail = "d", hint = "h") is Detailed'
+        message = (
+            session.eval_entry("def Meter::value(self) -> int = 0").diagnostics[0].message.lower()
         )
+        assert all(word in message for word in ("value", "field", "method"))
+        rejections = {}
+        for entry in (
+            "def Callback::bad(self) -> int = 1",
+            "type Alias = int -> int\ndef Alias::m(self) -> int = 1",
+            "type Box = int",
+        ):
+            rejected = session.eval_entry(entry)
+            place = rejected.diagnostics[0]
+            rejections[entry] = (
+                type(rejected.failure),
+                (place.line, place.column, place.end_column),
+            )
+        assert rejections == {
+            "def Callback::bad(self) -> int = 1": (AglScopeError, (1, 5, 13)),
+            "type Alias = int -> int\ndef Alias::m(self) -> int = 1": (AglScopeError, (2, 5, 10)),
+            "type Box = int": (AglScopeError, (1, 1, 15)),
+        }
+        assert eval_ok(session, "Alias(x = 1).x + Box(x = 1).x").value == IntValue(2)
 
-        assert is_result.ok, is_result.diagnostics
-        assert is_result.value == BoolValue(True)
+    def test_methods_and_types_work_with_what_other_entries_declare(self, tmp_path: Path) -> None:
+        very_detailed = 'VeryDetailed(message = "m", code = 1, detail = "d", hint = "h")'
+        assert_histories(
+            tmp_path,
+            {
+                "a bound method": History(
+                    (
+                        "record Meter\n  value: int",
+                        "def Meter::add(self, amount: int) -> int = self.value + amount",
+                        "let add = Meter(value = 40).add",
+                    ),
+                    {"add(2)": IntValue(42)},
+                ),
+                "a method of an exception": History(
+                    (
+                        "exception Fault extends Exception\n  code: int",
+                        'def Fault::label(self) -> text = "fault %{self.code}"',
+                    ),
+                    {'Fault(message = "bad", code = 7).label()': TextValue("fault 7")},
+                ),
+                "a cast to an exception with a later descendant": History(
+                    (
+                        "exception Problem extends Exception\n  code: int\n"
+                        "exception Detailed extends Problem\n  detail: text\n"
+                        "def detail-of(e: Problem) -> Option[Detailed] = e as? Detailed",
+                        "exception VeryDetailed extends Detailed\n  hint: text",
+                    ),
+                    {
+                        f"case detail-of({very_detailed}) of\n"
+                        "  | Some(value) => value.detail\n"
+                        '  | None => "none"': TextValue("d"),
+                        f"{very_detailed} is Detailed": BoolValue(True),
+                    },
+                ),
+                "a JSON cast of a later descendant": History(
+                    (
+                        "exception Base extends Exception\n  code: int\n"
+                        "def enc(e: Base) -> json = e as json",
+                        "exception Kid extends Base\n  extra: text",
+                    ),
+                    {
+                        'enc(Kid(message = "m", code = 1, extra = "x"))': JsonValue(
+                            {"message": "m", "code": 1, "extra": "x"}
+                        )
+                    },
+                ),
+                "a method of a generic record": History(
+                    (
+                        "record Box[T]\n  value: T",
+                        "def Box::get[T](self) -> T = self.value",
+                    ),
+                    {"Box(value = 42).get()": IntValue(42)},
+                ),
+                "a method of a library type": History(
+                    ("def Option::describe[T](self) -> T = self.unwrap()",),
+                    {"Some(value = 42).describe()": IntValue(42)},
+                ),
+                "a redeclared method of a library type": History(
+                    (
+                        'def Option::describe[T](self) -> text = "first"',
+                        "let bound = Some(value = 1).describe",
+                        'def Option::describe[T](self) -> text = "second"',
+                    ),
+                    {
+                        "bound()": TextValue("first"),
+                        "Some(value = 1).describe()": TextValue("second"),
+                    },
+                ),
+                "a redeclared method": History(
+                    (
+                        "record Meter\n  value: int",
+                        "def Meter::read(self) -> int = self.value",
+                        "def Meter::read(self) -> int = self.value + 1",
+                    ),
+                    {"Meter(value = 41).read()": IntValue(42)},
+                ),
+                "a method of a record that was an alias": History(
+                    (
+                        "type Alias = int",
+                        "record Alias\n  x: int\ndef Alias::m(self) -> int = self.x",
+                    ),
+                    {"Alias(x = 1).m()": IntValue(1)},
+                ),
+                "a field default naming a redeclared constant": History(
+                    (
+                        "let row = [1]\nrecord Grid\n  rows: array[array[int]] = [row, row]",
+                        "let row = [9]",
+                        "let grid = Grid()\ngrid.rows[0].push(2)",
+                    ),
+                    {
+                        '"%{grid.rows} %{Grid().rows} %{row}"': TextValue(
+                            "[[1, 2], [1, 2]] [[1], [1]] [9]"
+                        )
+                    },
+                ),
+            },
+            library=True,
+        )
 
     def test_non_hashable_descendant_cannot_revoke_retained_hashable_exception(self) -> None:
         session = ReplSession(default_stdlib=False)
@@ -482,285 +558,132 @@ class TestPersistence:
         assert session.eval_entry("exception Good extends Base\n  code: int").ok
         assert session.eval_entry('key(Good(message = "good", code = 1))').ok
 
-    def test_json_cast_encodes_a_later_entrys_subtype_by_its_own_fields(self) -> None:
-        session = open_session()
-        assert session.eval_entry(
-            "exception Base extends Exception\n  code: int\ndef enc(e: Base) -> json = e as json"
-        ).ok
-        assert session.eval_entry("exception Kid extends Base\n  extra: text").ok
-
-        result = session.eval_entry('enc(Kid(message = "m", code = 1, extra = "x"))')
-
-        assert result.ok, result.diagnostics
-        assert result.value == JsonValue({"message": "m", "code": 1, "extra": "x"})
-
-    def test_json_cast_of_a_later_entrys_subtype_with_a_function_field_fails(self) -> None:
-        session = open_session()
-        assert session.eval_entry(
-            "exception Base extends Exception\n"
-            "  code: int\n"
-            "def enc(e: Base) -> json = e as json\n"
-            "def try-enc(e: Base) -> Option[json] = e as? json"
-        ).ok
-        assert session.eval_entry("exception Kid extends Base\n  f: (int) -> int").ok
-        assert session.eval_entry('let kid = Kid(message = "m", code = 1, f = fn(x) => x)').ok
-
-        raised = session.eval_entry("enc(kid)")
-        caught = session.eval_entry('try enc(kid) catch CastError => "cast failed" as json')
-        tested = session.eval_entry("try-enc(kid).is-some()")
-
-        assert not raised.ok
-        assert raised.error is not None
-        assert raised.error.type_name == "CastError"
-        assert caught.ok, caught.diagnostics
-        assert caught.value == JsonValue("cast failed")
-        assert tested.ok, tested.diagnostics
-        assert tested.value == BoolValue(False)
-
-    def test_exception_downcast_keeps_its_identity_across_a_redeclaration(self) -> None:
-        session = open_session()
-        assert session.eval_entry(
-            "exception Problem extends Exception\n"
-            "  code: int\n"
-            "exception Detailed extends Problem\n"
-            "  detail: text\n"
-            "def detail-of(e: Problem) -> Option[Detailed] = e as? Detailed"
-        ).ok
-
-        redeclared = session.eval_entry("exception Detailed extends Problem\n  detail: text")
-        assert redeclared.ok, redeclared.diagnostics
-
-        stale = session.eval_entry(
-            'case detail-of(Detailed(message = "m", code = 1, detail = "d")) of\n'
-            '  | Some(value) => "some"\n'
-            '  | None => "none"\n'
-        )
-        assert stale.ok, stale.diagnostics
-        assert stale.value == TextValue("none")
-
-        assert session.eval_entry(
-            'let p: Problem = Detailed(message = "m", code = 1, detail = "d")'
-        ).ok
-        fresh_cast = session.eval_entry(
-            'case p as? Detailed of\n  | Some(value) => "some"\n  | None => "none"\n'
-        )
-        assert fresh_cast.ok, fresh_cast.diagnostics
-        assert fresh_cast.value == TextValue("some")
-
-    def test_catch_of_a_base_type_includes_a_descendant_and_keeps_identity_across_redeclaration(
-        self,
-    ) -> None:
-        session = open_session()
-        assert session.eval_entry(
-            "exception Problem extends Exception\n"
-            "  code: int\n"
-            "exception Detailed extends Problem\n"
-            "  detail: text\n"
-            "def guarded(f: () -> int) -> int = try f() catch Problem as p => p.code"
-        ).ok
-        assert session.eval_entry("exception VeryDetailed extends Detailed\n  hint: text").ok
-
-        # `guarded`'s handler, compiled against entry 1's `Problem`, also
-        # catches a multi-level descendant declared in a later entry.
-        caught = session.eval_entry(
-            'guarded(fn() => raise VeryDetailed(message = "m", code = 9, detail = "d", hint = "h"))'
-        )
-        assert caught.ok, caught.diagnostics
-        assert caught.value == IntValue(9)
-
-        redeclared = session.eval_entry("exception Problem extends Exception\n  code: int")
-        assert redeclared.ok, redeclared.diagnostics
-        assert session.eval_entry("exception Detailed extends Problem\n  detail: text").ok
-
-        # `guarded` still only knows the OLD `Problem` identity: a descendant
-        # of the NEW `Problem` (same spelling, unrelated declaration) escapes.
-        stale = session.eval_entry(
-            'guarded(fn() => raise Detailed(message = "m", code = 3, detail = "d"))'
-        )
-        assert not stale.ok
-        assert stale.error is not None
-        assert stale.error.type_name == "Detailed"
-
-    def test_redeclared_record_keeps_its_own_default_across_generations(self) -> None:
-        """Each nominal handle keeps the field default that was live when it
-        was bound, mirroring how a redeclaration supersedes cleanly without
-        disturbing an old binding's identity.
-        """
-        session = open_session()
-        assert session.eval_entry("record Ver\n  v: int = 1").ok
-        first = session.eval_entry("let a = Ver()")
-        assert first.ok, first.diagnostics
-
-        assert session.eval_entry("record Ver\n  v: int = 2").ok
-        second = session.eval_entry("let b = Ver()")
-        assert second.ok, second.diagnostics
-
-        read_a = session.eval_entry("a.v")
-        read_b = session.eval_entry("b.v")
-        assert read_a.ok, read_a.diagnostics
-        assert read_b.ok, read_b.diagnostics
-        assert read_a.value == IntValue(1)
-        assert read_b.value == IntValue(2)
-
-    def test_a_field_default_keeps_the_constant_it_names_after_a_redeclaration(self) -> None:
-        session = open_session()
-        declared = session.eval_entry(
-            "let row = [1]\nrecord Grid\n  rows: array[array[int]] = [row, row]"
-        )
-        assert declared.ok, declared.diagnostics
-        assert session.eval_entry("let row = [9]").ok
-        assert session.eval_entry("let grid = Grid()\ngrid.rows[0].push(2)").ok
-
-        shown = session.eval_entry('"%{grid.rows} %{Grid().rows} %{row}"')
-
-        assert shown.ok, shown.diagnostics
-        assert shown.value == TextValue("[[1, 2], [1, 2]] [[1], [1]] [9]")
-
-    def test_generic_receiver_method_declared_in_a_later_entry_is_callable(self) -> None:
-        session = open_session()
-        assert session.eval_entry("record Box[T]\n  value: T").ok
-        assert session.eval_entry("def Box::get[T](self) -> T = self.value").ok
-
-        result = session.eval_entry("Box(value = 42).get()")
-
-        assert result.ok, result.diagnostics
-        assert result.value == IntValue(42)
-
-    def test_orphan_method_on_a_prelude_generic_type_is_classified(self) -> None:
-        session = open_session()
-
-        declared = session.eval_entry("def Option::describe[T](self) -> T = self.unwrap()")
-        result = session.eval_entry("Some(value = 42).describe()")
-
-        assert declared.ok, declared.diagnostics
-        assert result.ok, result.diagnostics
-        assert result.value == IntValue(42)
-
-    def test_orphan_option_method_redeclaration_keeps_old_bound_values(self) -> None:
-        session = open_session()
-        assert session.eval_entry('def Option::describe[T](self) -> text = "first"').ok
-        assert session.eval_entry("let describe = Some(value = 1).describe").ok
-        assert session.eval_entry('def Option::describe[T](self) -> text = "second"').ok
-
-        retained = session.eval_entry("describe()")
-        current = session.eval_entry("Some(value = 1).describe()")
-
-        assert retained.ok, retained.diagnostics
-        assert retained.value == TextValue("first")
-        assert current.ok, current.diagnostics
-        assert current.value == TextValue("second")
-
-    def test_imported_orphan_method_route_persists_and_can_be_hidden(self, tmp_path: Path) -> None:
-        (tmp_path / "geometry.agl").write_text(
-            "record Point\n  x: int\n  y: int\n", encoding="utf-8"
-        )
-        (tmp_path / "metrics.agl").write_text(
-            "import geometry::*\ndef Point::norm(self) -> int = self.x * self.x\n",
-            encoding="utf-8",
-        )
-        session = ReplSession(cwd=tmp_path)
-        assert not session.open()
-        assert session.eval_entry("import geometry::*").ok
-        assert session.eval_entry("import metrics").ok
-        assert session.eval_entry("let p = Point(x = 3, y = 4)").ok
-
-        visible = session.eval_entry("p.norm()")
-        assert visible.ok, visible.diagnostics
-        assert visible.value == IntValue(9)
-
-        assert session.eval_entry("import metrics hiding Point::norm").ok
-        assert not session.eval_entry("p.norm()").ok
-
-    def test_imported_orphan_methods_are_ambiguous_across_repl_entries(
+    def test_functions_and_values_keep_the_types_they_were_declared_with(
         self, tmp_path: Path
     ) -> None:
-        (tmp_path / "geometry.agl").write_text("record Point\n  x: int\n", encoding="utf-8")
-        for name in ("metrics", "fastmath"):
-            (tmp_path / f"{name}.agl").write_text(
-                "import geometry::*\ndef Point::norm(self) -> int = self.x\n",
-                encoding="utf-8",
-            )
-        session = ReplSession(cwd=tmp_path)
-        assert not session.open()
-        assert session.eval_entry("import geometry::*").ok
-        assert session.eval_entry("import metrics").ok
-        assert session.eval_entry("let p = Point(x = 3)").ok
-        assert session.eval_entry("import fastmath").ok
+        detailed = "exception Detailed extends Problem\n  detail: text"
+        raising = 'raise Detailed(message = "m", code = 3, detail = "d")'
+        assert_histories(
+            tmp_path,
+            {
+                "a cast fails for a later subtype with a function field": History(
+                    (
+                        "exception Base extends Exception\n"
+                        "  code: int\n"
+                        "def enc(e: Base) -> json = e as json\n"
+                        "def try-enc(e: Base) -> Option[json] = e as? json",
+                        "exception Kid extends Base\n  f: (int) -> int",
+                        'let kid = Kid(message = "m", code = 1, f = fn(x) => x)',
+                        Fails("enc(kid)", "CastError"),
+                    ),
+                    {
+                        'try enc(kid) catch CastError => "cast failed" as json': JsonValue(
+                            "cast failed"
+                        ),
+                        "try-enc(kid).is-some()": BoolValue(False),
+                    },
+                ),
+                "a cast selects the exception declared when it was written": History(
+                    (
+                        "exception Problem extends Exception\n  code: int\n"
+                        f"{detailed}\n"
+                        "def detail-of(e: Problem) -> Option[Detailed] = e as? Detailed",
+                        detailed,
+                        'let p: Problem = Detailed(message = "m", code = 1, detail = "d")',
+                    ),
+                    {
+                        "detail-of(p).is-some()": BoolValue(False),
+                        "(p as? Detailed).is-some()": BoolValue(True),
+                    },
+                ),
+                "a handler catches the later descendants of its exception": History(
+                    (
+                        "exception Problem extends Exception\n  code: int\n"
+                        f"{detailed}\n"
+                        "def guarded(f: () -> int) -> int = try f() catch Problem as p => p.code",
+                        "exception VeryDetailed extends Detailed\n  hint: text",
+                    ),
+                    {
+                        "guarded(fn() => raise VeryDetailed("
+                        'message = "m", code = 9, detail = "d", hint = "h"))': IntValue(9),
+                    },
+                ),
+                "a handler lets a descendant of the redeclared exception pass": History(
+                    (
+                        "exception Problem extends Exception\n  code: int\n"
+                        "def guarded(f: () -> int) -> int = try f() catch Problem as p => p.code",
+                        "exception Problem extends Exception\n  code: int",
+                        detailed,
+                    ),
+                    {
+                        f"try guarded(fn() => {raising}) catch Detailed as d => d.code + 1": (
+                            IntValue(4)
+                        ),
+                    },
+                ),
+                "each record keeps its own default": History(
+                    (
+                        "record Ver\n  v: int = 1",
+                        "let earlier = Ver()",
+                        "record Ver\n  v: int = 2",
+                        "let later = Ver()",
+                    ),
+                    {"earlier.v": IntValue(1), "later.v": IntValue(2)},
+                ),
+            },
+            library=True,
+        )
 
-        assert not session.eval_entry("p.norm()").ok
-
-    def test_redeclaring_method_path_for_different_receiver_replaces_old_member(
-        self, tmp_path: Path
-    ) -> None:
-        (tmp_path / "a.agl").write_text("record X\n", encoding="utf-8")
-        (tmp_path / "b.agl").write_text("record X\n", encoding="utf-8")
-        session = ReplSession(cwd=tmp_path)
-        assert not session.open()
-        assert session.eval_entry("import a::{X}").ok
-        assert session.eval_entry("def X::m(self) -> int = 1").ok
-        assert session.eval_entry("let old-x = X()").ok
-        assert session.eval_entry("import a hiding X").ok
-        assert session.eval_entry("import b::{X}").ok
-        assert session.eval_entry("def X::m(self) -> int = 2").ok
-
-        assert not session.eval_entry("old-x.m()").ok
-        assert not session.eval_entry("X::m(old-x)").ok
-        assert session.eval_entry("X().m()").value == IntValue(2)
-
-    def test_redeclaring_a_method_replaces_its_prior_member_entry(self) -> None:
-        session = open_session()
-        assert session.eval_entry("record Meter\n  value: int").ok
-        assert session.eval_entry("def Meter::read(self) -> int = self.value").ok
-        assert session.eval_entry("def Meter::read(self) -> int = self.value + 1").ok
-
-        result = session.eval_entry("Meter(value = 41).read()")
-
-        assert result.ok, result.diagnostics
-        assert result.value == IntValue(42)
-
-    def test_a_method_beneath_a_retained_alias_is_rejected(self) -> None:
-        session = open_session()
-        assert session.eval_entry("type Callback = (int) -> bool").ok
-
-        rejected = session.eval_entry("def Callback::bad(self) -> int = 1")
-
-        assert type(rejected.failure) is AglScopeError
-        diagnostic = rejected.diagnostics[0]
-        assert (diagnostic.line, diagnostic.column, diagnostic.end_column) == (1, 5, 13)
-
-    def test_retained_alias_redeclared_as_a_record_accepts_a_method_in_a_later_entry(
-        self,
-    ) -> None:
-        session = open_session()
-        assert session.eval_entry("type Alias = int").ok
-        assert session.eval_entry("record Alias\n  x: int\ndef Alias::m(self) -> int = self.x").ok
-
-        result = session.eval_entry("Alias(x = 1).m()")
-
-        assert result.ok, result.diagnostics
-        assert result.value == IntValue(1)
-
-    def test_retained_record_redeclared_as_an_alias_rejects_a_method_beneath_it(self) -> None:
-        session = open_session()
-        assert session.eval_entry("record Alias\n  x: int").ok
-
-        rejected = session.eval_entry("type Alias = int -> int\ndef Alias::m(self) -> int = 1")
-
-        assert type(rejected.failure) is AglScopeError
-        diagnostic = rejected.diagnostics[0]
-        assert (diagnostic.line, diagnostic.column, diagnostic.end_column) == (2, 5, 10)
-        assert session.eval_entry("Alias(x = 1).x").value == IntValue(1)
-
-    def test_an_alias_replacing_a_type_with_a_declaration_beneath_it_is_rejected(self) -> None:
-        session = open_session()
-        assert session.eval_entry("record Box\n  x: int\nrecord Box::Extra").ok
-
-        rejected = session.eval_entry("type Box = int")
-
-        assert type(rejected.failure) is AglScopeError
-        diagnostic = rejected.diagnostics[0]
-        assert (diagnostic.line, diagnostic.column, diagnostic.end_column) == (1, 1, 15)
-        assert session.eval_entry("Box(x = 1).x").value == IntValue(1)
+    def test_methods_imported_for_another_modules_type(self, tmp_path: Path) -> None:
+        geometry = "record Point\n  x: int\n"
+        norm = "import geometry::*\ndef Point::norm(self) -> int = self.x * self.x\n"
+        receiver = ("record X\n", "record X\n")
+        assert_histories(
+            tmp_path,
+            {
+                "persists": History(
+                    ("import geometry::*", "import metrics", "let p = Point(x = 3)"),
+                    {"p.norm()": IntValue(9)},
+                    {"geometry": geometry, "metrics": norm},
+                ),
+                "can be hidden": History(
+                    (
+                        "import geometry::*",
+                        "import metrics",
+                        "let p = Point(x = 3)",
+                        "import metrics hiding Point::norm",
+                    ),
+                    {"p.norm()": AglTypeError},
+                    {"geometry": geometry, "metrics": norm},
+                ),
+                "ambiguous with another module's": History(
+                    (
+                        "import geometry::*",
+                        "import metrics",
+                        "let p = Point(x = 3)",
+                        "import fastmath",
+                    ),
+                    {"p.norm()": AglTypeError},
+                    {"geometry": geometry, "metrics": norm, "fastmath": norm},
+                ),
+                "replaced by one for another type at its path": History(
+                    (
+                        "import first::{X}",
+                        "def X::m(self) -> int = 1",
+                        "let old-x = X()",
+                        "import first hiding X",
+                        "import second::{X}",
+                        "def X::m(self) -> int = 2",
+                    ),
+                    {
+                        "old-x.m()": AglTypeError,
+                        "X::m(old-x)": AglTypeError,
+                        "X().m()": IntValue(2),
+                    },
+                    dict(zip(("first", "second"), receiver, strict=True)),
+                ),
+            },
+        )
 
     def test_method_named_after_a_builtin_call_does_not_shadow_the_builtin(
         self, capsys: pytest.CaptureFixture[str]
@@ -780,7 +703,7 @@ class TestPersistence:
         assert capsys.readouterr().out.strip() == "x = 7"
 
     def test_scope_region_must_close_in_the_same_entry(self) -> None:
-        s = open_session()
+        s = open_session(default_stdlib=False)
 
         unclosed = s.eval_entry("scope Point\ndef distance() -> int = 1")
         stray_closer = s.eval_entry("end Point")
@@ -790,68 +713,82 @@ class TestPersistence:
         assert not stray_closer.ok
         assert ordinary_entry.ok, ordinary_entry.diagnostics
 
-    def test_scoped_members_accumulate_by_path_across_block_and_shorthand_entries(self) -> None:
-        s = open_session()
-        assert s.eval_entry("def Shape::area() -> int = 1").ok
-        assert s.eval_entry("scope Shape\n  def perimeter() -> int = 2\nend Shape").ok
-
-        result = s.eval_entry("Shape::area() + Shape::perimeter()")
-
-        assert result.ok, result.diagnostics
-        assert result.value == IntValue(3)
-
-    def test_replacing_scoped_member_keeps_siblings_at_the_same_path(self) -> None:
-        s = open_session()
-        assert s.eval_entry(
-            "scope Shape\n  def area() -> int = 1\n  def perimeter() -> int = 2\nend Shape"
-        ).ok
-        assert s.eval_entry("def Shape::area() -> int = 3").ok
-
-        result = s.eval_entry("Shape::area() + Shape::perimeter()")
-
-        assert result.ok, result.diagnostics
-        assert result.value == IntValue(5)
-
-    def test_replacing_one_scoped_path_does_not_replace_a_same_named_sibling_path(self) -> None:
-        s = open_session()
-        assert s.eval_entry("def Left::measure() -> int = 1").ok
-        assert s.eval_entry("def Right::measure() -> int = 2").ok
-        assert s.eval_entry("scope Left\n  def measure() -> int = 3\nend Left").ok
-
-        result = s.eval_entry("Left::measure() + Right::measure()")
-
-        assert result.ok, result.diagnostics
-        assert result.value == IntValue(5)
-
-    def test_use_exposes_scope_members_in_later_entries(self) -> None:
-        s = open_session()
-        assert s.eval_entry("scope Tools\n  def twice(x: int) -> int = x * 2\nend Tools").ok
-        assert s.eval_entry("use Tools::*").ok
-
-        result = s.eval_entry("twice(3)")
-
-        assert result.ok, result.diagnostics
-        assert result.value == IntValue(6)
-
-    def test_use_exposes_scope_members_in_later_scope_extensions(self) -> None:
-        s = open_session()
-        assert s.eval_entry("def Source::value() -> int = 2").ok
-        assert s.eval_entry("scope Target\n  use Source::*\nend Target").ok
-        assert s.eval_entry("scope Target\n  def doubled() -> int = value() * 2\nend Target").ok
-
-        result = s.eval_entry("Target::doubled()")
-
-        assert result.ok, result.diagnostics
-        assert result.value == IntValue(4)
+    def test_scope_members_and_constructors_of_other_entries(self, tmp_path: Path) -> None:
+        flags = "enum Flag\n  | on\nenum Packet\n  | Pack(flag: Flag)\n"
+        assert_histories(
+            tmp_path,
+            {
+                "members of both spellings accumulate": History(
+                    (
+                        "def Shape::area() -> int = 1",
+                        "scope Shape\n  def perimeter() -> int = 2\nend Shape",
+                    ),
+                    {"Shape::area() + Shape::perimeter()": IntValue(3)},
+                ),
+                "a replaced member keeps its siblings": History(
+                    (
+                        "scope Shape\n  def area() -> int = 1\n"
+                        "  def perimeter() -> int = 2\nend Shape",
+                        "def Shape::area() -> int = 3",
+                    ),
+                    {"Shape::area() + Shape::perimeter()": IntValue(5)},
+                ),
+                "a replaced member keeps its namesake elsewhere": History(
+                    (
+                        "def Left::measure() -> int = 1",
+                        "def Right::measure() -> int = 2",
+                        "scope Left\n  def measure() -> int = 3\nend Left",
+                    ),
+                    {"Left::measure() + Right::measure()": IntValue(5)},
+                ),
+                "a use at the root": History(
+                    (
+                        "scope Tools\n  def twice(x: int) -> int = x * 2\nend Tools",
+                        "use Tools::*",
+                    ),
+                    {"twice(3)": IntValue(6)},
+                ),
+                "a use in a region": History(
+                    (
+                        "def Source::value() -> int = 2",
+                        "scope Target\n  use Source::*\nend Target",
+                        "scope Target\n  def doubled() -> int = value() * 2\nend Target",
+                    ),
+                    {"Target::doubled()": IntValue(4)},
+                ),
+                "a constructor named like a retained value": History(
+                    (
+                        "let on = 7",
+                        "enum Flag\n  | on\nlet matched = case Flag::on of\n  | on => 8",
+                    ),
+                    {"on + matched": IntValue(15)},
+                ),
+                "a pattern binding a name that is also a constructor": History(
+                    (
+                        f"{flags}var on = 1\nlet item = Pack(Flag::on)\n"
+                        "let result = case item of | Pack(on) =>\n  on := on + 1\n  on",
+                    ),
+                    {"result": IntValue(2)},
+                ),
+                "a pattern matching a constructor": History(
+                    (f"{flags}let item = Pack(Flag::on)",),
+                    {"case item of | Pack(on) => on() == Flag::on": BoolValue(True)},
+                ),
+                "a partial application": History(
+                    ("def add(x: int, y: int) -> int = x + y\nlet add1 = add(1, ?)",),
+                    {"add1(2)": IntValue(3)},
+                ),
+            },
+        )
 
     def test_type_of_scoped_record_displays_its_qualified_name(self) -> None:
-        s = open_session()
+        s = open_session(default_stdlib=False)
         assert s.eval_entry("scope Geometry\n  record Point\n    x: int\nend Geometry").ok
 
         assert s.type_of("Geometry::Point(x = 1)") == "record Geometry::Point\n  x: int"
 
     def test_rebinding_a_name_shadows_its_earlier_value(self) -> None:
-        session = open_session()
+        session = open_session(default_stdlib=False)
 
         first = session.eval_entry("let value = 1")
         assert first.ok, first.diagnostics
@@ -862,7 +799,7 @@ class TestPersistence:
         assert session.bindings() == [("value", IntType(), IntValue(2))]
 
     def test_top_level_return_rejected_and_session_continues(self) -> None:
-        s = open_session()
+        s = open_session(default_stdlib=False)
         bad = s.eval_entry("return 1")
         assert not bad.ok
         assert bad.diagnostics
@@ -873,30 +810,14 @@ class TestPersistence:
         assert later.ok, later.diagnostics
         assert later.value == IntValue(1)
 
-    def test_binding_persists_into_next_entry(self) -> None:
-        s = open_session()
-        r1 = s.eval_entry("let x = 1 + 2")
-        assert r1.ok
-        r2 = s.eval_entry("let y = x * 10")
-        assert r2.ok
-        names = {n: v for n, _t, v in s.bindings()}
-        assert (names["x"], names["y"]) == (IntValue(3), IntValue(30))
-
     def test_rejected_entry_keeps_related_notes(self) -> None:
-        result = open_session().eval_entry("let x = 1\nlet x = 2")
+        result = open_session(default_stdlib=False).eval_entry("let x = 1\nlet x = 2")
 
         assert [d.line for d in result.diagnostics] == [2]
         assert [note.line for note in result.diagnostics[0].related] == [1]
 
-    def test_bindings_of_separate_entries_keep_their_own_values(self) -> None:
-        s = open_session()
-        s.eval_entry("let a = 1")
-        s.eval_entry("let b = 2")
-        vals = {n: v for n, _t, v in s.bindings()}
-        assert (vals["a"], vals["b"]) == (IntValue(1), IntValue(2))
-
     def test_expression_reads_prior_binding(self) -> None:
-        s = open_session()
+        s = open_session(default_stdlib=False)
         s.eval_entry("let n = 7")
         r = s.eval_entry("n + 1")
         assert r.kind == "expression"
@@ -908,7 +829,7 @@ class TestPersistence:
         assignment through the same binding is visible when that binding is
         read again -- the REPL's cross-entry persistence shares the array
         object, not a copy of it."""
-        s = open_session()
+        s = open_session(default_stdlib=False)
         assert s.eval_entry("var xs = [1, 2]").ok
 
         assign = s.eval_entry("xs[0] := 9")
@@ -928,7 +849,7 @@ class TestPersistence:
         crashing the session."""
         from agnette.agl.repl.render import render_entry_result
 
-        s = open_session()
+        s = open_session(default_stdlib=False)
         assert s.eval_entry("record Node\n  children: array[Node]").ok
         assert s.eval_entry("var xs: array[Node] = [Node(children = [])]").ok
         assert s.eval_entry("let n = Node(children = xs)").ok
@@ -943,7 +864,7 @@ class TestPersistence:
 
     def test_assign_to_prior_immutable_binding_is_rejected(self) -> None:
         """A later entry cannot reassign an earlier ``let``, and it survives."""
-        s = open_session()
+        s = open_session(default_stdlib=False)
         assert s.eval_entry("let k = 1").ok
 
         result = s.eval_entry("k := 2")
@@ -954,20 +875,9 @@ class TestPersistence:
         assert "assign" in message
         assert _int(dict((n, v) for n, _t, v in s.bindings())["k"]) == 1
 
-    def test_new_constructor_does_not_shadow_persisted_value(self) -> None:
-        s = open_session()
-        assert s.eval_entry("let on = 7").ok
-
-        result = s.eval_entry(
-            "enum Flag\n  | on\nlet matched = case Flag::on of\n  | on => 8\non + matched"
-        )
-
-        assert result.ok, result.diagnostics
-        assert result.value == IntValue(15)
-
     def test_new_record_colliding_with_persisted_binding_is_rejected(self) -> None:
         """A record's constructor name is its root declaration, so nothing else can claim it."""
-        s = open_session()
+        s = open_session(default_stdlib=False)
         assert s.eval_entry("let Widget = 1").ok
 
         result = s.eval_entry("let other = 2\nrecord Widget\n  x: int")
@@ -979,33 +889,8 @@ class TestPersistence:
         # The complaint locates the colliding declaration, not a placeholder line.
         assert result.diagnostics[0].line == 2
 
-    def test_selected_pattern_slots_lower_in_repl_entries(self) -> None:
-        s = open_session()
-
-        binder_result = s.eval_entry(
-            "enum Flag\n  | on\n"
-            "enum Packet\n  | packet(flag: Flag)\n"
-            "var on = 1\nlet item = packet(Flag::on)\n"
-            "let result = case item of | packet(on) =>\n"
-            "  on := on + 1\n"
-            "  on\n"
-            "result"
-        )
-        constructor_session = open_session()
-        constructor_result = constructor_session.eval_entry(
-            "enum Flag\n  | on\n"
-            "enum Packet\n  | packet(flag: Flag)\n"
-            "let item = packet(Flag::on)\n"
-            "case item of | packet(on) => on() == Flag::on"
-        )
-
-        assert binder_result.ok, binder_result.diagnostics
-        assert binder_result.value == IntValue(2)
-        assert constructor_result.ok, constructor_result.diagnostics
-        assert constructor_result.value == BoolValue(True)
-
     def test_program_func_def_is_callable_across_entries(self) -> None:
-        session = open_session()
+        session = open_session(default_stdlib=False)
 
         declared = session.eval_entry("program def answer() -> unit = ()")
         result = session.eval_entry("answer()")
@@ -1019,7 +904,7 @@ class TestPersistence:
         # A ``program def``'s value parameters are ordinary function
         # parameters at the prompt: the REPL has no entry-function concept,
         # so the entry just declares a callable function like ``def`` would.
-        session = open_session()
+        session = open_session(default_stdlib=False)
         assert session.eval_entry("var last = 0").ok
 
         declared = session.eval_entry("program def f(x: int) -> unit =\n  last := x + 1")
@@ -1032,20 +917,8 @@ class TestPersistence:
         assert readback.ok, readback.diagnostics
         assert readback.value == IntValue(42)
 
-    def test_partial_application_closure_persists_into_next_entry(self) -> None:
-        s = open_session()
-
-        r1 = s.eval_entry("def add(x: int, y: int) -> int = x + y\nlet add1 = add(1, ?)")
-        assert r1.ok, r1.diagnostics
-        r2 = s.eval_entry("add1(2)")
-
-        assert r2.ok, r2.diagnostics
-        assert r2.kind == "expression"
-        assert r2.value is not None
-        assert _int(r2.value) == 3
-
     def test_recursive_candidate_signature_promotes_only_after_validation(self) -> None:
-        s = open_session()
+        s = open_session(default_stdlib=False)
 
         defined = s.eval_entry(
             "def fib(n: int) = if n < 2 => n else => fib(n - 1) + fib(n - 2)\nfib(8)"
@@ -1059,7 +932,7 @@ class TestPersistence:
         assert s.type_of("fib") == "int -> int"
 
     def test_failed_recursive_candidate_entry_promotes_nothing(self) -> None:
-        s = open_session()
+        s = open_session(default_stdlib=False)
         assert s.eval_entry("let stable = 1").ok
 
         failed = s.eval_entry("let transient = 2\ndef loop() = loop()")
@@ -1089,240 +962,120 @@ class TestScopedBindingRetention:
     identically, and a same-entry duplicate is still an error.
     """
 
-    def test_region_form_binding_visible_bare_and_by_path_in_a_later_entry(self) -> None:
-        s = open_session()
-        assert s.eval_entry("scope A\n  let x = 1\nend A").ok
+    def test_a_scoped_binding_is_read_bare_in_its_region_and_by_path(self, tmp_path: Path) -> None:
+        read = "scope A\n  def read() -> int = x\nend A"
+        assert_histories(
+            tmp_path,
+            {
+                "region form": History(
+                    ("scope A\n  let x = 1\nend A", read),
+                    {"A::x": IntValue(1), "A::read()": IntValue(1)},
+                ),
+                "shorthand form": History(
+                    ("let A::x = 2", read),
+                    {"A::x": IntValue(2), "A::read()": IntValue(2), "x": AglScopeError},
+                ),
+                "region form redeclared": History(
+                    ("scope A\n  let x = 1\nend A", "scope A\n  let x = 99\nend A"),
+                    {"A::x": IntValue(99)},
+                ),
+                "shorthand form redeclared beside its namesake": History(
+                    ("let A::x = 1", "let B::x = 2", "let A::x = 100"),
+                    {"A::x": IntValue(100), "B::x": IntValue(2)},
+                ),
+                "beside a root binding": History(
+                    ("let x = 1", "let A::x = 2"), {"x": IntValue(1), "A::x": IntValue(2)}
+                ),
+            },
+        )
 
-        bare = s.eval_entry("scope A\n  def read() -> int = x\nend A")
-        by_path = s.eval_entry("A::x")
+    def test_a_name_declared_twice_or_read_early_is_rejected(self, tmp_path: Path) -> None:
+        assert_histories(
+            tmp_path,
+            {
+                "a duplicate member": History(
+                    (Rejected("scope A\n  let z = 1\n  let z = 2\nend A"),), {}
+                ),
+                "a duplicate member of a retained scope": History(
+                    ("let A::x = 1", Rejected("scope A\n  let z = 2\n  let z = 3\nend A")), {}
+                ),
+                "a let, then a scope": History(
+                    (Rejected("let Region = 1\n\nscope Region\n  let cap = 10\nend Region"),), {}
+                ),
+                "a scope, then a let": History(
+                    (Rejected("scope Region\n  let cap = 10\nend Region\n\nlet Region = 1"),), {}
+                ),
+                "a retained scope, then a let": History(
+                    ("scope Region\n  let cap = 10\nend Region", Rejected("let Region = 1")), {}
+                ),
+                "a retained let, then a scope": History(
+                    ("let Region = 1", Rejected("scope Region\n  let cap = 10\nend Region")), {}
+                ),
+                "a retained member, then a scope": History(
+                    (
+                        "scope A\n  let B = 1\nend A",
+                        Rejected("scope A::B\n  let x = 2\nend A::B"),
+                    ),
+                    {"A::B": IntValue(1)},
+                ),
+                "a var read before its declaration": History(
+                    (Rejected("def read() = later\nvar later = 1\nread()"),), {}
+                ),
+            },
+        )
 
-        assert bare.ok, bare.diagnostics
-        assert by_path.ok, by_path.diagnostics
-        assert by_path.value == IntValue(1)
-        call = s.eval_entry("A::read()")
-        assert call.ok, call.diagnostics
-        assert call.value == IntValue(1)
-
-    def test_shorthand_form_binding_visible_bare_and_by_path_in_a_later_entry(self) -> None:
-        s = open_session()
-        assert s.eval_entry("let A::y = 2").ok
-
-        bare = s.eval_entry("scope A\n  def read() -> int = y\nend A")
-        by_path = s.eval_entry("A::y")
-
-        assert bare.ok, bare.diagnostics
-        assert by_path.ok, by_path.diagnostics
-        assert by_path.value == IntValue(2)
-        call = s.eval_entry("A::read()")
-        assert call.ok, call.diagnostics
-        assert call.value == IntValue(2)
-
-    def test_region_and_shorthand_forms_retain_identically(self) -> None:
-        region = open_session()
-        assert region.eval_entry("scope A\n  let x = 1\nend A").ok
-        region_result = region.eval_entry("A::x")
-
-        shorthand = open_session()
-        assert shorthand.eval_entry("let A::x = 1").ok
-        shorthand_result = shorthand.eval_entry("A::x")
-
-        assert region_result.ok, region_result.diagnostics
-        assert shorthand_result.ok, shorthand_result.diagnostics
-        assert region_result.value == shorthand_result.value == IntValue(1)
-
-    def test_redeclaring_a_retained_scoped_binding_replaces_it(self) -> None:
-        s = open_session()
-        assert s.eval_entry("let A::x = 1").ok
-
-        replaced = s.eval_entry("let A::x = 99")
-        result = s.eval_entry("A::x")
-
-        assert replaced.ok, replaced.diagnostics
-        assert result.ok, result.diagnostics
-        assert result.value == IntValue(99)
-
-    def test_same_entry_duplicate_scoped_binding_is_still_an_error(self) -> None:
-        s = open_session()
-
-        result = s.eval_entry("scope A\n  let z = 1\n  let z = 2\nend A")
-
-        assert not result.ok
-
-    def test_same_entry_duplicate_still_errors_after_a_prior_entry_retained_it(self) -> None:
-        s = open_session()
-        assert s.eval_entry("let A::x = 1").ok
-
-        result = s.eval_entry("scope A\n  let z = 2\n  let z = 3\nend A")
-
-        assert not result.ok
-
-    def test_shorthand_scoped_let_does_not_leak_into_the_bare_root_name(self) -> None:
-        """A shorthand ``let A::x`` must not promote as a root binding named ``x``."""
-        s = open_session()
-        assert s.eval_entry("let A::x = 2").ok
-
-        bare = s.eval_entry("x")
-
-        assert not bare.ok
-
-    def test_shorthand_scoped_let_does_not_replace_an_existing_root_binding(self) -> None:
-        s = open_session()
-        assert s.eval_entry("let x = 1").ok
-        assert s.eval_entry("let A::x = 2").ok
-
-        root = s.eval_entry("x")
-        scoped = s.eval_entry("A::x")
-
-        assert root.ok, root.diagnostics
-        assert scoped.ok, scoped.diagnostics
-        assert root.value == IntValue(1)
-        assert scoped.value == IntValue(2)
-
-    def test_region_form_redeclaration_across_entries_replaces_the_retained_member(self) -> None:
-        s = open_session()
-        assert s.eval_entry("scope A\n  let x = 1\nend A").ok
-
-        replaced = s.eval_entry("scope A\n  let x = 99\nend A")
-        result = s.eval_entry("A::x")
-
-        assert replaced.ok, replaced.diagnostics
-        assert result.ok, result.diagnostics
-        assert result.value == IntValue(99)
-
-    def test_cross_kind_replacement_from_binding_to_declaration(self) -> None:
-        s = open_session()
-        assert s.eval_entry("let A::x = 1").ok
-
-        replaced = s.eval_entry("def A::x() -> int = 2")
-        result = s.eval_entry("A::x()")
-
-        assert replaced.ok, replaced.diagnostics
-        assert result.ok, result.diagnostics
-        assert result.value == IntValue(2)
-
-    def test_cross_kind_replacement_from_declaration_to_binding(self) -> None:
-        s = open_session()
-        assert s.eval_entry("def A::x() -> int = 2").ok
-
-        replaced = s.eval_entry("let A::x = 1")
-        result = s.eval_entry("A::x")
-
-        assert replaced.ok, replaced.diagnostics
-        assert result.ok, result.diagnostics
-        assert result.value == IntValue(1)
-
-    @pytest.mark.parametrize("target", ["Base", "int"])
-    @pytest.mark.parametrize(
-        ("declaration", "use"),
-        [("def S::A() -> int = 2", "S::A()"), ("scope S\n  let A = 2\nend S", "S::A")],
-        ids=["function", "binding"],
-    )
-    def test_cross_kind_replacement_from_alias_to_value(
-        self, target: str, declaration: str, use: str
+    def test_a_scoped_declaration_of_another_kind_replaces_the_retained_one(
+        self, tmp_path: Path
     ) -> None:
-        s = open_session()
-        alias = f"scope S\n  record Base\n    n: int\n\n  type A = {target}\nend S"
-        for entry in (alias, "type Kept = S::A", declaration):
-            result = s.eval_entry(entry)
-            assert result.ok, result.diagnostics
+        assert_histories(
+            tmp_path,
+            {
+                "binding to function": History(
+                    ("let A::x = 1", "def A::x() -> int = 2"), {"A::x()": IntValue(2)}
+                ),
+                "function to binding": History(
+                    ("def A::x() -> int = 2", "let A::x = 1"), {"A::x": IntValue(1)}
+                ),
+                "function to alias": History(
+                    ("record Base\n  n: int", "def S::A() -> int = 2", "type S::A = Base"),
+                    {"S::A(1).n": IntValue(1)},
+                ),
+                "alias to a binding its entry never reached": History(
+                    (
+                        "scope S\n  type A = int\nend S",
+                        Fails("let crash = [1][5]\nlet S::A = 2"),
+                    ),
+                    {"fn(x: S::A) => 1": ACCEPTED},
+                ),
+            },
+        )
 
-        assert s.eval_entry(use).value == IntValue(2)
-        assert not s.eval_entry("fn(x: S::A) => 1").ok
-        assert s.eval_entry("fn(x: Kept) => 1").ok
-
-    def test_a_value_a_failed_entry_never_reached_leaves_the_alias_at_its_path(self) -> None:
-        s = open_session()
-        assert s.eval_entry("scope S\n  type A = int\nend S").ok
-
-        assert not s.eval_entry("let crash = [1][5]\nlet S::A = 2").ok
-
-        assert s.eval_entry("fn(x: S::A) => 1").ok
-
-    def test_cross_kind_replacement_from_value_to_alias(self) -> None:
-        s = open_session()
-        for entry in ("record Base\n  n: int", "def S::A() -> int = 2", "type S::A = Base"):
-            result = s.eval_entry(entry)
-            assert result.ok, result.diagnostics
-
-        assert s.eval_entry("S::A(1).n").value == IntValue(1)
-
-    def test_retained_member_cannot_be_reopened_as_a_nested_scope(self) -> None:
-        s = open_session()
-        assert s.eval_entry("scope A\n  let B = 1\nend A").ok
-
-        reopened = s.eval_entry("scope A::B\n  let x = 2\nend A::B")
-
-        assert not reopened.ok
-        original = s.eval_entry("A::B")
-        assert original.ok, original.diagnostics
-        assert original.value == IntValue(1)
-
-    def test_same_named_bindings_at_different_paths_coexist_and_stay_distinct(self) -> None:
-        s = open_session()
-        assert s.eval_entry("let A::x = 1").ok
-        assert s.eval_entry("let B::x = 2").ok
-
-        a = s.eval_entry("A::x")
-        b = s.eval_entry("B::x")
-
-        assert a.ok, a.diagnostics
-        assert b.ok, b.diagnostics
-        assert a.value == IntValue(1)
-        assert b.value == IntValue(2)
-
-    def test_same_entry_let_named_like_a_scope_is_an_error(self) -> None:
-        s = open_session()
-
-        result = s.eval_entry("let Region = 1\n\nscope Region\n  let cap = 10\nend Region")
-
-        assert not result.ok
-
-    def test_same_entry_scope_named_like_a_let_is_an_error(self) -> None:
-        s = open_session()
-
-        result = s.eval_entry("scope Region\n  let cap = 10\nend Region\n\nlet Region = 1")
-
-        assert not result.ok
-
-    def test_cross_entry_let_cannot_reopen_a_retained_scope_name(self) -> None:
-        """A named scope region is retained state, like a def/scope clash: a
-        later entry's plain ``let`` cannot reuse its name, matching how a
-        later entry's ``def`` already cannot (see
-        test_retained_member_cannot_be_reopened_as_a_nested_scope)."""
-        s = open_session()
-        assert s.eval_entry("scope Region\n  let cap = 10\nend Region").ok
-
-        result = s.eval_entry("let Region = 1")
-
-        assert not result.ok
-
-    def test_cross_entry_scope_cannot_reuse_a_retained_root_let_name(self) -> None:
-        s = open_session()
-        assert s.eval_entry("let Region = 1").ok
-
-        result = s.eval_entry("scope Region\n  let cap = 10\nend Region")
-
-        assert not result.ok
-
-    def test_forward_var_read_within_one_entry_is_not_defined(self) -> None:
-        """Unlike a static-root module, one REPL entry's own root statements
-        run in textual order: a def may not read a var declared below it."""
-        s = open_session()
-
-        result = s.eval_entry("def read() = later\nvar later = 1\nread()")
-
-        assert not result.ok
-
-    def test_forward_var_write_initializes_the_target_once(self) -> None:
-        session = open_session()
-
-        result = session.eval_entry("let y = f()\nvar x: int = 1\ndef f() -> unit\n  x := 2")
-
-        assert result.ok, result.diagnostics
-        assert session.eval_entry("x").value == IntValue(2)
+    def test_cross_kind_replacement_from_alias_to_value(self, tmp_path: Path) -> None:
+        assert_histories(
+            tmp_path,
+            {
+                f"{declaration} over an alias of {target}": History(
+                    (
+                        f"scope S\n  record Base\n    n: int\n\n  type A = {target}\nend S",
+                        "type Kept = S::A",
+                        declaration,
+                    ),
+                    {
+                        use: IntValue(2),
+                        "fn(x: S::A) => 1": AglTypeError,
+                        "fn(x: Kept) => 1": ACCEPTED,
+                    },
+                )
+                for target in ("Base", "int")
+                for declaration, use in (
+                    ("def S::A() -> int = 2", "S::A()"),
+                    ("scope S\n  let A = 2\nend S", "S::A"),
+                )
+            },
+        )
 
     def test_var_write_during_its_initializer_reports_a_cycle(self) -> None:
-        session = open_session()
+        session = open_session(default_stdlib=False)
 
         result = session.eval_entry("var x: int = f()\ndef f() -> int\n  x := 2\n  3")
 
@@ -1337,120 +1090,62 @@ class TestScopedBindingRetention:
 
         assert result.ok, result.diagnostics
 
-    def test_redeclaring_one_path_does_not_disturb_a_same_named_sibling_path(self) -> None:
-        s = open_session()
-        assert s.eval_entry("let A::x = 1").ok
-        assert s.eval_entry("let B::x = 2").ok
-        assert s.eval_entry("let A::x = 100").ok
+    def test_a_use_reaches_scoped_members_of_other_entries(self, tmp_path: Path) -> None:
+        counter = "scope A\n  var counter = 0\nend A"
+        uses = "scope B\n  use A::*\nend B"
+        assert_histories(
+            tmp_path,
+            {
+                "a var assigned by its path": History(
+                    (counter, "A::counter := A::counter + 1"), {"A::counter": IntValue(1)}
+                ),
+                "a var assigned bare": History(
+                    (counter, "A::counter := 5", "use A::*\ncounter := counter + 1"),
+                    {"A::counter": IntValue(6)},
+                ),
+                **{
+                    f"a {binding} of the same entry": History(
+                        (f"use A::{{x}}\n{binding} A::x = 1\nlet read = x",),
+                        {"read": IntValue(1)},
+                    )
+                    for binding in ("let", "var")
+                },
+                "an alias": History(
+                    ("type A::Meters = int", "use A::*", "let distance: Meters = 1"),
+                    {"distance": IntValue(1)},
+                ),
+                "a generic alias": History(
+                    ("type A::Items[T] = array[T]", "use A::*", "let items: Items[int] = [1]"),
+                    {"items": ArrayValue([IntValue(1)])},
+                ),
+                # Outer::Source, at the first step `Source` tries from Outer, now wins.
+                "a relative target declared again": History(
+                    (
+                        "scope Source\n  def value() -> int = 1\nend Source",
+                        "scope Outer\n  use Source::*\nend Outer",
+                        "scope Outer\n\n  scope Source\n    def value() -> int = 2\n"
+                        "  end Source\nend Outer",
+                        "scope Outer\n  def selected() -> int = value()\nend Outer",
+                    ),
+                    {"Outer::selected()": IntValue(2)},
+                ),
+                "a member declared after the use": History(
+                    ("scope A\n  var x = 1\nend A", "use A::*", "scope A\n  var y = 2\nend A"),
+                    {"y": IntValue(2)},
+                ),
+                "a region holding only the same use": History(
+                    ("scope A\n  def member() -> int = 1\nend A", uses, uses), {}
+                ),
+            },
+        )
 
-        a = s.eval_entry("A::x")
-        b = s.eval_entry("B::x")
-
-        assert a.ok, a.diagnostics
-        assert b.ok, b.diagnostics
-        assert a.value == IntValue(100)
-        assert b.value == IntValue(2)
-
-    def test_retained_scoped_var_assignable_by_path_in_a_later_entry(self) -> None:
-        s = open_session()
-        assert s.eval_entry("scope A\n  var counter = 0\nend A").ok
-
-        assign = s.eval_entry("A::counter := A::counter + 1")
-        result = s.eval_entry("A::counter")
-
-        assert assign.ok, assign.diagnostics
-        assert result.ok, result.diagnostics
-        assert result.value == IntValue(1)
-
-    def test_retained_scoped_var_assignable_bare_after_use_in_a_later_entry(self) -> None:
-        s = open_session()
-        assert s.eval_entry("scope A\n  var counter = 0\nend A").ok
-        assert s.eval_entry("A::counter := 5").ok
-
-        assign = s.eval_entry("use A::*\ncounter := counter + 1")
-        result = s.eval_entry("A::counter")
-
-        assert assign.ok, assign.diagnostics
-        assert result.ok, result.diagnostics
-        assert result.value == IntValue(6)
-
-    @pytest.mark.parametrize("binding", ["let", "var"])
-    def test_use_selects_scoped_binding_declared_in_same_entry(self, binding: str) -> None:
-        result = open_session().eval_entry(f"use A::{{x}}\n{binding} A::x = 1\nx")
-
-        assert result.ok, result.diagnostics
-        assert result.value == IntValue(1)
-
-    def test_retained_use_exposes_a_retained_scoped_type_alias(self) -> None:
-        session = open_session()
-        assert session.eval_entry("type A::Meters = int").ok
-        assert session.eval_entry("use A::*").ok
-
-        result = session.eval_entry("let distance: Meters = 1")
-
-        assert result.ok, result.diagnostics
-        assert result.value == IntValue(1)
-
-    def test_retained_use_exposes_a_retained_scoped_generic_type_alias(self) -> None:
-        session = open_session()
-        assert session.eval_entry("type A::Items[T] = array[T]").ok
-        assert session.eval_entry("use A::*").ok
-
-        result = session.eval_entry("let items: Items[int] = [1]")
-
-        assert result.ok, result.diagnostics
-        assert result.value == ArrayValue([IntValue(1)])
-
-    def test_retained_relative_use_reads_its_target_again_in_each_entry(self) -> None:
-        session = open_session()
-        assert session.eval_entry("scope Source\n  def value() -> int = 1\nend Source").ok
-        assert session.eval_entry("scope Outer\n  use Source::*\nend Outer").ok
-        assert session.eval_entry(
-            "scope Outer\n\n  scope Source\n    def value() -> int = 2\n  end Source\nend Outer"
-        ).ok
-
-        declared = session.eval_entry("scope Outer\n  def selected() -> int = value()\nend Outer")
-        result = session.eval_entry("Outer::selected()")
-
-        # Outer::Source, at the first step `Source` tries from Outer, now wins the retained use.
-        assert declared.ok, declared.diagnostics
-        assert result.ok, result.diagnostics
-        assert result.value == IntValue(2)
-
-    def test_retained_use_sees_a_member_promoted_by_a_later_entry(self) -> None:
-        """A retained use resolves a member a later entry adds to its target."""
-        s = open_session()
-        assert s.eval_entry("scope A\n  var x = 1\nend A").ok
-        assert s.eval_entry("use A::*").ok
-        assert s.eval_entry("scope A\n  var y = 2\nend A").ok
-
-        result = s.eval_entry("y")
-
-        assert result.ok, result.diagnostics
-        assert result.value == IntValue(2)
-
-    def test_replacing_a_scoped_use_discards_its_empty_prior_region(self) -> None:
-        s = open_session()
-        assert s.eval_entry("scope A\n  def member() -> int = 1\nend A").ok
-        assert s.eval_entry("scope B\n  use A::*\nend B").ok
-
-        replacement = s.eval_entry("scope B\n  use A::*\nend B")
-
-        assert replacement.ok, replacement.diagnostics
-
-    def test_scoped_declarations_and_bindings_coexist_at_one_path(self) -> None:
-        s = open_session()
-        assert s.eval_entry("let A::x = 1").ok
-
-        added = s.eval_entry("scope A\n  def doubled() -> int = x * 2\nend A")
-        result = s.eval_entry("A::doubled()")
-
-        assert added.ok, added.diagnostics
-        assert result.ok, result.diagnostics
-        assert result.value == IntValue(2)
+    def test_forward_var_write_initializes_the_target_once(self) -> None:
+        session = open_session(default_stdlib=False)
+        eval_ok(session, "let y = f()\nvar x: int = 1\ndef f() -> unit\n  x := 2")
+        assert eval_ok(session, "x").value == IntValue(2)
 
     def test_reset_clears_retained_scoped_bindings(self) -> None:
-        s = open_session()
+        s = open_session(default_stdlib=False)
         assert s.eval_entry("let A::x = 1").ok
 
         s.reset()
@@ -1463,7 +1158,7 @@ class TestScopedBindingRetention:
         assert redeclared.value == IntValue(7)
 
     def test_echo_distinguishes_a_root_binding_from_a_scoped_one(self) -> None:
-        s = open_session()
+        s = open_session(default_stdlib=False)
 
         root = s.eval_entry("let x = 10")
         scoped = s.eval_entry("let A::x = 20")
@@ -1489,51 +1184,28 @@ class TestCrossEntryScopeCollision:
     the shorthand ``def`` spelling.
     """
 
-    def test_shorthand_let_cannot_claim_a_retained_nested_scopes_path(self) -> None:
-        s = open_session()
-        assert s.eval_entry("scope A\n\n  scope B\n    def q() -> int = 2\n  end B\nend A").ok
-
-        result = s.eval_entry("let A::B = 1")
-
-        assert not result.ok
-        still_reachable = s.eval_entry("A::B::q()")
-        assert still_reachable.ok, still_reachable.diagnostics
-        assert still_reachable.value == IntValue(2)
-
-    def test_shorthand_def_cannot_claim_a_retained_nested_scopes_path(self) -> None:
-        s = open_session()
-        assert s.eval_entry("scope A\n\n  scope B\n    def q() -> int = 2\n  end B\nend A").ok
-
-        result = s.eval_entry("def A::B() -> int = 1")
-
-        assert not result.ok
-        still_reachable = s.eval_entry("A::B::q()")
-        assert still_reachable.ok, still_reachable.diagnostics
-        assert still_reachable.value == IntValue(2)
-
-    def test_type_declared_at_a_retained_scopes_path_keeps_the_scopes_own_members(self) -> None:
-        """A type declared at a path a scope previously occupied does not disturb it.
-
-        Scope paths are namespaces, independent of whichever declaration (if
-        any) occupies that path as a nominal type: a record declared at
-        ``A::B`` shares the namespace position with a function ``A::B::q``
-        declared there earlier, rather than colliding with or displacing it.
-        """
-        s = open_session()
-        assert s.eval_entry("scope A\n\n  scope B\n    def q() -> int = 2\n  end B\nend A").ok
-        assert s.eval_entry("record A::B").ok
-
-        result = s.eval_entry("A::B::q()")
-
-        assert result.ok, result.diagnostics
-        assert result.value == IntValue(2)
+    def test_a_retained_nested_scopes_path_takes_only_a_type(self, tmp_path: Path) -> None:
+        nested = "scope A\n\n  scope B\n    def q() -> int = 2\n  end B\nend A"
+        assert_histories(
+            tmp_path,
+            {
+                claim.text if isinstance(claim, Rejected) else claim: History(
+                    (nested, claim), {"A::B::q()": IntValue(2)}
+                )
+                for claim in (
+                    Rejected("let A::B = 1"),
+                    Rejected("def A::B() -> int = 1"),
+                    "record A::B",
+                )
+            },
+        )
 
     def test_unknown_member_of_a_retained_type_path_reports_a_diagnostic_not_a_crash(
         self,
     ) -> None:
         """A qualified reference into a retained type path for a name the type
         does not own must be a normal diagnostic, not an internal crash."""
-        s = open_session()
+        s = open_session(default_stdlib=False)
         assert s.eval_entry("record A::B").ok
 
         result = s.eval_entry("A::B::x")
@@ -1550,152 +1222,98 @@ _BOX = ("record Box", "scope Box\n  record Extra\nend Box", "enum N\n  | ::Box::
 
 # Declarations, the entry-size groupings that keep each entry's references meaning the
 # same declarations, and probes with their result (``None``: rejected).
-_GROUPING_CASES: dict[
-    str, tuple[tuple[str, ...], tuple[tuple[int, ...], ...], tuple[tuple[str, Value | None], ...]]
-] = {
-    "scoped-record-referenced": (
+# Declarations, each an entry of its own, and the probes read after them.
+_VISIBILITY_CASES: dict[str, History] = {
+    "scoped-record-referenced": History(
         (_SCOPED_DEEP, "enum N\n  | ::s::Deep\n  | Own"),
-        ((2,), (1, 1)),
-        (
-            ("let deep: N = Deep\ndeep is Deep", BoolValue(True)),
-            (_OWN + "case own of\n  | Deep => 1\n  | _ => 2", IntValue(2)),
-            (_OWN + "own is Deep", BoolValue(False)),
-        ),
+        {
+            "let deep: N = Deep\ndeep is Deep": BoolValue(True),
+            _OWN + "case own of\n  | Deep => 1\n  | _ => 2": IntValue(2),
+            _OWN + "own is Deep": BoolValue(False),
+        },
     ),
-    "scoped-record-referenced-then-enum-redeclared": (
+    "scoped-record-referenced-then-enum-redeclared": History(
         (_SCOPED_DEEP, "enum N\n  | ::s::Deep\n  | Own", "enum N\n  | Own"),
-        ((2, 1), (1, 1, 1)),
-        (
-            ("Deep", None),
-            (_OWN + "case own of\n  | Deep => 1\n  | _ => 2", None),
-            (_OWN + "own is Deep", None),
-            ("case s::Deep of\n  | s::Deep => 1", IntValue(1)),
-        ),
+        {
+            "Deep": AglScopeError,
+            _OWN + "case own of\n  | Deep => 1\n  | _ => 2": NoVisibleConstructorError,
+            _OWN + "own is Deep": NoVisibleConstructorError,
+            "case s::Deep of\n  | s::Deep => 1": IntValue(1),
+        },
     ),
-    "scoped-inline-member-referenced": (
+    "scoped-inline-member-referenced": History(
         (_SCOPED_E, "enum N\n  | ::s::E::A\n  | Own"),
-        ((2,), (1, 1)),
-        (
-            ("let e: s::E = A\ne is A", BoolValue(True)),
-            (_OWN + "case own of\n  | A => 1\n  | _ => 2", IntValue(2)),
-            (_OWN + "own is A", BoolValue(False)),
-        ),
+        {
+            "let e: s::E = A\ne is A": BoolValue(True),
+            _OWN + "case own of\n  | A => 1\n  | _ => 2": IntValue(2),
+            _OWN + "own is A": BoolValue(False),
+        },
     ),
-    "scoped-inline-member-referenced-then-enum-redeclared": (
+    "scoped-inline-member-referenced-then-enum-redeclared": History(
         (_SCOPED_E, "enum N\n  | ::s::E::A\n  | Own", "enum N\n  | Own"),
-        ((2, 1), (1, 1, 1)),
-        (
-            ("A", None),
-            ("let e: s::E = s::E::A\ncase e of\n  | A => 1\n  | _ => 2", None),
-            ("let e: s::E = s::E::A\ne is A", None),
-            ("let e: s::E = s::E::A\ne is s::E::A", BoolValue(True)),
-        ),
+        {
+            "A": AglScopeError,
+            "let e: s::E = s::E::A\ncase e of\n  | A => 1\n  | _ => 2": NoVisibleConstructorError,
+            "let e: s::E = s::E::A\ne is A": NoVisibleConstructorError,
+            "let e: s::E = s::E::A\ne is s::E::A": BoolValue(True),
+        },
     ),
-    "root-enum-superseded": (
+    "root-enum-superseded": History(
         ("enum E = A | B", "enum N\n  | ::E::A\n  | Own", "enum E = C | D"),
-        ((2, 1), (1, 1, 1)),
-        (
-            ("A", None),
-            ("E::A", None),
-            (_OWN + "case own of\n  | A => 1\n  | _ => 2", None),
-            (_OWN + "own is E::A", None),
-            ("let e: E = E::C\ne is E::C", BoolValue(True)),
-        ),
+        {
+            "A": AglScopeError,
+            "E::A": UnknownMemberError,
+            _OWN + "case own of\n  | A => 1\n  | _ => 2": NoVisibleConstructorError,
+            _OWN + "own is E::A": UnknownMemberError,
+            "let e: E = E::C\ne is E::C": BoolValue(True),
+        },
     ),
-    "scoped-enum-superseded": (
+    "scoped-enum-superseded": History(
         (_SCOPED_E, "enum N\n  | ::s::E::A\n  | Own", "scope s\n  enum E = C | D\nend s"),
-        ((2, 1), (1, 1, 1)),
-        (
-            ("A", None),
-            ("s::E::A", None),
-            (_OWN + "case own of\n  | s::E::A => 1\n  | _ => 2", None),
-            (_OWN + "own is A", None),
-            ("let e: s::E = s::E::C\ne is s::E::C", BoolValue(True)),
-        ),
+        {
+            "A": AglScopeError,
+            "s::E::A": UnknownMemberError,
+            _OWN + "case own of\n  | s::E::A => 1\n  | _ => 2": UnknownMemberError,
+            _OWN + "own is A": NoVisibleConstructorError,
+            "let e: s::E = s::E::C\ne is s::E::C": BoolValue(True),
+        },
     ),
-    "referenced-record-superseded": (
-        ("record Deep", "enum N\n  | ::Deep\n  | Own", "type Deep = int"),
-        ((2, 1), (1, 1, 1)),
-        (
-            ("let v: N = Deep", None),
-            (_OWN + "case own of\n  | Deep => 1\n  | _ => 2", None),
-            (_OWN + "own is Deep", None),
-            (_OWN + "own is N::Own", BoolValue(True)),
-        ),
-    ),
-    "member-scope-retired": (
+    **{
+        f"referenced-record-superseded-by-{redeclaration}": History(
+            ("record Deep", "enum N\n  | ::Deep\n  | Own", redeclaration),
+            {
+                "let v: N = Deep": AglTypeError,
+                _OWN + "case own of\n  | Deep => 1\n  | _ => 2": NoVisibleConstructorError,
+                _OWN + "own is Deep": NoVisibleConstructorError,
+                _OWN + "own is N::Own": BoolValue(True),
+            },
+        )
+        for redeclaration in ("type Deep = int", "enum Deep = A | B", "enum Deep[T] = X(v: T)")
+    },
+    "member-scope-retired": History(
         (
             "enum Color = Red | Green",
             "scope Color::Red\n  record Extra\nend Color::Red",
             "enum N\n  | ::Color::Red::Extra\n  | Own",
             "enum Color = Blue",
         ),
-        # (2, 2) and (1, 1, 2) are excluded: they would put the referenced
-        # member's own reference and the redeclaration retiring it in one
-        # entry, which is a static error in its own right (see
-        # ``test_declaring_an_alias_in_the_same_entry_that_retires_its_target``
-        # ``_fails_every_position``), not a grouping this scenario's
-        # declarations can set up successfully.
-        ((3, 1), (1, 2, 1), (2, 1, 1), (1, 1, 1, 1)),
-        (
-            ("Extra", None),
-            (_OWN + "case own of\n  | Extra => 1\n  | _ => 2", None),
-            (_OWN + "own is Extra", None),
-            ("let c: Color = Color::Blue\nc is Color::Blue", BoolValue(True)),
-        ),
+        {
+            "Extra": AglScopeError,
+            _OWN + "case own of\n  | Extra => 1\n  | _ => 2": NoVisibleConstructorError,
+            _OWN + "own is Extra": NoVisibleConstructorError,
+            "let c: Color = Color::Blue\nc is Color::Blue": BoolValue(True),
+        },
     ),
-    "type-scope-owner-replaced": (
+    "type-scope-owner-replaced": History(
         (*_BOX, "record Box\n  v: int"),
-        ((1, 3), (2, 2), (3, 1), (1, 1, 2), (1, 2, 1), (2, 1, 1), (1, 1, 1, 1)),
-        (
-            ("let e: N = Extra\ne is Extra", BoolValue(True)),
-            (_OWN + "case own of\n  | Extra => 1\n  | _ => 2", IntValue(2)),
-            (_OWN + "own is Extra", BoolValue(False)),
-            ("Box(v = 3).v", IntValue(3)),
-        ),
+        {
+            "let e: N = Extra\ne is Extra": BoolValue(True),
+            _OWN + "case own of\n  | Extra => 1\n  | _ => 2": IntValue(2),
+            _OWN + "own is Extra": BoolValue(False),
+            "Box(v = 3).v": IntValue(3),
+        },
     ),
 }
-
-
-def _grouping_params() -> list[object]:
-    return [
-        pytest.param(case, sizes, id=f"{case}-{'+'.join(map(str, sizes))}")
-        for case, (_, groupings, _) in _GROUPING_CASES.items()
-        for sizes in groupings
-    ]
-
-
-def _grouping_params_for(n: int) -> list[object]:
-    """``sizes`` params covering every grouping of *n* declarations into entries."""
-    return [pytest.param(sizes, id="+".join(map(str, sizes))) for sizes in all_groupings(n)]
-
-
-def _setup_groupings(expected: frozenset[tuple[int, ...]]) -> list[object]:
-    """``sizes`` params for exactly *expected*, a declaration sequence's legal groupings.
-
-    Not every way to split a declaration sequence into REPL entries is a
-    legal session -- an entry's header items must precede its non-header
-    ones, and a declaration can't share an entry with one that later retires
-    its own source. *expected* is verified, at run time, against a fresh
-    evaluation of the actual declarations by
-    ``test_declaration_groupings_are_exactly_their_expected_legal_set`` --
-    this function only turns the already-verified set into parameters, so
-    that no test collects a session or writes a file before it even runs.
-    """
-    return [pytest.param(sizes, id="+".join(map(str, sizes))) for sizes in sorted(expected)]
-
-
-def _color_and_n_session(tmp_path: Path) -> ReplSession:
-    """A fresh session over shared, immutable ``m``/``n`` libraries."""
-    root = module_root(
-        tmp_path, {"m": "enum Color = Red | Green\n", "n": "enum Color = Red | Blue\n"}
-    )
-    return ReplSession(cwd=root)
-
-
-def _eval_grouped(session: ReplSession, decls: tuple[str, ...], sizes: tuple[int, ...]) -> None:
-    """Evaluate *decls* on *session* as one entry per *sizes*; every entry must succeed."""
-    eval_grouped_final(session, decls, sizes)
 
 
 class TestBareConstructorVisibilityAcrossEntries:
@@ -1707,7 +1325,7 @@ class TestBareConstructorVisibilityAcrossEntries:
     """
 
     def test_record_in_a_named_scope_is_not_bare_across_entries(self) -> None:
-        s = open_session()
+        s = open_session(default_stdlib=False)
         assert s.eval_entry("scope S\n  record Inner\n    v: int\nend S").ok
 
         bare = s.eval_entry("Inner(v = 1)")
@@ -1717,14 +1335,14 @@ class TestBareConstructorVisibilityAcrossEntries:
         assert qualified.ok, qualified.diagnostics
 
     def test_record_in_a_named_scope_is_not_bare_within_one_entry(self) -> None:
-        s = open_session()
+        s = open_session(default_stdlib=False)
 
         result = s.eval_entry("scope S\n  record Inner\n    v: int\nend S\n\nInner(v = 1)")
 
         assert not result.ok
 
     def test_constructible_alias_in_a_named_scope_is_not_bare_across_entries(self) -> None:
-        s = open_session()
+        s = open_session(default_stdlib=False)
         assert s.eval_entry("scope S\n  record Inner\n    v: int\n  type Wrap = Inner\nend S").ok
 
         bare = s.eval_entry("Wrap(v = 1)")
@@ -1734,7 +1352,7 @@ class TestBareConstructorVisibilityAcrossEntries:
         assert qualified.ok, qualified.diagnostics
 
     def test_constructible_alias_in_a_named_scope_is_not_bare_within_one_entry(self) -> None:
-        s = open_session()
+        s = open_session(default_stdlib=False)
 
         result = s.eval_entry(
             "scope S\n  record Inner\n    v: int\n  type Wrap = Inner\nend S\n\nWrap(v = 1)"
@@ -1743,7 +1361,7 @@ class TestBareConstructorVisibilityAcrossEntries:
         assert not result.ok
 
     def test_root_enum_inline_member_stays_bare_across_entries(self) -> None:
-        s = open_session()
+        s = open_session(default_stdlib=False)
         assert s.eval_entry("enum E\n  | Foo(v: int)").ok
 
         bare = s.eval_entry("Foo(v = 1)")
@@ -1753,7 +1371,7 @@ class TestBareConstructorVisibilityAcrossEntries:
         assert bare.value.fields["v"] == IntValue(1)
 
     def test_root_enum_inline_member_stays_bare_within_one_entry(self) -> None:
-        s = open_session()
+        s = open_session(default_stdlib=False)
 
         result = s.eval_entry("enum E\n  | Foo(v: int)\nFoo(v = 1)")
 
@@ -1762,7 +1380,7 @@ class TestBareConstructorVisibilityAcrossEntries:
         assert result.value.fields["v"] == IntValue(1)
 
     def test_root_enum_reference_to_a_scoped_record_stays_bare_across_entries(self) -> None:
-        s = open_session()
+        s = open_session(default_stdlib=False)
         assert s.eval_entry(
             "scope M\n  record Go\n    amount: int\nend M\n\nenum Step\n  | M::Go"
         ).ok
@@ -1773,49 +1391,8 @@ class TestBareConstructorVisibilityAcrossEntries:
         assert isinstance(bare.value, RecordValue)
         assert bare.value.fields["amount"] == IntValue(1)
 
-    def test_later_root_enum_reference_makes_an_earlier_scoped_record_bare(self) -> None:
-        """A referenced member's terminal name is injected as in file mode."""
-        s = open_session()
-        assert s.eval_entry("scope s\n  record Deep\nend s").ok
-        assert s.eval_entry("enum N\n  | ::s::Deep\n  | Own").ok
-        assert s.eval_entry("let own: N = N::Own").ok
-
-        value = s.eval_entry("let deep: N = Deep\ndeep is Deep")
-        pattern = s.eval_entry("case own of\n  | Deep => 1\n  | _ => 2")
-        tested = s.eval_entry("own is Deep")
-
-        assert value.value == BoolValue(True), value.diagnostics
-        assert pattern.value == IntValue(2), pattern.diagnostics
-        assert tested.value == BoolValue(False), tested.diagnostics
-
-    def test_redeclared_root_enum_no_longer_injects_its_referenced_member(self) -> None:
-        s = open_session()
-        assert s.eval_entry("scope s\n  record Deep\nend s").ok
-        assert s.eval_entry("enum N\n  | ::s::Deep\n  | Own").ok
-        assert s.eval_entry("enum N\n  | Own").ok
-
-        assert not s.eval_entry("s::Deep is Deep").ok
-        assert not s.eval_entry("Deep").ok
-        assert s.eval_entry("s::Deep").ok
-
-    @pytest.mark.parametrize(
-        "redeclaration", ("type Deep = int", "enum Deep = A | B", "enum Deep[T] = X(v: T)")
-    )
-    def test_retained_root_enum_injects_no_superseded_referenced_record(
-        self, redeclaration: str
-    ) -> None:
-        """A referenced record superseded by another type is no longer the enum's bare member."""
-        s = open_session()
-        assert s.eval_entry("record Deep").ok
-        assert s.eval_entry("enum N\n  | ::Deep\n  | Own").ok
-        assert s.eval_entry("let own: N = N::Own").ok
-        assert s.eval_entry(redeclaration).ok
-
-        assert not s.eval_entry("let v: N = Deep").ok
-        assert not s.eval_entry("own is Deep").ok
-
     def test_retained_root_enum_injects_no_record_superseded_in_the_same_entry(self) -> None:
-        s = open_session()
+        s = open_session(default_stdlib=False)
         assert s.eval_entry("scope s\n  record Deep\nend s").ok
         assert s.eval_entry("enum N\n  | ::s::Deep\n  | Own").ok
 
@@ -1827,7 +1404,7 @@ class TestBareConstructorVisibilityAcrossEntries:
         self, tmp_path: Path
     ) -> None:
         (tmp_path / "lib.agl").write_text("record Deep\n", encoding="utf-8")
-        s = ReplSession(cwd=tmp_path)
+        s = open_session(cwd=tmp_path, default_stdlib=False)
         assert s.eval_entry("import lib").ok
         assert s.eval_entry("enum N\n  | lib::Deep\n  | Own").ok
 
@@ -1835,86 +1412,43 @@ class TestBareConstructorVisibilityAcrossEntries:
 
         assert result.value == BoolValue(True), result.diagnostics
 
-    @pytest.mark.parametrize(("case", "sizes"), _grouping_params())
-    def test_constructor_visibility_does_not_depend_on_entry_grouping(
-        self, case: str, sizes: tuple[int, ...]
+    def test_constructor_visibility_after_separate_entries(self, tmp_path: Path) -> None:
+        assert_histories(tmp_path, _VISIBILITY_CASES)
+
+    def test_constructor_visibility_after_declarations_sharing_an_entry(
+        self, tmp_path: Path
     ) -> None:
-        """Every grouping of the same declarations into entries leaves the same constructors."""
-        sources, _, probes = _GROUPING_CASES[case]
-        s = open_session()
-        _eval_grouped(s, sources, sizes)
+        """Only a declaration superseding another needs an entry of its own."""
+        histories = {}
+        for name, case in _VISIBILITY_CASES.items():
+            *earlier, last = (entry for entry in case.entries if isinstance(entry, str))
+            together = "\n".join(earlier)
+            entries = (f"{together}\n{last}",) if len(earlier) == 1 else (together, last)
+            histories[name] = History(entries, case.probes)
+        assert_histories(tmp_path, histories)
 
-        for probe, expected in probes:
-            result = s.eval_entry(probe)
-            if expected is None:
-                # Rejected statically (an unknown/hidden name), not crashed at
-                # runtime for an unrelated reason.
-                assert result.diagnostics, probe
-                assert result.error is None, probe
-            else:
-                assert result.value == expected, (probe, result.diagnostics)
-
-    def test_retired_member_scope_leaves_its_referenced_record_undefined(self) -> None:
-        s = open_session()
-        assert s.eval_entry("enum Color = Red | Green").ok
-        assert s.eval_entry("scope Color::Red\n  record Extra\nend Color::Red").ok
-        assert s.eval_entry("enum N\n  | ::Color::Red::Extra\n  | Own").ok
-        assert s.eval_entry("let own: N = N::Own").ok
-        assert s.eval_entry("enum Color = Blue").ok
-
-        assert s.eval_entry("1").value == IntValue(1)
-        assert not s.eval_entry("Extra").ok
-        assert not s.eval_entry("own is Extra").ok
-        assert not s.eval_entry("case own of\n  | Extra => 1\n  | _ => 2").ok
-
-    @pytest.mark.parametrize(
-        "probe",
-        (
-            "{q}::A",
-            "own is {q}::A",
-            "case own of\n  | {q}::A => 1\n  | _ => 2",
-            "A",
-            "own is A",
-            "case own of\n  | A => 1\n  | _ => 2",
-        ),
-        ids=(
-            "qualified-value",
-            "qualified-is",
-            "qualified-pattern",
-            "bare-value",
-            "bare-is",
-            "bare-pattern",
-        ),
-    )
-    @pytest.mark.parametrize("same_entry", (False, True), ids=("later-entry", "same-entry"))
-    @pytest.mark.parametrize(
-        ("qualifier", "declare"),
-        (("E", "{}"), ("s::E", "scope s\n  {}\nend s")),
-        ids=("root", "scoped"),
-    )
-    def test_superseded_enum_member_is_gone_from_the_enum_referencing_it(
-        self, qualifier: str, declare: str, same_entry: bool, probe: str
-    ) -> None:
-        s = open_session()
-        assert s.eval_entry(declare.format("enum E = A | B")).ok
-        assert s.eval_entry(f"enum N\n  | ::{qualifier}::A\n  | Own").ok
-        assert s.eval_entry("let own: N = N::Own").ok
-        redeclare = declare.format("enum E = C | D")
-        use = probe.format(q=qualifier)
-
-        if same_entry:
-            result = s.eval_entry(f"{redeclare}\n\n{use}")
-        else:
-            assert s.eval_entry(redeclare).ok
-            result = s.eval_entry(use)
-
-        # Rejected statically (the superseded member is gone), not crashed at
-        # runtime for an unrelated reason.
-        assert result.diagnostics
-        assert result.error is None
+    def test_an_entry_superseding_an_enum_member_cannot_use_it(self, tmp_path: Path) -> None:
+        histories = {}
+        for qualifier, scoped in (("E", "{}"), ("s::E", "scope s\n  {}\nend s")):
+            superseding = scoped.format("enum E = C | D")
+            histories[qualifier] = History(
+                (
+                    scoped.format("enum E = A | B"),
+                    f"enum N\n  | ::{qualifier}::A\n  | Own\nlet own: N = N::Own",
+                ),
+                {
+                    f"{superseding}\n\n{qualifier}::A": UnknownMemberError,
+                    f"{superseding}\n\nown is {qualifier}::A": UnknownMemberError,
+                    f"{superseding}\n\nA": AglScopeError,
+                    f"{superseding}\n\ncase own of\n  | A => 1\n  | _ => 2": (
+                        NoVisibleConstructorError
+                    ),
+                },
+            )
+        assert_histories(tmp_path, histories)
 
     def test_root_enum_reference_to_a_scoped_record_stays_bare_within_one_entry(self) -> None:
-        s = open_session()
+        s = open_session(default_stdlib=False)
 
         result = s.eval_entry(
             "scope M\n  record Go\n    amount: int\nend M\n\nenum Step\n  | M::Go\nGo(amount = 1)"
@@ -1938,57 +1472,38 @@ _PAINT_SCOPE = (
 class TestScopeQualifiedConstructorsAcrossEntries:
     """A scope declared in an earlier entry qualifies patterns and ``is`` tests."""
 
-    @pytest.mark.parametrize(
-        ("entry", "expected"),
-        [
-            ("c is Paint::Col::Red", BoolValue(False)),
-            ("c is Paint::Palette::Blue", BoolValue(True)),
-            ("case c of | Paint::Palette::Red => 1 | Paint::Col::Blue => 2", IntValue(2)),
-            ("case Paint::Px(x = 4) of | Paint::Pixel(x) => x", IntValue(4)),
-            ("case Paint::Pixel(x = 5) of | Paint::Px(x) => x", IntValue(5)),
-        ],
-    )
-    def test_qualified_spellings_select_like_values(self, entry: str, expected: Value) -> None:
-        s = open_session()
-        assert s.eval_entry(_PAINT_SCOPE).ok
-        assert s.eval_entry("let c: Paint::Col = Paint::Palette::Blue").ok
-
-        result = s.eval_entry(entry)
-
-        assert result.ok, result.diagnostics
-        assert result.value == expected
-
-    @pytest.mark.parametrize(
-        "form",
-        ["c is {}", "case c of | {}(x) => 1 | _ => 2"],
-    )
-    @pytest.mark.parametrize(
-        ("member", "qualified_error"),
-        [
-            ("Missing", UnknownMemberError),
-            ("Palette", AglTypeError),
-            ("Pixel", AglTypeError),
-            ("Px", AglTypeError),
-        ],
-    )
-    def test_spelling_outside_the_enum_is_rejected_qualified_and_bare(
-        self, form: str, member: str, qualified_error: type[AglError]
-    ) -> None:
+    def test_a_later_entry_selects_by_the_scopes_members(self, tmp_path: Path) -> None:
         """A member the scope lacks is a scope error, one outside the enum a type error."""
-        s = open_session()
-        assert s.eval_entry(_PAINT_SCOPE).ok
-        assert s.eval_entry("let c: Paint::Col = Paint::Col::Red").ok
-
-        with pytest.raises(AglError) as qualified:
-            s.type_of(form.format(f"Paint::{member}"))
-        with pytest.raises(AglError) as bare:
-            s.type_of(form.format(member))
-
-        assert type(qualified.value) is qualified_error
-        assert type(bare.value) is NoVisibleConstructorError
+        outside = {
+            "Missing": UnknownMemberError,
+            "Palette": AglTypeError,
+            "Pixel": AglTypeError,
+            "Px": AglTypeError,
+        }
+        rejections: dict[str, Outcome] = {}
+        for member, qualified_error in outside.items():
+            for form in ("c is {}", "case c of | {}(x) => 1 | _ => 2"):
+                rejections[form.format(f"Paint::{member}")] = qualified_error
+                rejections[form.format(member)] = NoVisibleConstructorError
+        assert_histories(
+            tmp_path,
+            {
+                "": History(
+                    (_PAINT_SCOPE, "let c: Paint::Col = Paint::Palette::Blue"),
+                    {
+                        "c is Paint::Col::Red": BoolValue(False),
+                        "c is Paint::Palette::Blue": BoolValue(True),
+                        "case c of | Paint::Palette::Red => 1 | Paint::Col::Blue => 2": IntValue(2),
+                        "case Paint::Px(x = 4) of | Paint::Pixel(x) => x": IntValue(4),
+                        "case Paint::Pixel(x = 5) of | Paint::Px(x) => x": IntValue(5),
+                        **rejections,
+                    },
+                )
+            },
+        )
 
     def test_missing_member_of_a_scoped_enum_is_rejected_alike_by_is_and_patterns(self) -> None:
-        s = open_session()
+        s = open_session(default_stdlib=False)
         assert s.eval_entry(_PAINT_SCOPE).ok
         assert s.eval_entry("let c: Paint::Col = Paint::Col::Red").ok
 
@@ -2010,6 +1525,19 @@ class TestScopeQualifiedConstructorsAcrossEntries:
         assert f"'{type_name}::Red'" in diagnostic.message
 
 
+def _positions(member: str, subject: str) -> tuple[str, ...]:
+    """*member* as a value, a pattern and a test of *subject*, and as a type."""
+    return (
+        member,
+        f"case {subject} of\n  | {member} => 1\n  | _ => 2",
+        f"{subject} is {member}",
+        f"fn(x: {member}) => 1",
+    )
+
+
+_COLOR_MODULES = {"m": "enum Color = Red | Green\n", "n": "enum Color = Red | Blue\n"}
+
+
 class TestRetainedAliasTargetIdentity:
     """A retained alias keeps the target identity it resolved at its own
     declaration, forever: a later local redeclaration of the alias's target
@@ -2017,215 +1545,134 @@ class TestRetainedAliasTargetIdentity:
     the alias names -- a stale member of the earlier declaration becomes a
     static error rather than crashing, and the alias's own member stays
     reachable.
+
+    The alias also keeps the members a ``hiding`` removed from it at its
+    declaration once its own spelling no longer selects exactly its original
+    target: shadowed, reopened under another alias, or ambiguous.
     """
 
-    def _session(self, tmp_path: Path) -> ReplSession:
-        return _color_and_n_session(tmp_path)
+    def test_an_alias_of_an_imported_enum(self, tmp_path: Path) -> None:
+        hiding = ("import m::* hiding Color::Red", "type C = Color")
+        hidden: dict[str, Outcome] = dict.fromkeys(_positions("C::Red", "d"), HiddenMemberError)
+        shadowed = {**hidden, "C::Green": ACCEPTED, "C::X": UnknownMemberError}
+        assert_histories(
+            tmp_path,
+            {
+                "its target is redeclared": History(
+                    (
+                        "import m::*\ntype C = Color",
+                        "enum Color = X | Y",
+                        "let d: C = m::Color::Red",
+                    ),
+                    {
+                        **dict.fromkeys(_positions("C::X", "d"), UnknownMemberError),
+                        **dict.fromkeys(_positions("C::Red", "d"), ACCEPTED),
+                        "case d of | C::Red => 1 | _ => 2": IntValue(1),
+                    },
+                    _COLOR_MODULES,
+                ),
+                "another module's enum of its target's name is imported": History(
+                    (
+                        "import m::*\ntype C = Color",
+                        "import n::*",
+                        "let d: C = m::Color::Green",
+                    ),
+                    {
+                        **dict.fromkeys(_positions("C::Green", "d"), ACCEPTED),
+                        "C::Red": ACCEPTED,
+                        "if d is C::Green => 1 | else => 2": IntValue(1),
+                    },
+                    _COLOR_MODULES,
+                ),
+                "its spelling is shadowed": History(
+                    (*hiding, "enum Color = X", "import m::*", "let d: C = C::Green"),
+                    shadowed,
+                    _COLOR_MODULES,
+                ),
+                "its spelling is shadowed by declarations sharing entries": History(
+                    ("\n".join(hiding), "enum Color = X\nimport m::*", "let d: C = C::Green"),
+                    shadowed,
+                    _COLOR_MODULES,
+                ),
+                "its spelling becomes ambiguous": History(
+                    (*hiding, "import n::*", "let d: C = C::Green"), hidden, _COLOR_MODULES
+                ),
+                "its spelling becomes ambiguous and is then shadowed": History(
+                    (*hiding, "import n::*", "enum Color = X | Y"),
+                    {
+                        "C::Green": ACCEPTED,
+                        "C::Red": HiddenMemberError,
+                        "C::X": UnknownMemberError,
+                    },
+                    _COLOR_MODULES,
+                ),
+            },
+        )
 
-    @pytest.mark.parametrize(
-        "use",
-        (
-            "C::X",
-            "case d of\n  | C::X => 1\n  | _ => 2",
-            "d is C::X",
-            "fn(x: C::X) => 1",
-        ),
-        ids=("value", "pattern", "is", "type"),
-    )
-    def test_a_local_redeclaration_of_the_alias_target_leaves_a_stale_member_a_static_error(
-        self, tmp_path: Path, use: str
-    ) -> None:
-        s = self._session(tmp_path)
-        assert s.eval_entry("import m::*\ntype C = Color").ok
-        assert s.eval_entry("enum Color = X | Y").ok
-        assert s.eval_entry("let d: C = m::Color::Red").ok
+    def test_an_alias_of_an_enum_reopened_under_a_fresh_import_alias(self, tmp_path: Path) -> None:
+        assert_histories(
+            tmp_path,
+            {
+                "": History(
+                    (
+                        "import m::* hiding Color::Red",
+                        "type C = Color",
+                        "enum Color = X",
+                        "import m as mm\nuse mm::*",
+                        "let d: C = C::Green",
+                    ),
+                    dict.fromkeys(_positions("C::Red", "d"), HiddenMemberError),
+                    _COLOR_MODULES,
+                )
+            },
+        )
 
-        with pytest.raises(AglError) as excinfo:
-            s.type_of(use)
-        assert not isinstance(excinfo.value, HiddenMemberError)
-
-    @pytest.mark.parametrize(
-        "use",
-        (
-            "C::Red",
-            "case d of\n  | C::Red => 1\n  | _ => 2",
-            "d is C::Red",
-            "fn(x: C::Red) => 1",
-        ),
-        ids=("value", "pattern", "is", "type"),
-    )
-    def test_a_local_redeclaration_of_the_alias_target_leaves_its_own_member_reachable(
-        self, tmp_path: Path, use: str
-    ) -> None:
-        s = self._session(tmp_path)
-        assert s.eval_entry("import m::*\ntype C = Color").ok
-        assert s.eval_entry("enum Color = X | Y").ok
-        assert s.eval_entry("let d: C = m::Color::Red").ok
-
-        s.type_of(use)
-
-        value = s.eval_entry("let d2 = C::Red\nd2")
-        assert value.ok, value.diagnostics
-        matched = s.eval_entry("let c: C = m::Color::Red\ncase c of | C::Red => 1 | _ => 2")
-        assert matched.value == IntValue(1)
-
-    @pytest.mark.parametrize(
-        "use",
-        (
-            "C::Green",
-            "case c of\n  | C::Green => 1\n  | _ => 2",
-            "c is C::Green",
-            "fn(x: C::Green) => 1",
-        ),
-        ids=("value", "pattern", "is", "type"),
-    )
-    def test_a_later_wildcard_import_of_a_same_named_module_does_not_retarget_the_alias(
-        self, tmp_path: Path, use: str
-    ) -> None:
-        s = self._session(tmp_path)
-        assert s.eval_entry("import m::*\ntype C = Color").ok
-        assert s.eval_entry("import n::*").ok
-        assert s.eval_entry("let c: C = m::Color::Green").ok
-
-        s.type_of(use)
-
-        value = s.eval_entry("let x = C::Red\nx")
-        assert value.ok, value.diagnostics
-        tested = s.eval_entry("c is C::Green")
-        assert tested.value == BoolValue(True)
-
-    _LOCALLY_SHADOWED_DECLS = (
-        "import m::* hiding Color::Red",
-        "type C = Color",
-        "enum Color = X",
-        "import m::*",
-    )
-    _LOCALLY_SHADOWED_PROBE = "let d: C = C::Green"
-    _LOCALLY_SHADOWED_GROUPINGS = frozenset({(1, 1, 1, 1), (1, 1, 2), (2, 1, 1), (2, 2)})
-
-    @pytest.mark.parametrize(
-        "sizes",
-        _setup_groupings(_LOCALLY_SHADOWED_GROUPINGS),
-    )
-    def test_a_hiding_alias_freezes_once_its_spelling_is_locally_shadowed(
-        self, tmp_path: Path, sizes: tuple[int, ...]
-    ) -> None:
-        """An alias declared through a ``hiding`` import keeps that hiding once
-        its own spelling is shadowed by a later, unrelated local declaration,
-        even though a later unrestricted reimport would otherwise have lifted
-        it: the alias no longer selects exactly its original target, so it
-        freezes at its declaration-time projection instead of re-deriving one
-        from a spelling that is now ambiguous."""
-        s = self._session(tmp_path)
-        _eval_grouped(s, self._LOCALLY_SHADOWED_DECLS, sizes)
-        assert s.eval_entry(self._LOCALLY_SHADOWED_PROBE).ok
-
-        for use in (
-            "C::Red",
-            "case d of\n  | C::Red => 1\n  | _ => 2",
-            "d is C::Red",
-            "fn(x: C::Red) => 1",
-        ):
-            with pytest.raises(HiddenMemberError):
-                s.type_of(use)
-
-    @pytest.mark.parametrize(
-        "sizes",
-        _setup_groupings(_LOCALLY_SHADOWED_GROUPINGS),
-    )
-    def test_a_bare_query_for_a_frozen_hidden_alias_member_matches_type_ofs_class(
-        self, tmp_path: Path, sizes: tuple[int, ...]
-    ) -> None:
-        """The REPL's bare-entry fallback (typing ``C::Red`` alone) must agree
-        with :meth:`~agnette.agl.repl.session.ReplSession.type_of` about a member
-        the alias's declaration-time snapshot freezes as hidden, even though
-        the current (post-shadowing) scope would resolve the spelling
-        differently: the fallback never re-resolves against anything but the
-        one snapshot every other position already uses."""
-        s = self._session(tmp_path)
-        _eval_grouped(s, self._LOCALLY_SHADOWED_DECLS, sizes)
-        assert s.eval_entry(self._LOCALLY_SHADOWED_PROBE).ok
-
-        bare = s.eval_entry("C::Red")
-        assert bare.kind != "type"
-        assert not bare.ok
-        with pytest.raises(HiddenMemberError):
-            s.type_of("C::Red")
-
-    def test_a_hiding_alias_frozen_by_shadowing_keeps_its_own_member_reachable(
-        self, tmp_path: Path
-    ) -> None:
-        s = self._session(tmp_path)
-        assert s.eval_entry("import m::* hiding Color::Red").ok
-        assert s.eval_entry("type C = Color").ok
-        assert s.eval_entry("enum Color = X").ok
-        assert s.eval_entry("import m::*").ok
-
-        assert s.eval_entry("C::Green").ok
-        assert not s.eval_entry("C::X").ok
-
-    _REOPENED_UNDER_FRESH_ALIAS_DECLS = (
-        "import m::* hiding Color::Red",
-        "type C = Color",
-        "enum Color = X",
-        "import m as mm\nuse mm::*",
-    )
-    _REOPENED_UNDER_FRESH_ALIAS_PROBE = "let d: C = C::Green"
-    _REOPENED_UNDER_FRESH_ALIAS_GROUPINGS = frozenset({(1, 1, 1, 1), (2, 1, 1)})
-
-    @pytest.mark.parametrize(
-        "sizes",
-        _setup_groupings(_REOPENED_UNDER_FRESH_ALIAS_GROUPINGS),
-    )
-    def test_a_hiding_alias_freezes_once_its_spelling_is_reopened_under_a_fresh_alias(
-        self, tmp_path: Path, sizes: tuple[int, ...]
-    ) -> None:
-        """The same freeze as a plain unrestricted reimport, but the later
-        step reopens the module under a fresh import alias and ``use``s it,
-        rather than reimporting the bare module path directly."""
-        s = self._session(tmp_path)
-        _eval_grouped(s, self._REOPENED_UNDER_FRESH_ALIAS_DECLS, sizes)
-        assert s.eval_entry(self._REOPENED_UNDER_FRESH_ALIAS_PROBE).ok
-
-        for use in (
-            "C::Red",
-            "case d of\n  | C::Red => 1\n  | _ => 2",
-            "d is C::Red",
-            "fn(x: C::Red) => 1",
-        ):
-            with pytest.raises(HiddenMemberError):
-                s.type_of(use)
-
-    _BECOMES_AMBIGUOUS_DECLS = (
-        "import m::* hiding Color::Red",
-        "type C = Color",
-        "import n::*",
-    )
-    _BECOMES_AMBIGUOUS_PROBE = "let d: C = C::Green"
-    _BECOMES_AMBIGUOUS_GROUPINGS = frozenset({(1, 1, 1), (2, 1)})
-
-    @pytest.mark.parametrize(
-        "sizes",
-        _setup_groupings(_BECOMES_AMBIGUOUS_GROUPINGS),
-    )
-    def test_a_hiding_alias_freezes_once_its_spelling_becomes_ambiguous(
-        self, tmp_path: Path, sizes: tuple[int, ...]
-    ) -> None:
-        """The same freeze, but the later step makes the spelling ambiguous
-        between two imported modules instead of shadowing it with a local
-        declaration."""
-        s = self._session(tmp_path)
-        _eval_grouped(s, self._BECOMES_AMBIGUOUS_DECLS, sizes)
-        assert s.eval_entry(self._BECOMES_AMBIGUOUS_PROBE).ok
-
-        for use in (
-            "C::Red",
-            "case d of\n  | C::Red => 1\n  | _ => 2",
-            "d is C::Red",
-            "fn(x: C::Red) => 1",
-        ):
-            with pytest.raises(HiddenMemberError):
-                s.type_of(use)
+    def test_an_alias_of_a_used_scopes_enum(self, tmp_path: Path) -> None:
+        declared = "scope s\n  enum E = A | B\nend s"
+        moved = "scope s\n  enum E = X | Y\nend s"
+        kept: dict[str, Outcome] = dict.fromkeys(_positions("C::A", "d"), ACCEPTED)
+        assert_histories_apart(
+            tmp_path,
+            {
+                "its spelling is shadowed": History(
+                    (
+                        declared,
+                        "use s::* hiding E::A",
+                        "type C = E",
+                        "enum E = Z",
+                        "use s::*",
+                        "let d: C = C::B",
+                    ),
+                    {
+                        **dict.fromkeys(_positions("C::A", "d"), HiddenMemberError),
+                        "C::B": ACCEPTED,
+                        "[C::Z]": UnknownMemberError,
+                    },
+                ),
+                "the scope's enum is redeclared": History(
+                    (declared, "use s::*", "type C = E", moved, "let d: C = C::A"),
+                    {**kept, **dict.fromkeys(_positions("C::X", "d"), UnknownMemberError)},
+                ),
+                "the scope's enum is redeclared after a shared entry": History(
+                    (declared, "use s::*\ntype C = E", moved, "let d: C = C::A"),
+                    {**kept, "d is C::X": UnknownMemberError},
+                ),
+                "its hidden target is redeclared": History(
+                    (declared, "use s::*", "type C = E", "use s::* hiding E::A", moved),
+                    {"C::A": ACCEPTED, "C::B": ACCEPTED, "[C::X]": UnknownMemberError},
+                ),
+                "a record takes its target's path": History(
+                    (
+                        declared,
+                        "use s::*",
+                        "type C = E",
+                        "scope s\n  record E\nend s",
+                        "let d: C = C::A",
+                    ),
+                    kept,
+                ),
+            },
+        )
 
 
 class TestEnumVariantExpansionNeverContributesABareType:
@@ -2235,134 +1682,76 @@ class TestEnumVariantExpansionNeverContributesABareType:
     ``tests/test_agl_namespace_wiring.py``.
     """
 
-    def _write_modules(self, tmp_path: Path) -> None:
-        (tmp_path / "other.agl").write_text("record Rec\n  x: int\n", encoding="utf-8")
-        pk = tmp_path / "pk"
-        pk.mkdir()
-        (pk / "lib.agl").write_text(
-            "import other\n\nenum E = other::Rec | Other\n", encoding="utf-8"
+    def test_the_variant_name_is_a_bare_constructor_but_no_type(self, tmp_path: Path) -> None:
+        """A selective ``use`` of the enum alone never exposes its variants at all."""
+        modules = {
+            "other": "record Rec\n  x: int\n",
+            "pk/lib": "import other\n\nenum E = other::Rec | Other\n",
+        }
+        constructs: dict[str, Outcome] = {
+            "let f = fn(x: E) => 1\nf(Other)": IntValue(1),
+            "let v: E = Other\ncase v of | Other => 1 | _ => 0": IntValue(1),
+        }
+        setups = {
+            ("import pk/* as F", "use F::*"): constructs,
+            ("import pk/lib", "use pk/lib::*"): constructs,
+            ("import pk/lib::*",): constructs,
+            ("import pk/* as F", "use F::{E}"): {},
+        }
+        assert_histories(
+            tmp_path,
+            {
+                "; ".join(entries): History(
+                    entries, {**probes, "fn(x: Other) => 1": AglTypeError}, modules
+                )
+                for entries, probes in setups.items()
+            },
         )
 
-    @pytest.mark.parametrize(
-        "setup",
-        (
-            "import pk/* as F\nuse F::*",
-            "import pk/lib\nuse pk/lib::*",
-            "import pk/lib::*",
-            "import pk/* as F\nuse F::{E}",
-        ),
-        ids=("facade-wildcard-use", "plain-import-use", "import-star", "selective-use"),
-    )
-    def test_the_variant_name_is_unknown_in_type_position(self, tmp_path: Path, setup: str) -> None:
-        self._write_modules(tmp_path)
-        s = ReplSession(cwd=tmp_path)
-        for decl in setup.split("\n"):
-            assert s.eval_entry(decl).ok
 
-        with pytest.raises(AglTypeError) as excinfo:
-            s.type_of("fn(x: Other) => 1")
-        assert type(excinfo.value) is AglTypeError
+def test_an_alias_whose_target_is_retired_with_the_member_owning_it(tmp_path: Path) -> None:
+    """Redeclaring ``Foo`` retires what its member ``Old`` held, but not for an earlier alias.
 
-    @pytest.mark.parametrize(
-        "setup",
-        (
-            "import pk/* as F\nuse F::*",
-            "import pk/lib\nuse pk/lib::*",
-            "import pk/lib::*",
-        ),
-        ids=("facade-wildcard-use", "plain-import-use", "import-star"),
-    )
-    def test_the_variant_name_still_resolves_as_a_bare_constructor(
-        self, tmp_path: Path, setup: str
-    ) -> None:
-        """Contrasts with the type-position rejection above; a selective
-        ``use`` of the enum alone (``use F::{E}``) has no counterpart here --
-        it never bare-exposes the enum's variants at all, not even as a
-        value."""
-        self._write_modules(tmp_path)
-        s = ReplSession(cwd=tmp_path)
-        for decl in setup.split("\n"):
-            assert s.eval_entry(decl).ok
-
-        value = s.eval_entry("let f = fn(x: E) => 1\nf(Other)")
-        assert value.ok, value.diagnostics
-        pattern = s.eval_entry("let v: E = Other\ncase v of | Other => 1 | _ => 0")
-        assert pattern.value == IntValue(1)
-
-
-class TestScopedRetainedAliasTargetIdentity:
-    """The same freeze-on-shadowed-or-ambiguous-spelling rule (see
-    ``TestRetainedAliasTargetIdentity``), for an alias reached through a
-    named-scope ``use`` rather than an import.
+    The alias's target is a declaration, not its path, so it never reaches an
+    unrelated enum later declared there. An alias declared in the entry that
+    retires its target never comes into being, as in a file, and that entry
+    leaves the session as it was.
     """
-
-    _LOCALLY_SHADOWED_DECLS = (
-        "scope s\n  enum E = A | B\nend s",
-        "use s::* hiding E::A",
-        "type C = E",
-        "enum E = Z",
-        "use s::*",
+    opened = ("enum Foo | Old", "enum Foo::Old::E = A | B", "use Foo::Old::*")
+    retiring = "type C = E\nenum Foo | New"
+    assert_histories_apart(
+        tmp_path,
+        {
+            "retired": History(
+                (*opened, "type C = E", "let before = C::A", "enum Foo | New"),
+                {"C::A == before": BoolValue(True)},
+            ),
+            "retired and declared again": History(
+                (
+                    *opened,
+                    "type C = E",
+                    "enum Foo | New",
+                    "enum Foo | Old",
+                    "enum Foo::Old::E = X | Y",
+                    "let d: C = C::A",
+                ),
+                {
+                    **dict.fromkeys(_positions("C::A", "d"), ACCEPTED),
+                    "d is C::X": UnknownMemberError,
+                },
+            ),
+            "retired by the entry declaring the alias": History(
+                (
+                    *opened,
+                    Rejected(f"{retiring}\nC::A"),
+                    Rejected(f"{retiring}\ncase (C::A) of\n  | C::A => 1\n  | _ => 2"),
+                    Rejected(f"{retiring}\n(C::A) is C::A"),
+                    Rejected(f"{retiring}\nfn(x: C::A) => 1"),
+                ),
+                {"C::A": UnknownQualifierError, "Foo::Old::E::A": ACCEPTED},
+            ),
+        },
     )
-    _LOCALLY_SHADOWED_PROBE = "let d: C = C::B"
-    _LOCALLY_SHADOWED_GROUPINGS = frozenset({(1, 1, 1, 1, 1), (1, 2, 1, 1)})
-
-    @pytest.mark.parametrize(
-        "sizes",
-        _setup_groupings(_LOCALLY_SHADOWED_GROUPINGS),
-    )
-    def test_a_hiding_alias_freezes_once_its_spelling_is_locally_shadowed(
-        self, sizes: tuple[int, ...]
-    ) -> None:
-        s = ReplSession()
-        _eval_grouped(s, self._LOCALLY_SHADOWED_DECLS, sizes)
-        assert s.eval_entry(self._LOCALLY_SHADOWED_PROBE).ok
-
-        for use in (
-            "C::A",
-            "case d of\n  | C::A => 1\n  | _ => 2",
-            "d is C::A",
-            "fn(x: C::A) => 1",
-        ):
-            with pytest.raises(HiddenMemberError):
-                s.type_of(use)
-
-    def test_a_hiding_alias_frozen_by_shadowing_keeps_its_own_member_reachable(self) -> None:
-        s = ReplSession()
-        assert s.eval_entry("scope s\n  enum E = A | B\nend s").ok
-        assert s.eval_entry("use s::* hiding E::A").ok
-        assert s.eval_entry("type C = E").ok
-        assert s.eval_entry("enum E = Z").ok
-        assert s.eval_entry("use s::*").ok
-
-        assert s.eval_entry("C::B").ok
-        assert not s.eval_entry("C::Z").ok
-
-
-def test_an_indirect_alias_keeps_its_declaration_time_members_once_its_target_is_retired() -> None:
-    """A retained alias reached through a ``use`` route falls back to its
-    declaration-time members once the route it was declared through no
-    longer exists: redeclaring the enum that owned the alias's target member
-    scope retires that scope, but the alias -- declared before the
-    retirement -- must keep resolving exactly as it did at declaration time,
-    rather than crashing for lack of a current target owner.
-    """
-    s = ReplSession()
-    for decl in (
-        "enum Foo | Old",
-        "enum Foo::Old::E = A | B",
-        "use Foo::Old::*",
-        "type C = E",
-    ):
-        assert s.eval_entry(decl).ok
-
-    before = s.eval_entry("let v = C::A\nv")
-    assert before.ok, before.diagnostics
-
-    assert s.eval_entry("enum Foo | New").ok
-
-    after = s.eval_entry("let v = C::A\nv")
-    assert after.ok, after.diagnostics
-    assert after.value == before.value
 
 
 def test_an_enum_referenced_member_through_an_alias_with_a_retired_target_is_a_static_error() -> (
@@ -2388,133 +1777,6 @@ def test_an_enum_referenced_member_through_an_alias_with_a_retired_target_is_a_s
     assert not result.ok
     assert result.diagnostics
     assert result.error is None
-
-
-@pytest.mark.parametrize(
-    "use",
-    (
-        "C::A",
-        "case d of\n  | C::A => 1\n  | _ => 2",
-        "d is C::A",
-        "fn(x: C::A) => 1",
-    ),
-    ids=("value", "pattern", "is", "type"),
-)
-def test_alias_keeps_its_declaration_time_target_once_a_same_path_enum_is_declared_again(
-    use: str,
-) -> None:
-    """An alias's target identity survives its path being retired and reused.
-
-    ``Foo::Old`` is retired (superseding ``Foo | Old`` with ``Foo | New``)
-    and then redeclared, so a fresh ``Foo::Old::E`` occupies the same scope
-    path the alias's original target did. The alias's target is the original
-    declaration, not that path, so it still reaches its own declaration-time
-    members (``A``) and never the unrelated new declaration's (``X``).
-    """
-    s = ReplSession()
-    for decl in (
-        "enum Foo | Old",
-        "enum Foo::Old::E = A | B",
-        "use Foo::Old::*",
-        "type C = E",
-        "enum Foo | New",
-        "enum Foo | Old",
-        "enum Foo::Old::E = X | Y",
-    ):
-        entry = s.eval_entry(decl)
-        assert entry.ok, entry.diagnostics
-
-    assert s.eval_entry("let d: C = C::A").ok
-    s.type_of(use)
-
-
-@pytest.mark.parametrize(
-    "use",
-    (
-        "C::X",
-        "case d of\n  | C::X => 1\n  | _ => 2",
-        "d is C::X",
-        "fn(x: C::X) => 1",
-    ),
-    ids=("value", "pattern", "is", "type"),
-)
-def test_alias_rejects_a_member_of_a_same_path_enum_declared_after_its_target_is_retired(
-    use: str,
-) -> None:
-    """The unrelated, later-declared enum at the alias's target's retired path
-    never lends the alias its own members: ``X`` is a member of the fresh
-    ``Foo::Old::E``, not of the declaration the alias actually names, so it
-    is a static error rather than a stale-identity crash."""
-    s = ReplSession()
-    for decl in (
-        "enum Foo | Old",
-        "enum Foo::Old::E = A | B",
-        "use Foo::Old::*",
-        "type C = E",
-        "enum Foo | New",
-        "enum Foo | Old",
-        "enum Foo::Old::E = X | Y",
-    ):
-        entry = s.eval_entry(decl)
-        assert entry.ok, entry.diagnostics
-
-    assert s.eval_entry("let d: C = C::A").ok
-    with pytest.raises(AglError) as excinfo:
-        s.type_of(use)
-    assert not isinstance(excinfo.value, HiddenMemberError)
-
-
-def _assert_alias_fails_in_its_declaring_entry(use: str) -> None:
-    """Shared body: an alias declared in the same entry that retires its
-    target never comes into being, at whichever position *use* probes.
-
-    When the ``use`` an alias would be reached through, and the redeclaration
-    that retires it, both land in the one entry that also declares the alias,
-    every position sees the same, entry-local picture: the alias's target is
-    already gone before the entry's own declarations are even resolved, so it
-    fails to resolve there -- exactly like file mode, where such a
-    redeclaration and reference could never coexist in one compilation unit.
-    """
-    s = ReplSession()
-    for decl in ("enum Foo | Old", "enum Foo::Old::E = A | B", "use Foo::Old::*"):
-        assert s.eval_entry(decl).ok
-
-    result = s.eval_entry(f"type C = E\nenum Foo | New\n{use}")
-    assert not result.ok
-    assert result.diagnostics
-    assert result.error is None
-
-    # The failed entry leaves the session exactly as it was: the alias never
-    # comes into being, and the original target is still reachable by its own
-    # path, untouched by the never-promoted redeclaration.
-    assert not s.eval_entry("C::A").ok
-    assert s.eval_entry("Foo::Old::E::A").ok
-
-
-def test_declaring_an_alias_that_retires_its_target_in_one_entry_fails_at_value_position() -> None:
-    """The alias's value spelling ``C::A`` never resolves: its target enum is
-    retired before this entry's own declarations are resolved."""
-    _assert_alias_fails_in_its_declaring_entry("C::A")
-
-
-def test_declaring_an_alias_that_retires_its_target_in_one_entry_fails_at_pattern_position() -> (
-    None
-):
-    """The alias's constructor pattern ``C::A`` never resolves, for the same
-    reason its value spelling does not."""
-    _assert_alias_fails_in_its_declaring_entry("case (C::A) of\n  | C::A => 1\n  | _ => 2")
-
-
-def test_declaring_an_alias_that_retires_its_target_in_one_entry_fails_at_is_position() -> None:
-    """The alias's ``is`` spelling ``C::A`` never resolves, for the same
-    reason its value spelling does not."""
-    _assert_alias_fails_in_its_declaring_entry("(C::A) is C::A")
-
-
-def test_declaring_an_alias_that_retires_its_target_in_one_entry_fails_at_type_position() -> None:
-    """The alias's type spelling ``C::A`` never resolves, for the same reason
-    its value spelling does not."""
-    _assert_alias_fails_in_its_declaring_entry("fn(x: C::A) => 1")
 
 
 _RETIRING_DECLS = ("enum Foo | Old", "enum Foo::Old::E = A | B", "enum Foo | New")
@@ -2550,202 +1812,124 @@ def test_retired_member_scope_is_rejected_at_every_type_and_value_spelling(
     )
 
 
-@pytest.mark.parametrize(
-    "use",
-    (
-        "C::A",
-        "case d of\n  | C::A => 1\n  | _ => 2",
-        "d is C::A",
-        "fn(x: C::A) => 1",
-    ),
-    ids=("value", "pattern", "is", "type"),
-)
-def test_alias_reaches_its_target_member_after_its_path_is_redeclared_as_a_record(use: str) -> None:
-    """A retained alias's target keeps naming its own declaration even when a
-    later declaration at the same path is a record rather than another enum:
-    the identity comparison, not the path's current shape, decides whether
-    the alias's own member is still reachable."""
-    s = ReplSession()
-    for decl in (
-        "scope s\n  enum E = A | B\nend s",
-        "use s::*",
-        "type C = E",
-        "scope s\n  record E\nend s",
-    ):
-        entry = s.eval_entry(decl)
-        assert entry.ok, entry.diagnostics
-
-    assert s.eval_entry("let d: C = C::A").ok
-    s.type_of(use)
+def _as_separate_and_one_entry(
+    entries: tuple[str, ...], probes: Mapping[str, Outcome], modules: Mapping[str, str]
+) -> dict[str, History]:
+    """*entries* as they are, and all of them in one entry."""
+    together = "\n".join(entries)
+    return {
+        "; ".join(entries): History(entries, probes, modules),
+        together: History((together,), probes, modules),
+    }
 
 
-@pytest.mark.parametrize(
-    "use",
-    (
-        "C::Red",
-        "case c of\n  | C::Red => 1\n  | _ => 2",
-        "c is C::Red",
-        "fn(r: C::Red) => 1",
-    ),
-    ids=("value", "pattern", "is", "type"),
-)
-def test_retained_alias_does_not_reach_a_member_its_import_hides(tmp_path: Path, use: str) -> None:
-    (tmp_path / "m.agl").write_text("enum Color = Red | Green\n", encoding="utf-8")
-    s = ReplSession(cwd=tmp_path)
-    assert s.eval_entry("import m::* hiding Color::Red").ok
-    assert s.eval_entry("type C = Color").ok
-    assert s.eval_entry("let c: C = C::Green").ok
+def test_a_retained_alias_reaches_the_members_its_imports_expose(tmp_path: Path) -> None:
+    """A retained alias reaches just what a direct reference does.
 
-    with pytest.raises(HiddenMemberError):
-        s.type_of(use)
-    assert s.eval_entry("c is C::Green").value == BoolValue(True)
-
-
-@pytest.mark.parametrize("sizes", _grouping_params_for(3))
-def test_retained_alias_hidden_set_is_recomputed_against_a_later_import(
-    tmp_path: Path, sizes: tuple[int, ...]
-) -> None:
-    """A later import that lifts an earlier ``hiding`` must reach a retained alias too.
-
-    A retained alias's ``hidden`` set must not stay frozen at the state its
-    declaring entry saw: once a later, unrestricted import of the same module
-    also contributes ``Color::Red``, the alias must reach it exactly as a
-    direct qualified reference does, regardless of how the declarations were
-    split into entries.
+    So it loses the members its import hides, and gains, at every link of a chain of aliases,
+    those a later import lifts. An alias of a module's own alias reaches the target's members as
+    well. The entries the declarations were split into make no difference.
     """
-    (tmp_path / "m.agl").write_text("enum Color = Red | Green\n", encoding="utf-8")
-    s = ReplSession(cwd=tmp_path)
-    _eval_grouped(
-        s, ("import m::* hiding Color::Red", "type C = Color", "import m::{Color}"), sizes
+    colors = {"m": "enum Color = Red | Green\n"}
+    hiding = "import m::* hiding Color::Red"
+    assert_histories(
+        tmp_path,
+        {
+            "hidden": History(
+                (hiding, "type C = Color", "let c: C = C::Green"),
+                {
+                    **dict.fromkeys(_positions("C::Red", "c"), HiddenMemberError),
+                    "c is C::Green": BoolValue(True),
+                },
+                colors,
+            ),
+            **_as_separate_and_one_entry(
+                (
+                    hiding,
+                    "type K = Color",
+                    "type C = K",
+                    "import m::{Color}",
+                    "type D = C\nlet c: D = Color::Red",
+                ),
+                {
+                    "K::Red": ACCEPTED,
+                    "C::Red": ACCEPTED,
+                    **dict.fromkeys(_positions("D::Red", "c"), ACCEPTED),
+                    "D::Red == c": BoolValue(True),
+                    "case c of | K::Red => 1 | _ => 2": IntValue(1),
+                    "(c is C::Red) and not (c is C::Green)": BoolValue(True),
+                },
+                colors,
+            ),
+            **_as_separate_and_one_entry(
+                ("import m2::*", "type C = K", "let x: C = C::Green"),
+                {
+                    **dict.fromkeys(_positions("C::Green", "x"), ACCEPTED),
+                    "case x of | C::Green => 1 | _ => 2": IntValue(1),
+                    "x is C::Red": BoolValue(False),
+                },
+                {
+                    "base": "enum Color = Red | Green\n",
+                    "m2": "import base\ntype K = base::Color\n",
+                },
+            ),
+            "a generic alias of a generic alias": History(
+                ("enum E[T] = A(x: T) | B", "type K[T] = E[T]", "type C[T] = K[T]"),
+                {"C[int]::A(x = 1)": ACCEPTED},
+            ),
+            "a generic alias of a generic alias, lifted": History(
+                (
+                    "scope s\n  enum E[T] = A(x: T) | B\nend s",
+                    "use s::* hiding E::A",
+                    "type K[T] = E[T]",
+                    "type C[T] = K[T]",
+                    "use s::*",
+                ),
+                {"K[int]::A(x = 1)": ACCEPTED, "C[int]::A(x = 1)": ACCEPTED},
+            ),
+        },
     )
 
-    value = s.eval_entry("let v = C::Red\nv")
-    assert value.ok, value.diagnostics
-    assert value.value == s.eval_entry("Color::Red").value
-    assert s.eval_entry("fn(r: C::Red) => 1").ok
-    matched = s.eval_entry("let c: C = Color::Red\ncase c of | C::Red => 1 | _ => 2")
-    assert matched.value == IntValue(1)
-    assert s.eval_entry("let c: C = Color::Red\nc is C::Red").value == BoolValue(True)
 
-
-@pytest.mark.parametrize("sizes", _grouping_params_for(3))
-def test_retained_alias_of_an_imported_alias_reaches_members(
-    tmp_path: Path, sizes: tuple[int, ...]
-) -> None:
-    """An alias of an alias imported wholesale must reach the enum's members.
-
-    ``m2`` re-exports ``base::Color`` under its own alias ``K``; a REPL alias
-    ``C`` of that imported alias must reach ``Color``'s members exactly as
-    file mode does (see ``TestAliasOfAliasReachesEveryMember`` in
-    ``test_agl_alias_owner_reachability.py``), regardless of how the
-    declarations are split into entries.
-    """
-    (tmp_path / "base.agl").write_text("enum Color = Red | Green\n", encoding="utf-8")
-    (tmp_path / "m2.agl").write_text("import base\ntype K = base::Color\n", encoding="utf-8")
-    s = ReplSession(cwd=tmp_path)
-    _eval_grouped(s, ("import m2::*", "type C = K", "let x: C = C::Green"), sizes)
-
-    assert s.eval_entry("x").ok
-    assert s.eval_entry("fn(g: C::Green) => 1").ok
-    matched = s.eval_entry("case x of\n  | C::Green => 1\n  | _ => 2")
-    assert matched.value == IntValue(1)
-    assert s.eval_entry("x is C::Green").value == BoolValue(True)
-
-
-@pytest.mark.parametrize("sizes", _grouping_params_for(1))
-def test_owner_own_path_referenced_member_is_accepted_through_wildcard_import(
-    tmp_path: Path, sizes: tuple[int, ...]
-) -> None:
-    """``Box::Item`` (``Item``'s own path is ``Box``) selects like a declared member.
+def test_a_member_declared_beneath_its_imported_enum_is_selected_by_it(tmp_path: Path) -> None:
+    """``Box::Item``, whose own path is ``Box``'s, selects like a member ``Box`` declares.
 
     Mirrors ``referenced-member-declared-in-enum-scope-wildcard-import`` in
-    ``test_agl_enum_owner_selection.py`` for the REPL, across every value,
-    pattern, ``is``, and type position.
+    ``test_agl_enum_owner_selection.py`` for the REPL, whatever exposes the enum. So do an
+    enum's bare variants, whether a renamed import and its ``use`` share an entry or not.
     """
-    (tmp_path / "m.agl").write_text(
-        "record Box::Item\n  n: int\n\nenum Box = Empty | Box::Item\n", encoding="utf-8"
+    modules = {"m": "record Box::Item\n  n: int\n\nenum Box = Empty | Box::Item\n"}
+    renamed = ("import m as mm", "use mm::*")
+
+    def selected(box: str, empty: str) -> dict[str, Outcome]:
+        value = f"let v: {box} = {box}::Item(n = 1)\n"
+        return {
+            f"{value}v": ACCEPTED,
+            f"fn(i: {box}::Item) => 1": ACCEPTED,
+            f"{value}case v of | {box}::Item(n) => n | {empty} => 0": IntValue(1),
+            f"{value}v is {box}::Item": BoolValue(True),
+        }
+
+    assert_histories(
+        tmp_path,
+        {
+            "wildcard": History(("import m::*",), selected("Box", "Empty"), modules),
+            "qualified": History(("import m",), selected("m::Box", "m::Empty"), modules),
+            **_as_separate_and_one_entry(renamed, selected("Box", "Empty"), modules),
+            **{
+                f"variants: {name}": history
+                for name, history in _as_separate_and_one_entry(
+                    renamed,
+                    {
+                        "let c: Color = Red(n = 1)\nc": ACCEPTED,
+                        "let c: Color = Green\ncase c of | Red(n) => n | Green => 2": IntValue(2),
+                        "let c: Color = Green\nc is Green": BoolValue(True),
+                    },
+                    {"m": "enum Color = Red(n: int) | Green\n"},
+                ).items()
+            },
+        },
     )
-    s = ReplSession(cwd=tmp_path)
-    _eval_grouped(s, ("import m::*",), sizes)
-
-    value = s.eval_entry("let v: Box = Box::Item(n = 1)\nv")
-    assert value.ok, value.diagnostics
-    assert s.eval_entry("fn(i: Box::Item) => 1").ok
-    matched = s.eval_entry("case v of | Box::Item(n) => n | Empty => 0")
-    assert matched.value == IntValue(1)
-    assert s.eval_entry("v is Box::Item").value == BoolValue(True)
-
-
-def test_owner_own_path_referenced_member_is_accepted_through_a_qualified_import(
-    tmp_path: Path,
-) -> None:
-    """The same own-path referenced member, spelled through a module-qualified import."""
-    (tmp_path / "m.agl").write_text(
-        "record Box::Item\n  n: int\n\nenum Box = Empty | Box::Item\n", encoding="utf-8"
-    )
-    s = ReplSession(cwd=tmp_path)
-    assert s.eval_entry("import m").ok
-
-    value = s.eval_entry("let v: m::Box = m::Box::Item(n = 1)\nv")
-    assert value.ok, value.diagnostics
-    assert s.eval_entry("fn(i: m::Box::Item) => 1").ok
-    matched = s.eval_entry("case v of | m::Box::Item(n) => n | m::Empty => 0")
-    assert matched.value == IntValue(1)
-    assert s.eval_entry("v is m::Box::Item").value == BoolValue(True)
-
-
-@pytest.mark.parametrize("sizes", _grouping_params_for(2))
-def test_owner_own_path_referenced_member_is_accepted_through_a_use_alias(
-    tmp_path: Path, sizes: tuple[int, ...]
-) -> None:
-    """The same own-path referenced member, spelled through a ``use``-opened import alias.
-
-    Mirrors ``test_owner_own_path_referenced_member_is_accepted_through_wildcard_import``:
-    the alias import and its ``use`` may land in one entry or split across
-    two, and every value, pattern, ``is``, and type position must agree
-    either way.
-    """
-    (tmp_path / "m.agl").write_text(
-        "record Box::Item\n  n: int\n\nenum Box = Empty | Box::Item\n", encoding="utf-8"
-    )
-    s = ReplSession(cwd=tmp_path)
-    _eval_grouped(s, ("import m as mm", "use mm::*"), sizes)
-
-    value = s.eval_entry("let v: Box = Box::Item(n = 1)\nv")
-    assert value.ok, value.diagnostics
-    assert s.eval_entry("fn(i: Box::Item) => 1").ok
-    matched = s.eval_entry("case v of | Box::Item(n) => n | Empty => 0")
-    assert matched.value == IntValue(1)
-    assert s.eval_entry("v is Box::Item").value == BoolValue(True)
-
-
-@pytest.mark.parametrize("sizes", _grouping_params_for(2))
-def test_bare_enum_variant_from_a_use_alias_is_stable_across_entry_groupings(
-    tmp_path: Path, sizes: tuple[int, ...]
-) -> None:
-    """A plain enum's variants stay bare-matchable through a ``use``-opened
-    import alias regardless of whether its import and its ``use`` land in
-    one entry or are split across two.
-
-    A ``use``'s bare enum-variant exposure was previously a declaration-time
-    side effect never recorded in the ``use``'s own snapshot, so promoting it
-    to a later entry silently dropped the variants -- this passed only when
-    the import, the ``use``, and every position below shared one entry. A
-    plain variant has no bare type of its own (only a referenced member
-    does, covered by
-    ``test_owner_own_path_referenced_member_is_accepted_through_a_use_alias``),
-    so only its value, pattern, and ``is`` positions apply here.
-    """
-    (tmp_path / "m.agl").write_text("enum Color = Red(n: int) | Green\n", encoding="utf-8")
-    s = ReplSession(cwd=tmp_path)
-    _eval_grouped(s, ("import m as mm", "use mm::*"), sizes)
-
-    value = s.eval_entry("let c: Color = Red(n = 1)\nc")
-    assert value.ok, value.diagnostics
-    matched = s.eval_entry("let c: Color = Green\ncase c of | Red(n) => n | Green => 2")
-    assert matched.value == IntValue(2)
-    tested = s.eval_entry("let c: Color = Green\nc is Green")
-    assert tested.value == BoolValue(True), tested.diagnostics
 
 
 def test_an_imported_generic_owners_referenced_member_is_rejected_when_applied(
@@ -2761,7 +1945,7 @@ def test_an_imported_generic_owners_referenced_member_is_rejected_when_applied(
     (tmp_path / "gen.agl").write_text(
         "record Saved\n  id: int\nenum Stored[T] = ::Saved | Kept(value: T)\n", encoding="utf-8"
     )
-    s = ReplSession(cwd=tmp_path)
+    s = open_session(cwd=tmp_path, default_stdlib=False)
     assert s.eval_entry("import gen::{Stored}").ok
 
     assert s.eval_entry("Stored[int]::Kept(value = 1)").ok
@@ -2774,77 +1958,54 @@ def test_an_imported_generic_owners_referenced_member_is_rejected_when_applied(
         s.type_of("fn(x: Stored[int]::Saved) => 1")
 
 
-@pytest.mark.parametrize(
-    "sizes",
-    ((1, 1, 1, 1), (1, 2, 1)),
-    ids=("1+1+1+1", "1+2+1"),
-)
-def test_a_narrowing_local_use_hides_an_alias_member_declared_between_two_uses(
-    sizes: tuple[int, ...],
-) -> None:
+def test_a_narrowing_local_use_narrows_the_aliases_declared_before_it(tmp_path: Path) -> None:
     """A local ``use ... hiding`` that narrows an earlier glob ``use`` must be
-    honoured through an alias exactly as it is directly, in every position,
-    matching file mode, regardless of how the declarations are split into
-    entries -- every grouping that keeps each entry's own header items ahead
-    of its non-header ones, the only ones any module admits.
-    """
-    s = ReplSession()
-    _eval_grouped(
-        s,
-        (
-            "scope s\n  enum E = A | B\nend s",
-            "use s::*",
-            "type C = E",
-            "use s::* hiding E::A\nlet d: C = C::B",
-        ),
-        sizes,
+    honoured through an alias, or a chain of them, exactly as it is directly, in
+    every position, matching file mode, regardless of how the declarations are
+    split into entries."""
+    declared = "scope s\n  enum E = A | B\nend s"
+    narrowed = "use s::* hiding E::A"
+    hidden: dict[str, Outcome] = dict.fromkeys(_positions("C::A", "d"), HiddenMemberError)
+    chain: dict[str, Outcome] = {
+        **hidden,
+        "K::A": HiddenMemberError,
+        "K::B": ACCEPTED,
+        "C::B": ACCEPTED,
+    }
+    assert_histories_apart(
+        tmp_path,
+        {
+            "an alias": History(
+                (declared, "use s::*", "type C = E", f"{narrowed}\nlet d: C = C::B"), hidden
+            ),
+            "an alias sharing its entry": History(
+                (declared, "use s::*\ntype C = E", f"{narrowed}\nlet d: C = C::B"), hidden
+            ),
+            "an alias of an alias": History(
+                (declared, "use s::*", "type K = E", "type C = K", narrowed, "let d: C = C::B"),
+                chain,
+            ),
+            "an alias of an alias sharing its entry": History(
+                (declared, "use s::*\ntype K = E\ntype C = K", narrowed, "let d: C = C::B"), chain
+            ),
+            "every path beneath the alias": History(
+                (
+                    _RETAINED_BASE,
+                    "use s::*",
+                    "type G = Base",
+                    "use s::* hiding Base::Inner, Base::f, Base::b\nlet d: G = G(x = 1)",
+                ),
+                {
+                    "G(x = 1)": ACCEPTED,
+                    "G::Inner(y = 1)": HiddenMemberError,
+                    "fn(x: G::Inner) => 1": HiddenMemberError,
+                    "G::Inner::Deep(z = 1)": HiddenMemberError,
+                    "G::f()": HiddenMemberError,
+                    "G::b": HiddenMemberError,
+                },
+            ),
+        },
     )
-
-    for use in (
-        "C::A",
-        "case d of\n  | C::A => 1\n  | _ => 2",
-        "d is C::A",
-        "fn(x: C::A) => 1",
-    ):
-        with pytest.raises(HiddenMemberError):
-            s.type_of(use)
-
-
-@pytest.mark.parametrize(
-    "alias_decl",
-    ("type C = E", "type K = E\ntype C = K"),
-    ids=("direct-alias", "two-link-chain"),
-)
-@pytest.mark.parametrize(
-    "sizes",
-    ((1, 1, 1, 1), (1, 2, 1)),
-    ids=("1+1+1+1", "1+2+1"),
-)
-def test_a_bare_query_through_a_narrowed_alias_chain_matches_type_ofs_class(
-    sizes: tuple[int, ...], alias_decl: str
-) -> None:
-    """The bare-entry fallback agrees with ``type_of`` through the same
-    narrowing chain as
-    ``test_a_narrowing_local_use_hides_an_alias_member_declared_between_two_uses``,
-    whatever grouping produced it, directly aliased or through a two-link
-    chain."""
-    s = ReplSession()
-    _eval_grouped(
-        s,
-        (
-            "scope s\n  enum E = A | B\nend s",
-            "use s::*",
-            alias_decl,
-            "use s::* hiding E::A\nlet d: C = C::B",
-        ),
-        sizes,
-    )
-
-    bare = s.eval_entry("C::A")
-    assert bare.kind != "type"
-    assert not bare.ok
-    with pytest.raises(HiddenMemberError):
-        s.type_of("C::A")
 
 
 _RETAINED_BASE = (
@@ -2855,41 +2016,6 @@ _RETAINED_BASE = (
 )
 
 
-@pytest.mark.parametrize(
-    "sizes",
-    ((1, 1, 1, 1), (1, 2, 1)),
-    ids=("1+1+1+1", "1+2+1"),
-)
-def test_a_narrowing_local_use_hides_every_path_beneath_a_retained_alias_target(
-    tmp_path: Path, sizes: tuple[int, ...]
-) -> None:
-    """An alias of a type an earlier entry declared stands for every path
-    beneath it, so a later local ``use ... hiding`` removing those paths hides
-    them through the alias too, while the alias itself still constructs."""
-    s = ReplSession(cwd=tmp_path)
-    _eval_grouped(
-        s,
-        (
-            _RETAINED_BASE,
-            "use s::*",
-            "type G = Base",
-            "use s::* hiding Base::Inner, Base::f, Base::b\nlet d: G = G(x = 1)",
-        ),
-        sizes,
-    )
-
-    assert str(s.type_of("G(x = 1)")) == "G"
-    for use in (
-        "G::Inner(y = 1)",
-        "fn(x: G::Inner) => 1",
-        "G::Inner::Deep(z = 1)",
-        "G::f()",
-        "G::b",
-    ):
-        with pytest.raises(HiddenMemberError):
-            s.type_of(use)
-
-
 def test_a_bare_query_for_a_hidden_member_through_a_scoped_alias_matches_type_ofs_class(
     tmp_path: Path,
 ) -> None:
@@ -2897,7 +2023,7 @@ def test_a_bare_query_for_a_hidden_member_through_a_scoped_alias_matches_type_of
     alias (``t::C::Red``) is rejected with the exact same class as
     ``fn(x: t::C::Red) => 1``."""
     (tmp_path / "m.agl").write_text("enum Color = Red | Green\n", encoding="utf-8")
-    s = ReplSession(cwd=tmp_path)
+    s = open_session(cwd=tmp_path, default_stdlib=False)
     assert s.eval_entry("import m::* hiding Color::Red").ok
     assert s.eval_entry("scope t\n  type C = Color\nend t").ok
 
@@ -2914,7 +2040,7 @@ def test_a_bare_query_for_a_hidden_applied_generic_variant_matches_type_ofs_clas
     """A qualified bare query for a hidden variant of an applied generic
     (``E[int]::A``) is rejected with the exact same class as
     ``fn(x: E[int]::A) => 1``."""
-    s = ReplSession()
+    s = open_session(default_stdlib=False)
     assert s.eval_entry("scope s\n  enum E[T] = A(x: T) | B\nend s").ok
     assert s.eval_entry("use s::* hiding E::A").ok
 
@@ -2927,103 +2053,6 @@ def test_a_bare_query_for_a_hidden_applied_generic_variant_matches_type_ofs_clas
         s.type_of("fn(x: E[int]::A) => 1")
 
 
-@pytest.mark.parametrize("sizes", _grouping_params_for(4))
-def test_alias_chain_reaches_a_lifted_import_at_every_link(
-    tmp_path: Path, sizes: tuple[int, ...]
-) -> None:
-    """A chain of aliases must reach a member a later import lifts back in,
-    at every link of the chain and at every position, regardless of how the
-    declarations are split into entries."""
-    (tmp_path / "m.agl").write_text("enum Color = Red | Green\n", encoding="utf-8")
-    s = ReplSession(cwd=tmp_path)
-    _eval_grouped(
-        s,
-        ("import m::* hiding Color::Red", "type K = Color", "type C = K", "import m::{Color}"),
-        sizes,
-    )
-    assert s.eval_entry("type D = C\nlet c: D = Color::Green").ok
-
-    for owner in ("K", "C", "D"):
-        assert s.eval_entry(f"{owner}::Red").ok
-
-    for use in (
-        "D::Red",
-        "case c of\n  | D::Red => 1\n  | _ => 2",
-        "c is D::Red",
-        "fn(x: D::Red) => 1",
-    ):
-        s.type_of(use)
-
-
-def test_alias_of_a_generic_alias_chain_reaches_a_member() -> None:
-    """A two-link chain of generic aliases must still reach its target's member."""
-    s = ReplSession()
-    for decl in (
-        "enum E[T] = A(x: T) | B",
-        "type K[T] = E[T]",
-        "type C[T] = K[T]",
-    ):
-        assert s.eval_entry(decl).ok
-
-    assert s.eval_entry("C[int]::A(x = 1)").ok
-
-
-def test_alias_of_a_generic_alias_chain_reaches_a_lifted_member() -> None:
-    """A chain of generic aliases must reach a member a later ``use`` lifts
-    back in, mirroring ``test_alias_chain_reaches_a_lifted_import_at_every_link``
-    for a generic target."""
-    s = ReplSession()
-    for decl in (
-        "scope s\n  enum E[T] = A(x: T) | B\nend s",
-        "use s::* hiding E::A",
-        "type K[T] = E[T]",
-        "type C[T] = K[T]",
-        "use s::*",
-    ):
-        assert s.eval_entry(decl).ok
-
-    for owner in ("K", "C"):
-        assert s.eval_entry(f"{owner}[int]::A(x = 1)").ok
-
-
-_TWO_LINK_ALIAS_CHAIN_NARROWED_DECLS = (
-    "scope s\n  enum E = A | B\nend s",
-    "use s::*",
-    "type K = E",
-    "type C = K",
-    "use s::* hiding E::A",
-)
-_TWO_LINK_ALIAS_CHAIN_NARROWED_GROUPINGS = frozenset(
-    {(1, 1, 1, 1, 1), (1, 1, 2, 1), (1, 2, 1, 1), (1, 3, 1)}
-)
-
-
-@pytest.mark.parametrize(
-    "sizes",
-    _setup_groupings(_TWO_LINK_ALIAS_CHAIN_NARROWED_GROUPINGS),
-)
-def test_a_two_link_alias_chain_narrows_with_a_later_local_use(sizes: tuple[int, ...]) -> None:
-    """A local ``use ... hiding`` that narrows an earlier glob ``use`` must
-    reach through a two-link alias chain (``C`` of ``K`` of ``E``), not only
-    a single alias, regardless of how the declarations are split into
-    entries -- both links agree, and both hide the narrowed member."""
-    s = ReplSession()
-    _eval_grouped(s, _TWO_LINK_ALIAS_CHAIN_NARROWED_DECLS, sizes)
-
-    assert s.eval_entry("K::B").ok
-    assert s.eval_entry("C::B").ok
-    with pytest.raises(HiddenMemberError):
-        s.type_of("K::A")
-    for use in (
-        "C::A",
-        "case (C::A) of\n  | C::A => 1\n  | _ => 2",
-        "(C::A) is C::A",
-        "fn(x: C::A) => 1",
-    ):
-        with pytest.raises(HiddenMemberError):
-            s.type_of(use)
-
-
 def test_alias_freezes_a_member_hidden_by_an_ambiguous_later_import(tmp_path: Path) -> None:
     """An alias's reach freezes once its own spelling stops picking out a
     single owner: a later import of a same-named enum from another module
@@ -3031,7 +2060,7 @@ def test_alias_freezes_a_member_hidden_by_an_ambiguous_later_import(tmp_path: Pa
     member exactly as its own declaration did."""
     (tmp_path / "m.agl").write_text("enum Color = Red | Green\n", encoding="utf-8")
     (tmp_path / "n.agl").write_text("enum Color = Red | Blue\n", encoding="utf-8")
-    s = ReplSession(cwd=tmp_path)
+    s = open_session(cwd=tmp_path, default_stdlib=False)
     for decl in ("import m::* hiding Color::Red", "type C = Color", "import n::*"):
         assert s.eval_entry(decl).ok
 
@@ -3040,81 +2069,60 @@ def test_alias_freezes_a_member_hidden_by_an_ambiguous_later_import(tmp_path: Pa
     assert s.eval_entry("C::Green").ok
 
 
-def test_alias_freezes_a_member_hidden_by_a_later_locally_shadowing_enum(tmp_path: Path) -> None:
-    """An alias's reach also freezes once a later, locally declared enum of
-    the same bare name shadows the import its target was reached through:
-    the alias keeps naming its own declaration-time member, and a member the
-    fresh, unrelated enum declares is simply not one of the alias's own
-    members."""
-    (tmp_path / "m.agl").write_text("enum Color = Red | Green\n", encoding="utf-8")
-    (tmp_path / "n.agl").write_text("enum Color = Red | Blue\n", encoding="utf-8")
-    s = ReplSession(cwd=tmp_path)
-    for decl in (
-        "import m::* hiding Color::Red",
-        "type C = Color",
-        "import n::*",
-        "enum Color = X | Y",
-    ):
-        assert s.eval_entry(decl).ok
-
-    with pytest.raises(HiddenMemberError):
-        s.type_of("C::Red")
-    assert s.eval_entry("C::Green").ok
-    with pytest.raises(AglError) as excinfo:
-        s.type_of("C::X")
-    assert not isinstance(excinfo.value, HiddenMemberError)
-
-
-def test_alias_keeps_declaration_time_members_once_its_hidden_target_is_redeclared() -> None:
-    """An alias's target being redeclared after a narrowing ``use`` lifts the
-    narrowing's effect through the alias, since the narrowing then has
-    nothing left to hide: a fresh enum at the same path is a fresh
-    declaration, not the alias's target, so the alias keeps resolving its own
-    declaration-time members regardless.
-
-    Explicit grouping (one entry per declaration): merging the narrowing use
-    with the redeclaration would change what the alias's own declaration saw,
-    which is a different scenario (see the freeze tests above).
-    """
-    s = ReplSession()
-    for decl in (
-        "scope s\n  enum E = A | B\nend s",
-        "use s::*",
-        "type C = E",
-        "use s::* hiding E::A",
-        "scope s\n  enum E = X | Y\nend s",
-    ):
-        assert s.eval_entry(decl).ok
-
-    assert s.eval_entry("C::A").ok
-    assert s.eval_entry("C::B").ok
-    with pytest.raises(AglError) as excinfo:
-        s.type_of("C::X")
-    assert not isinstance(excinfo.value, HiddenMemberError)
-
-
 class TestUseThenRedeclare:
     """A scope's members re-derive against a later redeclaration of the same
     scope reached through an earlier ``use``, never against the stale
     snapshot the ``use`` originally saw."""
 
-    def test_bare_wildcard_use_reaches_a_redeclared_scopes_new_member(self) -> None:
-        s = ReplSession()
-        for decl in (
-            "scope s\n  enum E = A | B\nend s",
-            "use s::*",
-            "scope s\n  enum E = A | C\nend s",
-        ):
-            assert s.eval_entry(decl).ok
+    def test_a_use_exposes_what_its_scope_now_declares(self, tmp_path: Path) -> None:
+        """Only an entry that took effect redeclares the scope's enum, up to where it failed."""
+        declared = "scope s\n  enum E = A | B\nend s"
+        redeclared = "scope s\n  enum E = A | C\nend s"
+        kept: dict[str, Outcome] = {
+            "fn(x: E::B) => 1": ACCEPTED,
+            **dict.fromkeys(_positions("E::C", "E::A"), UnknownMemberError),
+        }
+        assert_histories_apart(
+            tmp_path,
+            {
+                "redeclared": History(
+                    (declared, "use s::*", redeclared),
+                    {
+                        "E::C": ACCEPTED,
+                        "fn(x: E::C) => 1": ACCEPTED,
+                        "E::B": UnknownMemberError,
+                    },
+                ),
+                "redeclared by an entry that failed earlier": History(
+                    (declared, "use s::*", Fails(f"let boom: int = [1][5]\n\n{redeclared}")), kept
+                ),
+                "redeclared by a rejected entry": History(
+                    (declared, "use s::*", Rejected(f'{redeclared}\n\nlet bad: int = "x"')),
+                    {"fn(x: E::B) => 1": ACCEPTED, "fn(x: E::C) => 1": UnknownMemberError},
+                ),
+            },
+        )
 
-        assert s.eval_entry("E::C").ok
-        assert s.eval_entry("fn(x: E::C) => 1").ok
-        with pytest.raises(AglError) as excinfo:
-            s.type_of("E::B")
-        assert not isinstance(excinfo.value, HiddenMemberError)
+    def test_repeating_a_use_after_a_redeclaration_leaves_only_the_new_member(
+        self, tmp_path: Path
+    ) -> None:
+        histories = {}
+        for scope, use, probe, outcome in (
+            ("scope s\n  def f() -> int = {}\nend s", "use s::*", "f()", IntValue(2)),
+            ("scope s\n  record P\n    x: int\nend s", "use s::*", "P(x = 2).x", IntValue(2)),
+            ("scope s\n  enum E = Red | Green\nend s", "use s::E::*", "[Green]", ACCEPTED),
+        ):
+            earlier, later = scope.format(1), scope.format(2)
+            histories[use, probe] = History((earlier, use, later, use), {probe: outcome})
+            region = f"scope r\n  {use}\nend r"
+            histories["in a region", probe] = History(
+                (earlier, region, later, region, f"scope r\n  let v = {probe}\nend r"),
+                {"r::v": outcome},
+            )
+        assert_histories(tmp_path, {" ".join(name): h for name, h in histories.items()})
 
     def test_bare_named_use_reaches_a_redeclared_scopes_new_member(self) -> None:
-        s = ReplSession()
+        s = open_session(default_stdlib=False)
         for decl in (
             "scope s\n  enum E = A | B\nend s",
             "use s::{E}",
@@ -3126,7 +2134,7 @@ class TestUseThenRedeclare:
         assert s.eval_entry("fn(x: E::C) => 1").ok
 
     def test_a_use_hiding_clause_still_applies_after_the_scope_gains_a_member(self) -> None:
-        s = ReplSession()
+        s = open_session(default_stdlib=False)
         for decl in (
             "scope s\n  enum E = A | B\nend s",
             "use s::* hiding E::A",
@@ -3138,205 +2146,17 @@ class TestUseThenRedeclare:
         with pytest.raises(HiddenMemberError):
             s.type_of("E::A")
 
-    @pytest.mark.parametrize(
-        ("scope", "use", "probe", "value"),
-        (
-            ("scope s\n  def f() -> int = {}\nend s", "use s::*", "f()", IntValue(2)),
-            ("scope s\n  record P\n    x: int\nend s", "use s::*", "P(x = 2).x", IntValue(2)),
-            ("scope s\n  enum E = Red | Green\nend s", "use s::E::*", "[Green]", None),
-        ),
-    )
-    @pytest.mark.parametrize("region", (False, True))
-    def test_repeating_a_use_after_a_redeclaration_leaves_only_the_new_member(
-        self,
-        tmp_path: Path,
-        scope: str,
-        use: str,
-        probe: str,
-        value: IntValue | None,
-        region: bool,
-    ) -> None:
-        def at(entry: str) -> str:
-            return f"scope r\n  let v = {entry}\nend r" if region else entry
-
-        s = ReplSession(cwd=tmp_path)
-        for decl in (
-            scope.format(1),
-            f"scope r\n  {use}\nend r" if region else use,
-            scope.format(2),
-            f"scope r\n  {use}\nend r" if region else use,
-        ):
-            assert s.eval_entry(decl).ok
-        result = s.eval_entry(at(probe))
-        assert result.failure is None
-        if value is not None and not region:
-            assert result.value == value
-
 
 def test_a_new_type_declared_in_a_used_scope_is_reachable_bare() -> None:
     """A type a ``use``-opened scope gains after the ``use`` must be reachable
     exactly as one it already had, in constructor and type position alike."""
-    s = ReplSession()
+    s = open_session(default_stdlib=False)
     for decl in ("scope s\n  record R\nend s", "use s::*", "scope s\n  record Q\nend s"):
         assert s.eval_entry(decl).ok
 
     assert s.eval_entry("fn(x: Q) => 1").ok
     assert s.eval_entry("let q: Q = Q()").ok
     assert s.eval_entry("Q()").ok
-
-
-def test_a_runtime_failed_entrys_redeclaration_before_the_failure_point_is_promoted() -> None:
-    """A redeclaration completed before a later runtime failure in the same
-    entry is promoted -- the same completion rule every other declaration
-    follows -- but one written after the failure point never took effect,
-    leaving the scope's earlier member reachable and the new one absent."""
-    s = ReplSession()
-    for decl in ("scope s\n  enum E = A | B\nend s", "use s::*"):
-        assert s.eval_entry(decl).ok
-
-    failed = s.eval_entry("let boom: int = [1][5]\n\nscope s\n  enum E = A | C\nend s")
-    assert not failed.ok
-    assert failed.error is not None
-
-    assert s.eval_entry("fn(x: E::B) => 1").ok
-    with pytest.raises(AglError) as excinfo:
-        s.type_of("E::C")
-    assert not isinstance(excinfo.value, HiddenMemberError)
-
-
-@pytest.mark.parametrize(
-    "use",
-    (
-        "E::C",
-        "case (E::C) of\n  | E::C => 1\n  | _ => 2",
-        "(E::C) is E::C",
-        "fn(x: E::C) => 1",
-    ),
-    ids=("value", "pattern", "is", "type"),
-)
-def test_a_statically_failed_entrys_redeclaration_never_takes_effect(use: str) -> None:
-    """An entry that fails statically never takes effect at all, unlike a
-    runtime failure's completed prefix: the scope's earlier member stays
-    reachable and the new one stays absent, in every position."""
-    s = ReplSession()
-    for decl in ("scope s\n  enum E = A | B\nend s", "use s::*"):
-        assert s.eval_entry(decl).ok
-
-    failed = s.eval_entry('scope s\n  enum E = A | C\nend s\n\nlet bad: int = "x"')
-    assert not failed.ok
-    assert failed.error is None
-
-    assert s.eval_entry("fn(x: E::B) => 1").ok
-    with pytest.raises(AglError) as excinfo:
-        s.type_of(use)
-    assert not isinstance(excinfo.value, HiddenMemberError)
-
-
-_USE_OPENED_SCOPE_REDECLARED_DECLS = (
-    "scope s\n  enum E = A | B\nend s",
-    "use s::*",
-    "type C = E",
-    "scope s\n  enum E = X | Y\nend s",
-)
-_USE_OPENED_SCOPE_REDECLARED_PROBE = "let d: C = C::A"
-_USE_OPENED_SCOPE_REDECLARED_GROUPINGS = frozenset({(1, 1, 1, 1), (1, 2, 1)})
-
-
-@pytest.mark.parametrize("sizes", _setup_groupings(_USE_OPENED_SCOPE_REDECLARED_GROUPINGS))
-def test_alias_of_a_use_opened_scope_survives_the_scope_being_redeclared(
-    sizes: tuple[int, ...],
-) -> None:
-    """An alias declared through a use-opened scope keeps naming its own
-    declaration once that scope is redeclared with different members, in
-    every position, matching file mode, regardless of how the declarations
-    are split into entries -- only groupings that set up successfully are
-    exercised (see ``_setup_groupings``).
-    """
-    s = ReplSession()
-    _eval_grouped(s, _USE_OPENED_SCOPE_REDECLARED_DECLS, sizes)
-    assert s.eval_entry(_USE_OPENED_SCOPE_REDECLARED_PROBE).ok
-    for works, fails in (
-        ("C::A", "C::X"),
-        ("case d of\n  | C::A => 1\n  | _ => 2", "case d of\n  | C::X => 1\n  | _ => 2"),
-        ("d is C::A", "d is C::X"),
-        ("fn(x: C::A) => 1", "fn(x: C::X) => 1"),
-    ):
-        s.type_of(works)
-        with pytest.raises(AglError) as excinfo:
-            s.type_of(fails)
-        assert not isinstance(excinfo.value, HiddenMemberError)
-
-
-@pytest.mark.parametrize(
-    ("decls", "make_session", "probe", "expected"),
-    (
-        pytest.param(
-            TestRetainedAliasTargetIdentity._LOCALLY_SHADOWED_DECLS,
-            None,
-            TestRetainedAliasTargetIdentity._LOCALLY_SHADOWED_PROBE,
-            TestRetainedAliasTargetIdentity._LOCALLY_SHADOWED_GROUPINGS,
-            id="locally_shadowed",
-        ),
-        pytest.param(
-            TestRetainedAliasTargetIdentity._REOPENED_UNDER_FRESH_ALIAS_DECLS,
-            None,
-            TestRetainedAliasTargetIdentity._REOPENED_UNDER_FRESH_ALIAS_PROBE,
-            TestRetainedAliasTargetIdentity._REOPENED_UNDER_FRESH_ALIAS_GROUPINGS,
-            id="reopened_under_fresh_alias",
-        ),
-        pytest.param(
-            TestRetainedAliasTargetIdentity._BECOMES_AMBIGUOUS_DECLS,
-            None,
-            TestRetainedAliasTargetIdentity._BECOMES_AMBIGUOUS_PROBE,
-            TestRetainedAliasTargetIdentity._BECOMES_AMBIGUOUS_GROUPINGS,
-            id="becomes_ambiguous",
-        ),
-        pytest.param(
-            TestScopedRetainedAliasTargetIdentity._LOCALLY_SHADOWED_DECLS,
-            ReplSession,
-            TestScopedRetainedAliasTargetIdentity._LOCALLY_SHADOWED_PROBE,
-            TestScopedRetainedAliasTargetIdentity._LOCALLY_SHADOWED_GROUPINGS,
-            id="scoped_locally_shadowed",
-        ),
-        pytest.param(
-            _TWO_LINK_ALIAS_CHAIN_NARROWED_DECLS,
-            ReplSession,
-            None,
-            _TWO_LINK_ALIAS_CHAIN_NARROWED_GROUPINGS,
-            id="two_link_alias_chain_narrowed",
-        ),
-        pytest.param(
-            _USE_OPENED_SCOPE_REDECLARED_DECLS,
-            ReplSession,
-            _USE_OPENED_SCOPE_REDECLARED_PROBE,
-            _USE_OPENED_SCOPE_REDECLARED_GROUPINGS,
-            id="use_opened_scope_redeclared",
-        ),
-    ),
-)
-def test_declaration_groupings_are_exactly_their_expected_legal_set(
-    tmp_path: Path,
-    decls: tuple[str, ...],
-    make_session: Callable[[], ReplSession] | None,
-    probe: str | None,
-    expected: frozenset[tuple[int, ...]],
-) -> None:
-    """Every ``_setup_groupings`` call site's expected set matches a fresh
-    determination of its declaration sequence's actual legal groupings
-    (:func:`~tests.agl.qualifier_support.legal_groupings`), so a stale
-    hand-picked set -- one that silently drops or over-admits a grouping --
-    fails loudly here instead of only ever showing up as a missing
-    parametrization elsewhere."""
-    session_factory = (
-        (lambda: _color_and_n_session(tmp_path)) if make_session is None else make_session
-    )
-
-    def is_legal(session: ReplSession, sizes: tuple[int, ...]) -> bool:
-        if not eval_setup_entries(session, decls, sizes):
-            return False
-        return probe is None or session.eval_entry(probe).ok
-
-    assert legal_groupings(all_groupings(len(decls)), session_factory, is_legal) == expected
 
 
 # ---------------------------------------------------------------------------
@@ -3357,140 +2177,89 @@ _CONSTRUCTIBLE_PRELUDE_TYPE_NAMES = sorted(
 
 
 class TestStdlib:
-    def test_implicit_core_import_makes_names_available_unqualified(self) -> None:
-        s = open_session(stdlib_root=Path(__file__).resolve().parents[1] / "packages" / "stdlib")
-
-        some_result = s.eval_entry("let present: Option[int] = Some(value = 1)")
-        none_result = s.eval_entry("let missing: Option[int] = None")
-
-        assert some_result.ok, some_result.diagnostics
-        assert none_result.ok, none_result.diagnostics
-
-    def test_type_of_uses_implicit_core_import(self) -> None:
-        s = open_session(stdlib_root=Path(__file__).resolve().parents[1] / "packages" / "stdlib")
-
+    def test_the_prelude_is_imported_until_an_entry_imports_it(self) -> None:
+        s = open_session()
+        eval_ok(
+            s,
+            "let present: Option[int] = Some(value = 1)\n"
+            "let missing: Option[int] = None\n"
+            "enum E = A(x: std/prelude::Option[int])",
+        )
         assert "Option::Some[int]" in s.type_of("Some(value = 1)")
+        named = eval_ok(s, "ShellResult")
+        assert named.kind == "expression"
+        assert "ShellResult" in repr(named.value_type)
+        built = eval_ok(s, 'ShellResult(stdout = "ok", exit-code = 0, stderr = "")')
+        assert isinstance(built.value_type, RecordType)
+        assert built.value_type.name == "ShellResult"
 
-    def test_retained_explicit_core_import_suppresses_later_preludes(self) -> None:
-        s = open_session(stdlib_root=Path(__file__).resolve().parents[1] / "packages" / "stdlib")
-
-        assert s.eval_entry("import std/prelude").ok
+        eval_ok(s, "import std/prelude")
         assert not s.eval_entry("Some(value = 1)").ok
-        assert s.eval_entry("std/prelude::Option::Some(value = 1)").ok
+        eval_ok(s, "std/prelude::Option::Some(value = 1)")
 
-    def test_no_stdlib_requires_explicit_core_import_after_reset(self) -> None:
-        s = open_session(
-            default_stdlib=False,
-            stdlib_root=Path(__file__).resolve().parents[1] / "packages" / "stdlib",
-        )
-
+    def test_without_the_standard_library_an_entry_imports_the_prelude_itself(self) -> None:
+        """A library module a failing entry newly loads completed, so what uses it is kept."""
+        s = open_session(default_stdlib=False, stdlib_root=REPO_STDLIB_ROOT)
         assert not s.eval_entry("Some(value = 1)").ok
-        assert s.eval_entry("import std/prelude::*\nSome(value = 1)").ok
-
-        s.reset()
-
-        assert not s.eval_entry("Some(value = 1)").ok
-
-    def test_a_standard_library_module_a_failing_entry_loaded_is_still_retained(self) -> None:
-        """The standard library reaches partial retention like any user library.
-
-        The entry below newly loads ``std/prelude`` and then fails at runtime.
-        Its earlier binding survives only if the freshly loaded module counted
-        as completed, which it does on its own merits -- installed params, all
-        initializers run, dependencies retained -- with no rule of its own.
-        """
-        s = open_session(
-            default_stdlib=False,
-            stdlib_root=Path(__file__).resolve().parents[1] / "packages" / "stdlib",
-        )
 
         failed = s.eval_entry(
             "import std/prelude::*\n"
             "let present: Option[int] = Some(value = 1)\n"
             "let broken: decimal = 1 / 0\n"
         )
-        kept = s.eval_entry("present")
+        assert failed.error is not None
+        eval_ok(s, "present")
+        eval_ok(s, "import std/prelude::*\nSome(value = 1)")
 
-        assert not failed.ok
-        assert kept.ok, kept.diagnostics
+        s.reset()
 
-    def test_core_stdlib_qualified_generic_type_resolves_in_type_definition(self) -> None:
-        s = open_session(stdlib_root=Path(__file__).resolve().parents[1] / "packages" / "stdlib")
+        assert not s.eval_entry("Some(value = 1)").ok
 
-        result = s.eval_entry("enum E = A(x: std/prelude::Option[int])")
+    def test_public_builtin_constructors_are_available(self) -> None:
+        table = create_seeded_type_table()
+        expected: dict[str, str] = {}
+        for name in _CONSTRUCTIBLE_PRELUDE_TYPE_NAMES:
+            typ = BUILTIN_PRELUDE_TYPES[name]
+            typedef = BUILTIN_PRELUDE_TYPE_DEFS[name]
+            if isinstance(typ, RecordType):
+                expected[f"{name}({_constructor_args(dict(typedef.fields))})"] = name
+                continue
+            assert isinstance(typ, EnumType)
+            for member in typedef.members:
+                variant = member.name
+                args = _constructor_args(dict(table.record_fields(member)))
+                # A referenced member (docs/agl/reference/types.md, "Enum types")
+                # keeps its own declaration path rather than joining the enum's
+                # scope, so only an inline member is reachable qualified.
+                inline = member.module_id == typ.module_id and member.scope_path == (
+                    *typ.scope_path,
+                    variant,
+                )
+                prefix = f"{name}::" if inline else ""
+                call = f"{prefix}{variant}({args})" if args else f"{prefix}{variant}"
+                expected[call] = variant
+        for name, typ in BUILTIN_EXCEPTIONS.items():
+            assert isinstance(typ, ExceptionType)
+            if not table.exception_def(typ).abstract:
+                expected[f"{name}({_constructor_args(table.exception_fields(typ))})"] = name
 
-        assert result.ok, result.diagnostics
-
-    def test_prelude_record_name_echoes_as_constructor(self) -> None:
         s = open_session()
+        eval_ok(s, "\n".join(f"let built-{n} = {call}" for n, call in enumerate(expected)))
 
-        result = s.eval_entry("ShellResult")
+        built = {name: typ for name, typ, _value in s.bindings()}
+        types = {call: built[f"built-{n}"] for n, call in enumerate(expected)}
+        assert all(isinstance(typ, RecordType | ExceptionType) for typ in types.values())
+        assert {call: getattr(typ, "name", None) for call, typ in types.items()} == expected
 
-        assert result.ok, result.diagnostics
-        assert result.kind == "expression"
-        assert result.value is not None
-        assert result.value_type is not None
-        assert "ShellResult" in repr(result.value_type)
-
-    def test_prelude_record_constructor_is_available(self) -> None:
-        s = open_session()
-
-        result = s.eval_entry('ShellResult(stdout = "ok", exit-code = 0, stderr = "")')
-
-        assert result.ok, result.diagnostics
-        assert result.value is not None
-        assert result.value_type is not None
-        assert result.value_type.name == "ShellResult"
-
-    @pytest.mark.parametrize("name", _CONSTRUCTIBLE_PRELUDE_TYPE_NAMES)
-    def test_public_builtin_prelude_constructors_are_available(self, name: str) -> None:
+    def test_abstract_builtin_exceptions_have_no_constructor(self) -> None:
         s = open_session()
         table = create_seeded_type_table()
-        typ = BUILTIN_PRELUDE_TYPES[name]
-        typedef = BUILTIN_PRELUDE_TYPE_DEFS[name]
-
-        if isinstance(typ, RecordType):
-            result = s.eval_entry(f"{name}({_constructor_args(dict(typedef.fields))})")
-            assert result.ok, (name, result.diagnostics)
-            assert result.value_type is not None
-            assert result.value_type.name == name
-            return
-
-        assert isinstance(typ, EnumType)
-        for member in typedef.members:
-            variant = member.name
-            args = _constructor_args(dict(table.record_fields(member)))
-            # A referenced member (docs/agl/reference/types.md, "Enum types")
-            # keeps its own declaration path rather than joining the enum's
-            # scope, so only an inline member is reachable qualified.
-            inline = member.module_id == typ.module_id and member.scope_path == (
-                *typ.scope_path,
-                variant,
-            )
-            prefix = f"{name}::" if inline else ""
-            call = f"{prefix}{variant}({args})" if args else f"{prefix}{variant}"
-            result = s.eval_entry(call)
-            assert result.ok, (name, variant, result.diagnostics)
-            assert result.value_type is not None
-            assert result.value_type.name == variant
-
-    @pytest.mark.parametrize("name", sorted(BUILTIN_EXCEPTIONS))
-    def test_concrete_builtin_exception_is_available(self, name: str) -> None:
-        s = open_session()
-        table = create_seeded_type_table()
-        typ = BUILTIN_EXCEPTIONS[name]
-        assert isinstance(typ, ExceptionType)
-
-        if table.exception_def(typ).abstract:
-            result = s.eval_entry(f'{name}(message = "x")')
-            assert not result.ok
-            assert any("abstract" in diagnostic.message for diagnostic in result.diagnostics)
-            return
-
-        result = s.eval_entry(f"{name}({_constructor_args(table.exception_fields(typ))})")
-        assert result.ok, (name, result.diagnostics)
-        assert result.value_type is not None
-        assert result.value_type.name == name
+        for name, typ in BUILTIN_EXCEPTIONS.items():
+            assert isinstance(typ, ExceptionType)
+            if table.exception_def(typ).abstract:
+                result = s.eval_entry(f'{name}(message = "x")')
+                assert not result.ok
+                assert any("abstract" in diagnostic.message for diagnostic in result.diagnostics)
 
 
 # ---------------------------------------------------------------------------
@@ -3561,7 +2330,7 @@ class TestProgramConfigAcrossEntries:
     """A ``@config`` target's ``@param``-ness is a binding fact, not a whole-program set."""
 
     def test_an_earlier_entrys_param_binding_is_a_legal_config_target(self) -> None:
-        session = open_session()
+        session = open_session(default_stdlib=False)
         assert session.eval_entry("@param let v: int = 1").ok
 
         accepted = session.eval_entry(
@@ -3571,7 +2340,7 @@ class TestProgramConfigAcrossEntries:
         assert accepted.ok, accepted.diagnostics
 
     def test_an_earlier_entrys_plain_let_is_not_a_legal_config_target(self) -> None:
-        session = open_session()
+        session = open_session(default_stdlib=False)
         assert session.eval_entry("let v: int = 1").ok
 
         rejected = session.eval_entry(
@@ -3585,7 +2354,7 @@ class TestFunctionParamDeclarations:
     """A REPL entry may declare ``@param`` ``def`` parameters; the default applies."""
 
     def test_an_entry_function_param_keeps_its_default(self) -> None:
-        session = open_session()
+        session = open_session(default_stdlib=False)
 
         assert session.eval_entry("def f(@param n: int = 4) -> int = n").ok
         result = session.eval_entry("f()")
@@ -3619,7 +2388,9 @@ class TestModuleParameterSeeds:
             calls.append((params[0].module.display(), tuple(param.name for param in params)))
             return {params[0].key: declared_value(7)}
 
-        session = repl_session_with_root(tmp_path, param_seed_resolver=resolve)
+        session = repl_session_with_root(
+            tmp_path, param_seed_resolver=resolve, default_stdlib=False
+        )
 
         first = session.eval_entry("import settings\nsettings::value")
         second = session.eval_entry("import settings\nsettings::value")
@@ -3643,7 +2414,9 @@ class TestModuleParameterSeeds:
             calls.append(([param.name for param in params], [param.name for param in loaded]))
             return {}
 
-        session = repl_session_with_root(tmp_path, param_seed_resolver=resolve)
+        session = repl_session_with_root(
+            tmp_path, param_seed_resolver=resolve, default_stdlib=False
+        )
 
         assert session.eval_entry("import first").ok
         assert session.eval_entry("import second").ok
@@ -3659,7 +2432,9 @@ class TestModuleParameterSeeds:
             owners.extend(param.owner for param in params)
             return {}
 
-        session = repl_session_with_root(tmp_path, param_seed_resolver=resolve)
+        session = repl_session_with_root(
+            tmp_path, param_seed_resolver=resolve, default_stdlib=False
+        )
 
         assert session.eval_entry("import settings\nsettings::value").ok
         assert owners == [tmp_path.resolve()]
@@ -3692,7 +2467,9 @@ class TestModuleParameterSeeds:
         ) -> Mapping[HostParamKey, HostValue]:
             pytest.fail("resolver must not be called for an empty parameter inventory")
 
-        session = repl_session_with_root(tmp_path, param_seed_resolver=resolve)
+        session = repl_session_with_root(
+            tmp_path, param_seed_resolver=resolve, default_stdlib=False
+        )
         result = session.eval_entry("import plain\nplain::value")
 
         assert result.ok, result.diagnostics
@@ -3706,7 +2483,9 @@ class TestModuleParameterSeeds:
         ) -> Mapping[HostParamKey, HostValue]:
             return {params[0].key: declared_value(9)}
 
-        session = repl_session_with_root(tmp_path, param_seed_resolver=resolve)
+        session = repl_session_with_root(
+            tmp_path, param_seed_resolver=resolve, default_stdlib=False
+        )
 
         result = session.eval_entry("import settings\nsettings::value")
 
@@ -3727,7 +2506,9 @@ class TestModuleParameterSeeds:
         ) -> Mapping[HostParamKey, HostValue]:
             return {params[0].key: declared_value(4)}
 
-        session = repl_session_with_root(tmp_path, param_seed_resolver=resolve)
+        session = repl_session_with_root(
+            tmp_path, param_seed_resolver=resolve, default_stdlib=False
+        )
         assert session.eval_entry("import settings\nsettings::increment()").ok
 
         result = session.eval_entry("settings::read()")
@@ -3743,7 +2524,9 @@ class TestModuleParameterSeeds:
         ) -> Mapping[HostParamKey, HostValue]:
             return {}
 
-        session = repl_session_with_root(tmp_path, param_seed_resolver=resolve)
+        session = repl_session_with_root(
+            tmp_path, param_seed_resolver=resolve, default_stdlib=False
+        )
 
         result = session.eval_entry("import settings\nsettings::value")
 
@@ -3761,7 +2544,9 @@ class TestModuleParameterSeeds:
             calls += 1
             return {params[0].key: declared_value("bad" if calls == 1 else 8)}
 
-        session = repl_session_with_root(tmp_path, param_seed_resolver=resolve)
+        session = repl_session_with_root(
+            tmp_path, param_seed_resolver=resolve, default_stdlib=False
+        )
 
         rejected = session.eval_entry("import settings\nsettings::value")
         retried = session.eval_entry("import settings\nsettings::value")
@@ -3787,7 +2572,9 @@ class TestModuleParameterSeeds:
         ) -> Mapping[HostParamKey, HostValue]:
             return dict(zip((p.key for p in params), map(declared_value, next(seeds)), strict=True))
 
-        session = repl_session_with_root(tmp_path, param_seed_resolver=resolve)
+        session = repl_session_with_root(
+            tmp_path, param_seed_resolver=resolve, default_stdlib=False
+        )
 
         result = session.eval_entry("import settings\nsettings::second")
         assert not result.ok
@@ -3800,7 +2587,7 @@ class TestModuleParameterSeeds:
 
     def test_session_without_resolver_uses_module_initializers(self, tmp_path: Path) -> None:
         (tmp_path / "settings.agl").write_text("@param let value: int = 6\n", encoding="utf-8")
-        session = repl_session_with_root(tmp_path)
+        session = repl_session_with_root(tmp_path, default_stdlib=False)
 
         result = session.eval_entry("import settings\nsettings::value")
 
@@ -3816,7 +2603,9 @@ class TestModuleParameterSeeds:
         ) -> Mapping[HostParamKey, HostValue]:
             return {params[0].key: declared_value(next(values))}
 
-        session = repl_session_with_root(tmp_path, param_seed_resolver=resolve)
+        session = repl_session_with_root(
+            tmp_path, param_seed_resolver=resolve, default_stdlib=False
+        )
         initial = session.eval_entry("import settings\nsettings::value")
         session.reset()
         reset = session.eval_entry("import settings\nsettings::value")
@@ -3826,14 +2615,10 @@ class TestModuleParameterSeeds:
         assert reset.ok, reset.diagnostics
         assert _int(reset.value) == 5
 
-    def test_open_defers_module_seed_decoding_until_initialization(
-        self, tmp_path: Path, copy_stdlib: Callable[[Path], Path]
-    ) -> None:
-        stdlib = copy_stdlib(tmp_path / "stdlib")
-        prelude = stdlib / MODULE_TREE_DIRNAME / "prelude.agl"
-        prelude.write_text(
-            prelude.read_text(encoding="utf-8") + "@param let configured: int = 1\n",
-            encoding="utf-8",
+    def test_open_defers_module_seed_decoding_until_initialization(self, tmp_path: Path) -> None:
+        stdlib = _tiny_stdlib(tmp_path / "stdlib")
+        (stdlib / MODULE_TREE_DIRNAME / "prelude.agl").write_text(
+            "@param let configured: int = 1\n", encoding="utf-8"
         )
         calls: list[ModuleId] = []
 
@@ -3843,11 +2628,7 @@ class TestModuleParameterSeeds:
             calls.append(params[0].module)
             return {params[0].key: declared_value(12)}
 
-        session = ReplSession(
-            stdlib_root=stdlib,
-            cwd=tmp_path,
-            param_seed_resolver=resolve,
-        )
+        session = ReplSession(stdlib_root=stdlib, cwd=tmp_path, param_seed_resolver=resolve)
 
         assert session.open() == ()
         result = session.eval_entry("std/prelude::configured")
@@ -3856,26 +2637,18 @@ class TestModuleParameterSeeds:
         assert _int(result.value) == 12
         assert calls == [ModuleId(("std", "prelude"))]
 
-    def test_preloaded_seeded_var_survives_a_later_failed_entry(
-        self, tmp_path: Path, copy_stdlib: Callable[[Path], Path]
-    ) -> None:
-        stdlib = copy_stdlib(tmp_path / "stdlib")
-        prelude = stdlib / MODULE_TREE_DIRNAME / "prelude.agl"
-        array = stdlib / MODULE_TREE_DIRNAME / "array.agl"
-        array.write_text(
-            array.read_text(encoding="utf-8")
-            + "@param var configured: int = 1\n"
-            + "def increase-configured() -> unit =\n"
-            + "  configured := configured + 1\n"
-            + "def configured-value() -> int = configured\n",
+    def test_preloaded_seeded_var_survives_a_later_failed_entry(self, tmp_path: Path) -> None:
+        stdlib = _tiny_stdlib(tmp_path / "stdlib")
+        modules = stdlib / MODULE_TREE_DIRNAME
+        (modules / "extra.agl").write_text(
+            "@param var configured: int = 1\n"
+            "def increase-configured() -> unit =\n"
+            "  configured := configured + 1\n"
+            "def configured-value() -> int = configured\n",
             encoding="utf-8",
         )
-        prelude.write_text(
-            prelude.read_text(encoding="utf-8").replace(
-                "export std/array::{array}",
-                "export std/array::{array, increase-configured, configured-value}",
-            ),
-            encoding="utf-8",
+        (modules / "prelude.agl").write_text(
+            "export std/extra::{increase-configured, configured-value}\n", encoding="utf-8"
         )
         calls: list[ModuleId] = []
 
@@ -3885,22 +2658,16 @@ class TestModuleParameterSeeds:
             calls.append(params[0].module)
             return {params[0].key: declared_value(12)}
 
-        session = ReplSession(
-            stdlib_root=stdlib,
-            cwd=tmp_path,
-            param_seed_resolver=resolve,
-        )
+        session = ReplSession(stdlib_root=stdlib, cwd=tmp_path, param_seed_resolver=resolve)
 
         assert session.open() == ()
-        failed = session.eval_entry(
-            'increase-configured()\nlet failure: int = raise Abort(message = "stop")'
-        )
+        failed = session.eval_entry("increase-configured()\nlet failure: int = [1][5]")
         retained = session.eval_entry("configured-value()")
 
-        assert not failed.ok
+        assert failed.error is not None
         assert retained.ok, retained.diagnostics
         assert _int(retained.value) == 13
-        assert calls == [ModuleId(("std", "array"))]
+        assert calls == [ModuleId(("std", "extra"))]
 
     def test_completed_module_keeps_its_seed_after_a_dependency_run_fails(
         self, tmp_path: Path
@@ -3921,7 +2688,9 @@ class TestModuleParameterSeeds:
             resolved.append(len(params))
             return {param.key: declared_value(10 + len(resolved)) for param in params}
 
-        session = repl_session_with_root(tmp_path, param_seed_resolver=resolve)
+        session = repl_session_with_root(
+            tmp_path, param_seed_resolver=resolve, default_stdlib=False
+        )
 
         failed = session.eval_entry("import broken")
         retained = session.eval_entry("import first\nfirst::value")
@@ -3957,8 +2726,7 @@ class TestOpaqueRecordsAcrossEntries:
         (tmp_path / "lib.agl").write_text(
             "@opaque\nrecord Token\n  serial: int\n", encoding="utf-8"
         )
-        session = ReplSession(cwd=tmp_path)
-        assert not session.open()
+        session = open_session(cwd=tmp_path, default_stdlib=False)
         assert session.eval_entry("import lib::*").ok
         assert session.eval_entry("def serial-of(t: Token) -> int = t.serial").ok
 
@@ -4182,7 +2950,7 @@ class TestBuiltinIdentityAcrossEntries:
 
 
 def test_a_failed_entry_keeps_the_scopes_it_completed() -> None:
-    session = open_session()
+    session = open_session(default_stdlib=False)
     failed = session.eval_entry(
         "let missing = [1][9]\n"
         "\n"
@@ -4291,7 +3059,7 @@ class TestBuiltinDeclarationSupersessionAcrossEntries:
         own_alias = "scope B\n  type Agent = A::Agent\nend B"
 
         sizes = (2,) if grouping == "single-entry" else (1, 1)
-        _eval_grouped(session, (own_enum, own_alias), sizes)
+        assert eval_setup_entries(session, (own_enum, own_alias), sizes)
 
         result = session.eval_entry("import libeb")
 
@@ -4367,36 +3135,6 @@ class TestBuiltinIdentityWithStandardLibrary:
             "ShellResult" in d.message and "declared" in d.message for d in declare.diagnostics
         )
 
-    def test_scoped_builtin_record_declared_with_stdlib_types_and_mints_consistently(
-        self,
-    ) -> None:
-        """The reported crash: with the scoped declaration losing the
-        bare-name race, ``a.field`` raised an internal nominal-mismatch error
-        and ``a == b`` was wrongly ``False`` even though ``a`` and ``b`` name
-        the identical declaration."""
-        s = open_session()
-        declare = s.eval_entry(
-            f"scope A\nbuiltin record ShellResult\n{_SHELL_RESULT_FIELDS}end A\n"
-        )
-        assert declare.ok, declare.diagnostics
-
-        shell = FakeShell(stdout="hi")
-        with patch("agnette.core.process.run_capture_result", side_effect=shell):
-            result = s.eval_entry('let a = shell("echo hi")')
-        assert result.ok, result.diagnostics
-        assert isinstance(result.value_type, RecordType)
-        assert result.value_type.scope_path == ("A",)
-
-        ctor = s.eval_entry('let b = A::ShellResult(stdout = "hi", exit-code = 0, stderr = "")')
-        assert ctor.ok, ctor.diagnostics
-        equal = s.eval_entry("let c = a == b")
-        assert equal.ok, equal.diagnostics
-        assert equal.value == BoolValue(True)
-
-        field = s.eval_entry("a.exit-code")
-        assert field.ok, field.diagnostics
-        assert field.value == IntValue(0)
-
     def test_root_builtin_record_declared_without_stdlib_types_and_mints_consistently(
         self,
     ) -> None:
@@ -4451,9 +3189,7 @@ class TestBuiltinIdentityWithStandardLibrary:
         assert result.ok, result.diagnostics
         assert result.error is None
 
-    def test_later_entry_builtin_declaration_does_not_retype_an_earlier_hosts_mint(
-        self,
-    ) -> None:
+    def test_scoped_builtin_record_types_and_mints_what_the_host_makes_after_it(self) -> None:
         """A value the host minted BEFORE a program declared its own
         ``builtin record`` keeps its own (canonical) identity; only a mint
         AFTER the declaration picks up the program's own one, and the two
@@ -4462,27 +3198,18 @@ class TestBuiltinIdentityWithStandardLibrary:
         s = open_session()
         shell = FakeShell(stdout="hi")
         with patch("agnette.core.process.run_capture_result", side_effect=shell):
-            before = s.eval_entry('let a = shell("echo hi")')
-        assert before.ok, before.diagnostics
+            before = eval_ok(s, 'let a = shell("echo hi")')
+            eval_ok(s, f"scope A\nbuiltin record ShellResult\n{_SHELL_RESULT_FIELDS}end A\n")
+            after = eval_ok(s, 'let b = shell("echo hi")')
         assert isinstance(before.value_type, RecordType)
-
-        declare = s.eval_entry(
-            f"scope A\nbuiltin record ShellResult\n{_SHELL_RESULT_FIELDS}end A\n"
-        )
-        assert declare.ok, declare.diagnostics
-
-        with patch("agnette.core.process.run_capture_result", side_effect=shell):
-            after = s.eval_entry('let b = shell("echo hi")')
-        assert after.ok, after.diagnostics
+        assert before.value_type.scope_path == ()
         assert isinstance(after.value_type, RecordType)
         assert after.value_type.scope_path == ("A",)
-        assert not s.eval_entry("a == b").ok
 
-        still_reads_old_field = s.eval_entry("a.exit-code")
-        cross = s.eval_entry("a == b")
-        assert still_reads_old_field.ok, still_reads_old_field.diagnostics
-        assert still_reads_old_field.value == IntValue(0)
-        assert not cross.ok  # unrelated nominal types: a static error, not False
+        built = 'A::ShellResult(stdout = "hi", exit-code = 0, stderr = "")'
+        assert eval_ok(s, f"b == {built}").value == BoolValue(True)
+        assert eval_ok(s, "a.exit-code + b.exit-code").value == IntValue(0)
+        assert not s.eval_entry("a == b").ok  # unrelated nominal types: a static error, not False
 
 
 # ---------------------------------------------------------------------------
@@ -4504,28 +3231,31 @@ class TestBuiltinIdentityAcrossModules:
     + name only, ignoring which module a declaration came from.
     """
 
-    def test_builtin_declared_in_an_imported_library_module_types_and_mints_consistently(
+    def test_builtins_declared_in_an_imported_library_module_type_and_mint_consistently(
         self, tmp_path: Path
     ) -> None:
+        """An ``AgentRequest`` beside no ``Agent`` of its scope holds the canonical one."""
         (tmp_path / "lib.agl").write_text(
-            f"scope Lib\nbuiltin record ShellResult\n{_SHELL_RESULT_FIELDS}end Lib\n"
+            f"scope Lib\nbuiltin record ShellResult\n{_SHELL_RESULT_FIELDS}"
+            f"builtin record AgentRequest\n{_AGENT_REQUEST_FIELDS}end Lib\n\n"
+            f"scope Other\nbuiltin enum Agent\n{_AGENT_VARIANTS}end Other\n"
         )
         s = repl_session_with_root(tmp_path)
-        declare = s.eval_entry("import lib")
-        assert declare.ok, declare.diagnostics
-
         shell = FakeShell(stdout="hi")
         with patch("agnette.core.process.run_capture_result", side_effect=shell):
-            result = s.eval_entry('let a = shell("echo hi")')
-        assert result.ok, result.diagnostics
+            eval_ok(s, 'import lib\nlet a = shell("echo hi")')
+        built = 'lib::Lib::ShellResult(stdout = "hi", exit-code = 0, stderr = "")'
+        assert eval_ok(s, f"a == {built}").value == BoolValue(True)
 
-        ctor = s.eval_entry(
-            'let b = lib::Lib::ShellResult(stdout = "hi", exit-code = 0, stderr = "")'
-        )
-        assert ctor.ok, ctor.diagnostics
-        equal = s.eval_entry("a == b")
-        assert equal.ok, equal.diagnostics
-        assert equal.value == BoolValue(True)
+        request = eval_ok(s, 'let q = ask-request("hi")')
+        assert isinstance(request.value_type, RecordType)
+        assert request.value_type.scope_path == ("Lib",)
+        assert eval_ok(s, "q.prompt").value == TextValue("hi")
+
+        other = 'lib::Other::Agent::AgentCommand("echo")'
+        result = s.eval_entry(f'let r = ask-request("hi", agent = {other})')
+        assert not result.ok
+        assert any("Other::Agent" in d.message for d in result.diagnostics)
 
     def test_two_modules_declaring_the_same_bare_builtin_name_still_agree_on_identity(
         self, tmp_path: Path
@@ -4580,54 +3310,38 @@ class TestBuiltinIdentityAcrossModules:
 class TestAgentRequestBuiltinIdentity:
     """``ask-request``'s result type (``BuiltinCallChecker.check_ask_request``)."""
 
-    def test_scoped_agent_request_declared_with_stdlib_types_and_mints_consistently(self) -> None:
-        """The reported crash: with the scoped declaration losing the
-        bare-name race, ``q.prompt`` raised an internal nominal-mismatch
-        error even though ``q`` was minted against that very declaration."""
-        s = open_session()
-        declare = s.eval_entry(
-            f"scope A\nbuiltin\nrecord AgentRequest\n{_AGENT_REQUEST_FIELDS}end A\n"
-        )
-        assert declare.ok, declare.diagnostics
-
-        result = s.eval_entry('let q = ask-request("hi")')
-        assert result.ok, result.diagnostics
-        assert isinstance(result.value_type, RecordType)
-        assert result.value_type.scope_path == ("A",)
-
-        field = s.eval_entry("q.prompt")
-        assert field.ok, field.diagnostics
-        assert field.value == TextValue("hi")
-
     def test_agent_request_declared_in_the_same_entry_as_the_ask_request_call(self) -> None:
         s = open_session()
-        result = s.eval_entry(
+        result = eval_ok(
+            s,
             f"scope A\nbuiltin\nrecord AgentRequest\n{_AGENT_REQUEST_FIELDS}end A\n"
-            'let q = ask-request("hi")'
+            'let q = ask-request("hi")',
         )
-        assert result.ok, result.diagnostics
         assert isinstance(result.value_type, RecordType)
         assert result.value_type.scope_path == ("A",)
+        assert eval_ok(s, "q.prompt").value == TextValue("hi")
 
-    def test_scoped_agent_and_agent_request_declared_together_with_agent_omitted_rejected(
+    def test_scoped_agent_and_agent_request_declared_together_rejected_as_incoherent(
         self,
     ) -> None:
-        """Both ``Agent`` and ``AgentRequest`` declared together at the same
-        scope, with the ``agent`` argument OMITTED entirely: the host still
-        fills the field from the canonical default agent regardless, into a
-        field statically typed as this scope's own ``Agent`` -- the contract
-        is incoherent whether or not a value is explicitly supplied for the
-        argument that field holds."""
+        """A program that redeclares BOTH ``Agent`` and ``AgentRequest`` at
+        the same scope gets an incoherent contract: ``AgentRequest.agent``
+        resolves to that same scoped ``Agent``, not the standard identity the
+        host actually fills the field with -- whether or not a value is
+        explicitly supplied for it -- so the call is rejected rather
+        than minting a field whose static type disagrees with its value."""
         s = open_session()
-        declare = s.eval_entry(
+        eval_ok(
+            s,
             f"scope A\nbuiltin\nenum Agent\n{_AGENT_VARIANTS}"
-            f"builtin\nrecord AgentRequest\n{_AGENT_REQUEST_FIELDS}end A\n"
+            f"builtin\nrecord AgentRequest\n{_AGENT_REQUEST_FIELDS}end A\n",
         )
-        assert declare.ok, declare.diagnostics
-
-        result = s.eval_entry('let q = ask-request("hi")')
-        assert not result.ok
-        assert any("AgentRequest" in d.message and "agent" in d.message for d in result.diagnostics)
+        for agent in ("", ', agent = A::Agent::AgentCommand("echo")'):
+            result = s.eval_entry(f'let q = ask-request("hi"{agent})')
+            assert not result.ok
+            assert any(
+                "AgentRequest" in d.message and "agent" in d.message for d in result.diagnostics
+            )
 
     def test_root_agent_request_declared_without_stdlib_rejected_as_incoherent(self) -> None:
         """Without the standard library, a root ``AgentRequest`` whose own
@@ -4671,89 +3385,42 @@ class TestAgentRequestBuiltinIdentity:
         assert field.ok, field.diagnostics
         assert field.value == TextValue("hi")
 
-    def test_agent_request_declared_in_an_imported_library_module_types_and_mints_consistently(
-        self, tmp_path: Path
-    ) -> None:
-        (tmp_path / "lib.agl").write_text(
-            f"scope Lib\nbuiltin record AgentRequest\n{_AGENT_REQUEST_FIELDS}end Lib\n"
-        )
-        s = repl_session_with_root(tmp_path)
-        declare = s.eval_entry("import lib")
-        assert declare.ok, declare.diagnostics
-
-        result = s.eval_entry('let q = ask-request("hi")')
-        assert result.ok, result.diagnostics
-        assert isinstance(result.value_type, RecordType)
-        assert result.value_type.scope_path == ("Lib",)
-
-        field = s.eval_entry("q.prompt")
-        assert field.ok, field.diagnostics
-        assert field.value == TextValue("hi")
-
 
 class TestAgentArgumentBuiltinIdentity:
     """The ``agent`` argument to ``ask``/``ask-request``
     (``BuiltinCallChecker._validate_ask_like_arguments``)."""
 
-    def test_scoped_agent_value_rejected_as_ask_request_agent_argument(self) -> None:
-        """A value of the program's own scoped ``Agent`` is rejected as the
-        ``agent`` argument to ``ask-request``.
+    def test_a_value_of_another_type_is_rejected_as_the_agent(self) -> None:
+        """A value of the program's own scoped ``Agent`` is not the ``agent`` of a request.
 
-        Only ``Agent`` is redeclared here (matching the reported repro
-        exactly), not ``AgentRequest``, so ``AgentRequest``'s own ``agent``
-        field keeps its canonical (root) static field type: the value's
-        differently-scoped ``Agent`` is an ordinary static type mismatch
-        against it, restoring the clean, pre-existing diagnostic instead of
-        the internal crash that accepting the mismatched value used to lead
-        to at evaluation.
+        Only ``Agent`` is redeclared here, not ``AgentRequest``, so
+        ``AgentRequest``'s own ``agent`` field keeps its canonical (root)
+        static field type: the value's differently-scoped ``Agent`` is an
+        ordinary static type mismatch against it, as an unrelated type is.
+        The receiver of ``x.ask-request(...)`` IS the agent the host stores in
+        that field, so it is held to the same requirement.
         """
         s = open_session()
-        declare = s.eval_entry(f"scope A\nbuiltin\nenum Agent\n{_AGENT_VARIANTS}end A\n")
-        assert declare.ok, declare.diagnostics
-
-        g = s.eval_entry('let g = A::Agent::AgentCommand("echo")')
-        assert g.ok, g.diagnostics
-
-        result = s.eval_entry('let q = ask-request("hi", agent = g)')
-        assert not result.ok
-        assert any("A::Agent" in d.message for d in result.diagnostics)
-
-    def test_scoped_agent_and_agent_request_declared_together_rejected_as_incoherent(
-        self,
-    ) -> None:
-        """A program that redeclares BOTH ``Agent`` and ``AgentRequest`` at
-        the same scope gets an incoherent contract: ``AgentRequest.agent``
-        resolves to that same scoped ``Agent``, not the standard identity the
-        host actually fills the field with, so the call is rejected rather
-        than minting a field whose static type disagrees with its value."""
-        s = open_session()
-        declare = s.eval_entry(
+        eval_ok(
+            s,
             f"scope A\nbuiltin\nenum Agent\n{_AGENT_VARIANTS}"
-            f"builtin\nrecord AgentRequest\n{_AGENT_REQUEST_FIELDS}end A\n"
+            "builtin def Agent::ask-request[T]{Decodable[T]}(\n"
+            "  self,\n"
+            f"{_ASK_REQUEST_OPTIONS}"
+            ") -> AgentRequest\n"
+            "end A\n\n"
+            "enum NotAgent\n  | X\n\n"
+            'let g: A::Agent = A::Agent::AgentCommand("echo")',
         )
-        assert declare.ok, declare.diagnostics
-
-        g = s.eval_entry('let g = A::Agent::AgentCommand("echo")')
-        assert g.ok, g.diagnostics
-
-        result = s.eval_entry('let q = ask-request("hi", agent = g)')
-        assert not result.ok
-        assert any("AgentRequest" in d.message and "agent" in d.message for d in result.diagnostics)
-
-    def test_scoped_agent_value_rejected_as_ask_agent_argument(self) -> None:
-        """``ask`` shares ``_validate_ask_like_arguments`` with ``ask-request``,
-        so it rejects the same scoped ``Agent`` value the same way, before
-        any agent dispatch is attempted."""
-        s = open_session()
-        declare = s.eval_entry(f"scope A\nbuiltin\nenum Agent\n{_AGENT_VARIANTS}end A\n")
-        assert declare.ok, declare.diagnostics
-
-        g = s.eval_entry('let g = A::Agent::AgentCommand("echo")')
-        assert g.ok, g.diagnostics
-
-        result = s.eval_entry('ask("hi", agent = g)')
-        assert not result.ok
-        assert any("A::Agent" in d.message for d in result.diagnostics)
+        for call, named in (
+            ('ask-request("hi", agent = g)', "A::Agent"),
+            ('ask("hi", agent = g)', "A::Agent"),
+            ('g.ask-request("hi")', "A::Agent"),
+            ('ask-request("hi", agent = NotAgent::X)', "NotAgent"),
+        ):
+            result = s.eval_entry(call)
+            assert not result.ok, call
+            assert any(named in d.message for d in result.diagnostics), call
 
     def test_root_agent_value_without_stdlib_rejected_as_ask_request_agent_argument(self) -> None:
         """Without the standard library, a root ``AgentRequest`` whose own
@@ -4776,69 +3443,6 @@ class TestAgentArgumentBuiltinIdentity:
         result = s.eval_entry('let q = ask-request("hi", agent = g)')
         assert not result.ok
         assert any("AgentRequest" in d.message and "agent" in d.message for d in result.diagnostics)
-
-    def test_unrelated_value_is_still_rejected_as_the_agent_argument(self) -> None:
-        """Regression: passing a value of an unrelated type as ``agent`` is
-        still a static rejection -- the shape-mismatch direction of this fix,
-        confirmed with the program's own scoped ``Agent`` also live."""
-        s = open_session()
-        declare = s.eval_entry(f"scope A\nbuiltin\nenum Agent\n{_AGENT_VARIANTS}end A\n")
-        assert declare.ok, declare.diagnostics
-
-        not_agent = s.eval_entry("enum NotAgent\n  | X")
-        assert not_agent.ok, not_agent.diagnostics
-
-        result = s.eval_entry('ask-request("hi", agent = NotAgent::X)')
-        assert not result.ok
-        assert any("NotAgent" in d.message for d in result.diagnostics)
-
-    def test_agent_declared_in_an_imported_library_module_rejected_as_agent_argument(
-        self, tmp_path: Path
-    ) -> None:
-        """Only ``Agent`` is declared by the library module here (not
-        ``AgentRequest``), so -- as in
-        ``test_scoped_agent_value_rejected_as_ask_request_agent_argument``
-        above -- the value's own (differently-scoped) ``Agent`` is an
-        ordinary static type mismatch against ``AgentRequest``'s canonical
-        field type."""
-        (tmp_path / "lib.agl").write_text(
-            f"scope Lib\nbuiltin enum Agent\n{_AGENT_VARIANTS}end Lib\n"
-        )
-        s = repl_session_with_root(tmp_path)
-        declare = s.eval_entry("import lib")
-        assert declare.ok, declare.diagnostics
-
-        g = s.eval_entry('let g = lib::Lib::Agent::AgentCommand("echo")')
-        assert g.ok, g.diagnostics
-
-        result = s.eval_entry('let q = ask-request("hi", agent = g)')
-        assert not result.ok
-        assert any("Lib::Agent" in d.message for d in result.diagnostics)
-
-    def test_scoped_agent_receiver_rejected_as_ask_request_receiver(self) -> None:
-        """The receiver of ``x.ask-request(...)`` IS the agent the host stores
-        in ``AgentRequest.agent``, so it is held to the same identity
-        requirement as the ``agent`` named argument. Reaching evaluation with
-        a differently-scoped ``Agent`` receiver instead mints a request whose
-        ``agent`` field value disagrees with its static type, which an
-        exhaustive ``case q.agent of`` then cannot dispatch."""
-        s = open_session()
-        declare = s.eval_entry(
-            f"scope A\nbuiltin\nenum Agent\n{_AGENT_VARIANTS}"
-            "builtin def Agent::ask-request[T]{Decodable[T]}(\n"
-            "  self,\n"
-            f"{_ASK_REQUEST_OPTIONS}"
-            ") -> AgentRequest\n"
-            "end A\n"
-        )
-        assert declare.ok, declare.diagnostics
-
-        g = s.eval_entry('let g: A::Agent = A::Agent::AgentCommand("echo")')
-        assert g.ok, g.diagnostics
-
-        result = s.eval_entry('let q = g.ask-request("hi")')
-        assert not result.ok
-        assert any("A::Agent" in d.message for d in result.diagnostics)
 
     def test_canonical_agent_receiver_still_builds_a_request(self) -> None:
         """Regression: the ordinary receiver form still works and still mints
@@ -4923,7 +3527,7 @@ class TestHostRaisedExceptionContractIdentity:
 
 class TestRedefinition:
     def test_let_redefined_with_new_type_shadows(self) -> None:
-        s = open_session()
+        s = open_session(default_stdlib=False)
         s.eval_entry("let x = 1")
         r = s.eval_entry('let x = "hello"')
         assert r.ok
@@ -4934,7 +3538,7 @@ class TestRedefinition:
         assert isinstance(typ, TextType)
 
     def test_record_redefinition_shadows(self) -> None:
-        s = open_session()
+        s = open_session(default_stdlib=False)
         s.eval_entry("record R\n  a: int")
         r = s.eval_entry("record R\n  b: text")
         assert r.ok
@@ -4970,186 +3574,124 @@ enum Agent
         assert isinstance(fresh.value_type, RecordType)
         assert fresh.value_type.name == "AgentCommand"
 
-    def test_referenced_enum_keeps_its_original_record_member_after_record_supersession(
-        self,
-    ) -> None:
+    def test_a_superseded_type_keeps_its_values_but_not_its_spellings(self, tmp_path: Path) -> None:
         """A retained enum selects its member by handle, not its record's current name.
 
-        A bare pattern or ``is`` test selects only a visible constructor, which
-        the superseding record now is.
+        A bare pattern or ``is`` test selects only a visible constructor, so it
+        names no superseded member, and a reused spelling never bridges the old
+        and the new identity. Only an alias declared before the redeclaration
+        still spells a superseded type.
         """
-        session = open_session()
-        assert session.eval_entry("record R\n  old: int").ok
-        assert session.eval_entry("type OldR = R").ok
-        assert session.eval_entry("enum E = ::R").ok
-        assert session.eval_entry("let old: E = R(old = 1)").ok
-        assert session.eval_entry("record R\n  fresh: text").ok
-
-        matched = session.eval_entry("case old of\n  | R(old) => old")
-        tested = session.eval_entry("old is R")
-        narrowed = session.eval_entry("(old as OldR).old")
-        not_a_member = session.eval_entry('let fresh: E = R(fresh = "new")')
-
-        assert not matched.ok
-        assert not tested.ok
-        assert narrowed.ok, narrowed.diagnostics
-        assert narrowed.value == IntValue(1)
-        assert not not_a_member.ok
-
-    def test_referenced_enum_does_not_match_a_redeclared_record_member(self) -> None:
-        session = open_session()
-        assert session.eval_entry("record R\n  old: int").ok
-        assert session.eval_entry("enum E = ::R").ok
-        assert session.eval_entry("record R\n  fresh: text").ok
-        assert session.eval_entry("enum F = ::R").ok
-        assert session.eval_entry('let fresh = R(fresh = "new")').ok
-
-        matched = session.eval_entry("case fresh of | E::R(fresh) => fresh")
-
-        assert not matched.ok
+        tint = "enum A\n  | Red\n  | Green\n  | Tint(level: int)"
+        assert_histories(
+            tmp_path,
+            {
+                "a record an enum references": History(
+                    (
+                        "record R\n  before: int",
+                        "type OldR = R",
+                        "enum E = ::R",
+                        "let old: E = R(before = 1)",
+                        "record R\n  fresh: text",
+                        "enum F = ::R",
+                    ),
+                    {
+                        "case old of\n  | R(before) => before": AglTypeError,
+                        "old is R": AglTypeError,
+                        "(old as OldR).before": IntValue(1),
+                        'let fresh: E = R(fresh = "new")\nfresh': AglTypeError,
+                        'case R(fresh = "new") of | E::R(fresh) => fresh': ReferencedMemberError,
+                    },
+                ),
+                "an enum and its member": History(
+                    (
+                        "enum E\n  | A(before: int)",
+                        "type OldA = E::A",
+                        "let old: E = A(before = 1)",
+                        "enum E\n  | B(fresh: text)",
+                        'let new: E = B(fresh = "later")',
+                    ),
+                    {
+                        "case old of\n  | A(before) => before": NoVisibleConstructorError,
+                        "old is A": NoVisibleConstructorError,
+                        "(old as OldA).before": IntValue(1),
+                        "case new of\n  | B(fresh) => fresh": TextValue("later"),
+                        "new is B": BoolValue(True),
+                        "(new as E::B).fresh": TextValue("later"),
+                        "old as E::B": AglTypeError,
+                    },
+                ),
+                "an enum and a member of the same spelling": History(
+                    (
+                        "enum E\n  | A(before: int)",
+                        "type OldE = E",
+                        "type OldA = E::A",
+                        "let old: OldE = E::A(before = 1)",
+                        "enum E\n  | A(fresh: text)",
+                        'let new: E = E::A(fresh = "later")',
+                    ),
+                    {
+                        "old as E::A": AglTypeError,
+                        "new as OldA": AglTypeError,
+                        "let current: E = old\ncurrent": AglTypeError,
+                        "let previous: OldE = new\nprevious": AglTypeError,
+                        "case old of\n  | E::A(fresh) => fresh": EnumOwnerMismatchError,
+                        "case new of\n  | OldA(before) => before": AglTypeError,
+                    },
+                ),
+                "members an alias spells": History(
+                    (
+                        tint,
+                        "type OldTint = A::Tint\ntype OldA = A",
+                        "let old: A = A::Green\nlet tinted: A = A::Tint(level = 3)",
+                        "enum A\n  | Red\n  | Blue",
+                    ),
+                    {
+                        **dict.fromkeys(
+                            (
+                                "old is Green",
+                                "case old of\n  | Green => 1\n  | _ => 2",
+                                "case old of\n  | Green() => 1\n  | _ => 2",
+                                "tinted is Tint",
+                                "case tinted of\n  | Tint() => 1\n  | _ => 2",
+                                "case tinted of\n  | Tint(level) => level\n  | _ => 0",
+                            ),
+                            NoVisibleConstructorError,
+                        ),
+                        "case tinted of\n  | OldTint(level) => level\n  | _ => 0": IntValue(3),
+                        "case tinted of\n  | OldA::Tint(level) => level\n  | _ => 0": IntValue(3),
+                        "tinted is OldA::Tint": BoolValue(True),
+                        "tinted is OldTint": BoolValue(True),
+                        "case tinted of\n  | _ => 1": IntValue(1),
+                        "(tinted as OldTint).level": IntValue(3),
+                    },
+                ),
+            },
+        )
 
     def test_referenced_generic_member_preserves_its_applied_field_for_json_casts(self) -> None:
         """A referenced member applies the enum's arguments to its own fields."""
-        session = open_session()
-        assert session.eval_entry("record Box[A]\n  value: A").ok
-        assert session.eval_entry("enum Result[T] = ::Box[T]").ok
-        assert session.eval_entry("let box = Box(value = 1)").ok
-        assert session.eval_entry("let result: Result[int] = box").ok
+        session = open_session(default_stdlib=False)
+        eval_ok(session, "record Box[A]\n  value: A")
+        eval_ok(session, "enum Result[T] = ::Box[T]")
+        eval_ok(session, "let result: Result[int] = Box(value = 1)")
 
-        encoded = session.eval_entry("let wire = result as json")
-        decoded = session.eval_entry("wire as Result[int]")
+        decoded = eval_ok(session, "(result as json) as Result[int]")
 
-        assert encoded.ok, encoded.diagnostics
-        assert decoded.ok, decoded.diagnostics
         assert isinstance(decoded.value, RecordValue)
         assert decoded.value.fields == {"value": IntValue(1)}
 
-    def test_enum_supersession_remints_inline_members_without_invalidating_old_ones(self) -> None:
-        """Old and new enum-member handles remain independently castable.
+    def test_superseded_enum_member_values_keep_their_rendering(self) -> None:
+        session = open_session(default_stdlib=False)
+        eval_ok(
+            session, "enum A\n  | Red\n  | Tint(level: int)\nlet tinted: A = A::Tint(level = 3)"
+        )
+        eval_ok(session, "enum A\n  | Red\n  | Blue")
 
-        A bare pattern or ``is`` test selects only a visible constructor, so it
-        names no superseded member.
-        """
-        session = open_session()
-        assert session.eval_entry("enum E\n  | A(old: int)").ok
-        assert session.eval_entry("type OldA = E::A").ok
-        assert session.eval_entry("let old: E = A(old = 1)").ok
-        assert session.eval_entry("enum E\n  | B(fresh: text)").ok
-        assert session.eval_entry('let new: E = B(fresh = "new")').ok
-
-        old_case = session.eval_entry("case old of\n  | A(old) => old")
-        old_is = session.eval_entry("old is A")
-        old_cast = session.eval_entry("(old as OldA).old")
-        new_case = session.eval_entry("case new of\n  | B(fresh) => fresh")
-        new_is = session.eval_entry("new is B")
-        new_cast = session.eval_entry("(new as E::B).fresh")
-        current_member_on_old_value = session.eval_entry("old as E::B")
-
-        assert not old_case.ok
-        assert not old_is.ok
-        assert old_cast.ok, old_cast.diagnostics
-        assert old_cast.value == IntValue(1)
-        assert new_case.ok, new_case.diagnostics
-        assert new_case.value == TextValue("new")
-        assert new_is.ok, new_is.diagnostics
-        assert new_is.value == BoolValue(True)
-        assert new_cast.ok, new_cast.diagnostics
-        assert new_cast.value == TextValue("new")
-        assert not current_member_on_old_value.ok
-
-    @pytest.mark.parametrize(
-        "use",
-        (
-            "old is Green",
-            "case old of\n  | Green => 1\n  | _ => 2",
-            "case old of\n  | Green() => 1\n  | _ => 2",
-            "tinted is Tint",
-            "case tinted of\n  | Tint() => 1\n  | _ => 2",
-            "case tinted of\n  | Tint(level) => level\n  | _ => 0",
-        ),
-    )
-    def test_superseded_enum_member_is_no_visible_bare_constructor(self, use: str) -> None:
-        """Bare patterns and ``is`` tests select only visible constructors."""
-        session = open_session()
-        assert session.eval_entry("enum A\n  | Red\n  | Green\n  | Tint(level: int)").ok
-        assert session.eval_entry("type OldTint = A::Tint").ok
-        assert session.eval_entry("let old: A = A::Green").ok
-        assert session.eval_entry("let tinted: A = A::Tint(level = 3)").ok
-        assert session.eval_entry("enum A\n  | Red\n  | Blue").ok
-
-        assert not session.eval_entry(use).ok
-
-    def test_superseded_enum_member_values_survive_without_bare_spellings(self) -> None:
-        """A superseded member's value still matches ``_``, casts, and renders."""
-        from agnette.agl.repl.render import render_entry_result
-
-        session = open_session()
-        assert session.eval_entry("enum A\n  | Red\n  | Tint(level: int)").ok
-        assert session.eval_entry("type OldTint = A::Tint").ok
-        assert session.eval_entry("let tinted: A = A::Tint(level = 3)").ok
-        assert session.eval_entry("enum A\n  | Red\n  | Blue").ok
-
-        wildcard = session.eval_entry("case tinted of\n  | _ => 1")
-        field = session.eval_entry("(tinted as OldTint).level")
-        echoed = session.eval_entry("tinted")
-
-        assert wildcard.value == IntValue(1), wildcard.diagnostics
-        assert field.value == IntValue(3), field.diagnostics
-        assert echoed.ok, echoed.diagnostics
-        assert render_entry_result(echoed, echo=True) == "A::Tint(\n  level = 3\n)"
-
-    @pytest.mark.parametrize(
-        ("use", "expected"),
-        (
-            ("case tinted of\n  | OldTint(level) => level\n  | _ => 0", IntValue(3)),
-            ("tinted is OldA::Tint", BoolValue(True)),
-            ("case tinted of\n  | OldA::Tint(level) => level\n  | _ => 0", IntValue(3)),
-            ("tinted is OldTint", BoolValue(True)),
-        ),
-    )
-    def test_superseded_enum_member_is_spelled_through_an_earlier_alias(
-        self, use: str, expected: Value
-    ) -> None:
-        """Only an alias declared before the redeclaration still spells a superseded member."""
-        session = open_session()
-        assert session.eval_entry("enum A\n  | Red\n  | Tint(level: int)").ok
-        assert session.eval_entry("type OldTint = A::Tint").ok
-        assert session.eval_entry("type OldA = A").ok
-        assert session.eval_entry("let tinted: A = A::Tint(level = 3)").ok
-        assert session.eval_entry("enum A\n  | Red\n  | Blue").ok
-
-        result = session.eval_entry(use)
-
-        assert result.value == expected, result.diagnostics
-
-    def test_same_spelling_enum_member_supersession_keeps_old_and_new_identities_incompatible(
-        self,
-    ) -> None:
-        """A reused enum/member spelling never bridges its old and new identities."""
-        session = open_session()
-        assert session.eval_entry("enum E\n  | A(old: int)").ok
-        assert session.eval_entry("type OldE = E").ok
-        assert session.eval_entry("type OldA = E::A").ok
-        assert session.eval_entry("let old: OldE = E::A(old = 1)").ok
-        assert session.eval_entry("enum E\n  | A(fresh: text)").ok
-        assert session.eval_entry('let new: E = E::A(fresh = "new")').ok
-
-        old_to_new_cast = session.eval_entry("old as E::A")
-        new_to_old_cast = session.eval_entry("new as OldA")
-        old_to_new_assignment = session.eval_entry("let current: E = old")
-        new_to_old_assignment = session.eval_entry("let previous: OldE = new")
-        old_case_against_new_member = session.eval_entry("case old of\n  | E::A(fresh) => fresh")
-        new_case_against_old_member = session.eval_entry("case new of\n  | OldA(old) => old")
-
-        assert not old_to_new_cast.ok
-        assert not new_to_old_cast.ok
-        assert not old_to_new_assignment.ok
-        assert not new_to_old_assignment.ok
-        assert not old_case_against_new_member.ok
-        assert not new_case_against_old_member.ok
+        assert loop_output(session, "tinted") == ["A::Tint(\n  level = 3\n)"]
 
     def test_record_redefinition_clears_generic_metadata(self) -> None:
-        s = open_session()
+        s = open_session(default_stdlib=False)
         first = s.eval_entry("record Box[T]\n  x: T")
         assert first.ok
         second = s.eval_entry("record Box\n  x: int")
@@ -5170,7 +3712,7 @@ enum Agent
         value of the superseded generic declaration is a type error, because
         the two declarations are unrelated types.
         """
-        s = open_session()
+        s = open_session(default_stdlib=False)
         assert s.eval_entry("record Box[T]\n  x: T").ok
         assert s.eval_entry("let old = Box(x = 1)").ok
         assert s.eval_entry("record Box\n  x: int").ok
@@ -5185,260 +3727,225 @@ enum Agent
         assert result.value.fields == {"x": IntValue(1)}
         assert not cross.ok
 
-    @pytest.mark.parametrize(
-        "redeclaration",
-        ["record Box[T]\n  w: T\n  z: int", "record Box\n  q: int"],
-        ids=["generic", "non-generic"],
-    )
-    def test_generic_alias_constructs_the_record_it_named_after_a_redeclaration(
-        self, redeclaration: str
+    def test_an_alias_keeps_the_type_it_named_after_a_redeclaration(self, tmp_path: Path) -> None:
+        generic = ("record Box[T]\n  v: T", "let old = Box(v = 1)", "type B[T] = Box[T]")
+        source = "enum Source[T]\n  | Member(value: T)\n  | Nil"
+        assert_histories(
+            tmp_path,
+            {
+                **{
+                    f"a generic record, by {redeclaration}": History(
+                        (*generic, redeclaration),
+                        {
+                            "B(v = 1) == old": BoolValue(True),
+                            "let f = B::[int]\nf(1) == old": BoolValue(True),
+                        },
+                    )
+                    for redeclaration in (
+                        "record Box[T]\n  w: T\n  z: int",
+                        "record Box[T]\n  w: text",
+                        "record Box\n  q: int",
+                    )
+                },
+                "a record": History(
+                    (
+                        "record Point\n  x: int",
+                        "let old = Point(x = 1)",
+                        "type P = Point",
+                        "record Point\n  y: int",
+                    ),
+                    {
+                        "P::P(x = 1) == old": BoolValue(True),
+                        "P::Point(x = 1) == old": BoolValue(True),
+                        "let make = P::P\nmake(1) == old": BoolValue(True),
+                        "case old of | P::P(x) => x": IntValue(1),
+                        "P::P(y = 1)": AglTypeError,
+                        "P::Point(y = 1)": AglTypeError,
+                    },
+                ),
+                "an enum's member, applied": History(
+                    (
+                        source,
+                        "type Alias[T] = Source[T]",
+                        "let old = Source::Member(value = 1)",
+                        "enum Source[T]\n  | Member(flag: bool)",
+                        "record Holder\n  member: Alias[int]::Member",
+                    ),
+                    {
+                        "let kept: Alias[int]::Member = old\nkept.value": IntValue(1),
+                        "Holder(member = old).member.value": IntValue(1),
+                    },
+                ),
+                "an enum's members": History(
+                    (source, "type C = Source[int]", "enum Source[T]\n  | Other(w: T)"),
+                    {
+                        "C::Member(value = 1).value": IntValue(1),
+                        "let kept: C = C::Member(value = 2)\n"
+                        "case kept of | C::Member(value) => value | C::Nil => 0": IntValue(2),
+                        "let make = C::Member\nmake(3).value": IntValue(3),
+                        "let kept: C = C::Member(value = 4)\nkept is C::Member": BoolValue(True),
+                        "let kept: C = C::Nil\nkept is C::Member": BoolValue(False),
+                        "C::Other(w = 1)": UnknownMemberError,
+                        'C::Member(value = "s")': AglTypeError,
+                        "let other: Source[int] = Source::Other(w = 1)\n"
+                        "other is C::Member": EnumOwnerMismatchError,
+                    },
+                ),
+            },
+        )
+
+    def test_a_record_and_its_alias_qualify_its_constructor(self, tmp_path: Path) -> None:
+        assert_histories(
+            tmp_path,
+            {
+                "at the root": History(
+                    ("record Point\n  x: int", "type P = Point"),
+                    {
+                        "Point::Point(x = 1).x": IntValue(1),
+                        "P::P(x = 1).x": IntValue(1),
+                        "P::Point(x = 1).x": IntValue(1),
+                        "case Point(x = 1) of | Point::Point(x) => x": IntValue(1),
+                        "case Point(x = 1) of | P::P(x) => x": IntValue(1),
+                        "Point::Foo(x = 1)": UnknownMemberError,
+                        "P::Foo(x = 1)": UnknownMemberError,
+                        "case Point(x = 1) of | P::Foo(x) => x": UnknownMemberError,
+                    },
+                ),
+                "in a scope, beside a root record of its name": History(
+                    ("record Q\n  x: int", "scope s\n  record Q\n    z: int\n  type A = Q\nend s"),
+                    {
+                        "s::A::A(z = 1).z": IntValue(1),
+                        "s::A::Q(z = 1).z": IntValue(1),
+                        "case s::Q(z = 1) of | s::A::A(z) => z": IntValue(1),
+                    },
+                ),
+            },
+        )
+
+    def test_retained_enum_alias_selects_its_members(self, tmp_path: Path) -> None:
+        assert_histories(
+            tmp_path,
+            {
+                "": History(
+                    (
+                        "enum Slot[T]\n  | Filled(value: T)\n  | Empty",
+                        "type Count = Slot[int]\ntype Holder[T] = Slot[T]\n"
+                        "type Rows[A] = Slot[array[A]]",
+                    ),
+                    {
+                        "Count::Filled(value = 1).value": IntValue(1),
+                        "let kept: Count::Filled = Slot::Filled(value = 2)\nkept.value": IntValue(
+                            2
+                        ),
+                        "Holder::Filled(value = 3).value": IntValue(3),
+                        "Holder[int]::Filled(value = 4).value": IntValue(4),
+                        "let slot: Count = Count::Empty\n"
+                        "case slot of | Count::Filled(value) => value | Count::Empty => 5": (
+                            IntValue(5)
+                        ),
+                        "let slot: Count = Count::Filled(value = 6)\n"
+                        "slot is Count::Filled": BoolValue(True),
+                        "Rows::Filled(value = [7]).value.size()": IntValue(1),
+                        "let slot: Slot[array[int]] = Slot::Filled(value = [8, 9])\n"
+                        "case slot of | Rows::Filled(value) => value.size() | Rows::Empty => 0": (
+                            IntValue(2)
+                        ),
+                        'Count::Filled(value = "x")': AglTypeError,
+                        "let held: Holder::Filled = Slot::Filled(value = 1)\nheld": AglTypeError,
+                        'let slot: Slot[text] = Slot::Filled(value = "t")\n'
+                        "slot is Count::Filled": AglTypeError,
+                        "Rows::Filled(value = 1)": AglTypeError,
+                        "let slot: Slot[int] = Slot::Filled(value = 1)\n"
+                        "case slot of | Rows::Filled(value) => 1 | _ => 0": AglTypeError,
+                        "let wrap: (int) -> Slot[int] = Rows::Filled\nwrap": AglTypeError,
+                    },
+                )
+            },
+            library=True,
+        )
+
+    def test_a_referenced_member_is_not_spelled_through_the_enum(self, tmp_path: Path) -> None:
+        def referenced(member: str, subject: str) -> dict[str, Outcome]:
+            return dict.fromkeys(
+                (
+                    f"{member}(id = 3)",
+                    f"case {subject} of | {member}(id) => id | _ => 0",
+                    f"{subject} is {member}",
+                    f"fn(t: {member}) => t.id",
+                ),
+                ReferencedMemberError,
+            )
+
+        assert_histories(
+            tmp_path,
+            {
+                "through an alias": History(
+                    (
+                        "record Saved\n  id: int\nenum Status = ::Saved | Fresh(n: int)",
+                        "type A = Status\nlet status: Status = Saved(id = 1)",
+                    ),
+                    {
+                        "A::Fresh(n = 2).n": IntValue(2),
+                        **referenced("A::Saved", "status"),
+                        "status as A::Saved": ReferencedMemberError,
+                    },
+                ),
+                "of a retained record": History(
+                    ("record Top\n  id: int", "enum N = ::Top | Own2\nlet w: N = Top(id = 1)"),
+                    {
+                        **referenced("N::Top", "w"),
+                        "::Top(id = 3).id": IntValue(3),
+                        "w is ::Top": BoolValue(True),
+                        "case w of | ::Top(id) => id | _ => 0": IntValue(1),
+                    },
+                ),
+                "of a retained alias": History(
+                    (
+                        "record Top\n  id: int\ntype Alias = Top",
+                        "enum N = ::Alias | Own2\nlet w: N = Top(id = 1)",
+                    ),
+                    {**referenced("N::Top", "w"), **referenced("N::Alias", "w")},
+                ),
+            },
+        )
+
+    def test_the_current_module_qualifies_only_its_own_visible_constructors(
+        self, tmp_path: Path
     ) -> None:
-        s = open_session()
-        assert s.eval_entry("record Box[T]\n  v: T").ok
-        old = s.eval_entry("Box(v = 0)")
-        assert s.eval_entry("type B[T] = Box[T]").ok
-        assert s.eval_entry(redeclaration).ok
+        def positions(member: str, subject: str) -> tuple[str, ...]:
+            value, pattern, test, _type = _positions(member, subject)
+            return value, pattern, test
 
-        built = s.eval_entry("B(v = 1)")
-
-        assert built.ok, built.diagnostics
-        assert isinstance(old.value, RecordValue)
-        assert isinstance(built.value, RecordValue)
-        assert built.value.nominal == old.value.nominal
-        assert built.value.fields == {"v": IntValue(1)}
-
-    def test_applied_generic_alias_constructor_keeps_the_record_it_named(self) -> None:
-        s = open_session()
-        assert s.eval_entry("record Box[T]\n  v: T").ok
-        old = s.eval_entry("Box(v = 0)")
-        assert s.eval_entry("type B[T] = Box[T]").ok
-        assert s.eval_entry("record Box[T]\n  w: text").ok
-
-        constructor = s.eval_entry("let f = B::[int]")
-        built = s.eval_entry("f(1)")
-
-        assert constructor.ok, constructor.diagnostics
-        assert constructor.value_type == FunctionType(params=(IntType(),), result=old.value_type)
-        assert built.ok, built.diagnostics
-        assert isinstance(old.value, RecordValue)
-        assert isinstance(built.value, RecordValue)
-        assert built.value.nominal == old.value.nominal
-        assert built.value.fields == {"v": IntValue(1)}
-
-    @pytest.mark.parametrize(
-        "use",
-        [
-            "let kept: Alias[int]::Member = old",
-            "record Holder\n  member: Alias[int]::Member\nHolder(member = old)",
-        ],
-        ids=["annotation", "field"],
-    )
-    def test_owner_applied_alias_member_keeps_the_enum_it_named(self, use: str) -> None:
-        s = open_session()
-        assert s.eval_entry("enum Source[T]\n  | Member(value: T)").ok
-        assert s.eval_entry("type Alias[T] = Source[T]").ok
-        assert s.eval_entry("let old = Source::Member(value = 1)").ok
-        assert s.eval_entry("enum Source[T]\n  | Member(flag: bool)").ok
-
-        result = s.eval_entry(use)
-
-        assert result.ok, result.diagnostics
-
-    @staticmethod
-    def _session_with_retained_enum_aliases() -> ReplSession:
-        s = open_session()
-        assert s.eval_entry("enum Slot[T]\n  | Filled(value: T)\n  | Empty").ok
-        assert s.eval_entry("type Count = Slot[int]").ok
-        assert s.eval_entry("type Holder[T] = Slot[T]").ok
-        assert s.eval_entry("type Rows[A] = Slot[array[A]]").ok
-        return s
-
-    @pytest.mark.parametrize(
-        ("entry", "expected"),
-        [
-            ("Count::Filled(value = 1).value", IntValue(1)),
-            ("let kept: Count::Filled = Slot::Filled(value = 2)\nkept.value", IntValue(2)),
-            ("Holder::Filled(value = 3).value", IntValue(3)),
-            ("Holder[int]::Filled(value = 4).value", IntValue(4)),
-            (
-                "let slot: Count = Count::Empty\n"
-                "case slot of | Count::Filled(value) => value | Count::Empty => 5",
-                IntValue(5),
-            ),
-            ("let slot: Count = Count::Filled(value = 6)\nslot is Count::Filled", BoolValue(True)),
-            ("Rows::Filled(value = [7]).value.size()", IntValue(1)),
-            (
-                "let slot: Slot[array[int]] = Slot::Filled(value = [8, 9])\n"
-                "case slot of | Rows::Filled(value) => value.size() | Rows::Empty => 0",
-                IntValue(2),
-            ),
-        ],
-    )
-    def test_retained_enum_alias_selects_its_members(self, entry: str, expected: object) -> None:
-        s = self._session_with_retained_enum_aliases()
-
-        result = s.eval_entry(entry)
-
-        assert result.ok, result.diagnostics
-        assert result.value == expected
-
-    @pytest.mark.parametrize(
-        "entry",
-        [
-            'Count::Filled(value = "x")',
-            "let held: Holder::Filled = Slot::Filled(value = 1)",
-            'let slot: Slot[text] = Slot::Filled(value = "t")\nslot is Count::Filled',
-            "Rows::Filled(value = 1)",
-            "let slot: Slot[int] = Slot::Filled(value = 1)\n"
-            "case slot of | Rows::Filled(value) => 1 | _ => 0",
-            "let wrap: (int) -> Slot[int] = Rows::Filled",
-        ],
-        ids=[
-            "argument",
-            "unapplied-generic-alias",
-            "is-test",
-            "parameterized-alias-argument",
-            "parameterized-alias-pattern",
-            "parameterized-alias-value",
-        ],
-    )
-    def test_retained_enum_alias_member_keeps_the_alias_type_arguments(self, entry: str) -> None:
-        s = self._session_with_retained_enum_aliases()
-
-        assert not s.eval_entry(entry).ok
-
-    @pytest.mark.parametrize(
-        "entry",
-        [
-            "A::Saved(id = 1)",
-            "case status of | A::Saved(id) => id | _ => 0",
-            "status is A::Saved",
-            "status as A::Saved",
-        ],
-        ids=["value", "pattern", "is-test", "type"],
-    )
-    def test_retained_enum_alias_selects_only_inline_members(self, entry: str) -> None:
-        s = open_session()
-        assert s.eval_entry("record Saved\n  id: int\nenum Status = ::Saved | Fresh(n: int)").ok
-        assert s.eval_entry("type A = Status\nlet status: Status = Saved(id = 1)").ok
-        assert s.eval_entry("A::Fresh(n = 2).n").value == IntValue(2)
-
-        with pytest.raises(ReferencedMemberError) as raised:
-            s.type_of(entry)
-
-        assert raised.value.member == "Saved"
-        assert not s.eval_entry(entry).ok
-
-    @pytest.mark.parametrize(
-        "entry",
-        [
-            "N::Top(id = 3)",
-            "case w of | N::Top(id) => id | _ => 0",
-            "w is N::Top",
-            "fn(t: N::Top) => t.id",
-        ],
-        ids=["value", "pattern", "is-test", "type"],
-    )
-    def test_retained_enum_referencing_a_retained_record_rejects_its_owner_spelling(
-        self, entry: str
-    ) -> None:
-        s = open_session()
-        assert s.eval_entry("record Top\n  id: int").ok
-        assert s.eval_entry("enum N = ::Top | Own2\nlet w: N = Top(id = 1)").ok
-
-        with pytest.raises(ReferencedMemberError) as raised:
-            s.type_of(entry)
-
-        assert raised.value.member == "Top"
-        assert not s.eval_entry("let t: N::Top = Top(id = 3)").ok
-
-    @pytest.mark.parametrize(
-        ("entry", "member"),
-        [
-            ("N::Top(id = 3)", "Top"),
-            ("N::Alias(id = 3)", "Alias"),
-            ("case w of | N::Top(id) => id | _ => 0", "Top"),
-            ("w is N::Alias", "Alias"),
-            ("fn(t: N::Top) => t.id", "Top"),
-            ("fn(t: N::Alias) => t.id", "Alias"),
-        ],
-    )
-    def test_retained_enum_referencing_a_retained_alias_rejects_both_spellings(
-        self, entry: str, member: str
-    ) -> None:
-        s = open_session()
-        assert s.eval_entry("record Top\n  id: int\ntype Alias = Top").ok
-        assert s.eval_entry("enum N = ::Alias | Own2\nlet w: N = Top(id = 1)").ok
-
-        with pytest.raises(ReferencedMemberError) as raised:
-            s.type_of(entry)
-
-        assert raised.value.member == member
-
-    @pytest.mark.parametrize(
-        "entry",
-        ["::Top(id = 3).id", "w is ::Top", "case w of | ::Top(id) => id | _ => 0"],
-        ids=["value", "is-test", "pattern"],
-    )
-    def test_current_module_qualifier_names_a_retained_referenced_record(self, entry: str) -> None:
-        s = open_session()
-        assert s.eval_entry("record Top\n  id: int").ok
-        assert s.eval_entry("enum N = ::Top | Own2\nlet w: N = Top(id = 1)").ok
-
-        assert s.eval_entry(entry).ok
-
-    @pytest.mark.parametrize(
-        "entry",
-        ["::Red", "a is ::Red", "case a of | ::Red => 1 | _ => 0"],
-        ids=["value", "is-test", "pattern"],
-    )
-    def test_current_module_member_ambiguous_across_entries(self, entry: str) -> None:
-        s = open_session()
-        assert s.eval_entry("enum A = Red | Green").ok
-        assert s.eval_entry("enum B = Red | Blue\nlet a: A = A::Green").ok
-
-        with pytest.raises(AmbiguousConstructorError):
-            s.type_of(entry)
-
-    def test_current_module_member_follows_enum_supersession(self) -> None:
-        s = open_session()
-        assert s.eval_entry("enum A = Red | Green").ok
-        assert s.eval_entry("enum A = Red | Blue\nlet a: A = A::Blue").ok
-
-        assert s.eval_entry("a is ::Red").value == BoolValue(False)
-        assert s.eval_entry("case ::Red as A of | ::Red => 1 | _ => 0").value == IntValue(1)
-        with pytest.raises(AglScopeError):
-            s.type_of("::Green")
-
-    @pytest.mark.parametrize(
-        "entry",
-        ["::Pass", "verdict is ::Pass", "case verdict of | ::Pass => 1 | _ => 0"],
-        ids=["value", "is-test", "pattern"],
-    )
-    def test_current_module_member_referenced_by_a_retained_enum(self, entry: str) -> None:
-        s = open_session()
-        assert s.eval_entry(
-            "scope checks\n  enum Review = Pass | Fail(reason: text)\nend checks"
-        ).ok
-        assert s.eval_entry(
-            "enum Verdict = ::checks::Review::Pass | Maybe\nlet verdict: Verdict = Verdict::Maybe"
-        ).ok
-
-        with pytest.raises(ReferencedMemberError) as raised:
-            s.type_of(entry)
-
-        assert raised.value.member == "Pass"
-
-    @pytest.mark.parametrize("name", ["Col", "C", "I"])
-    def test_retained_type_name_is_not_a_value_in_a_later_entry(self, name: str) -> None:
-        """A type an earlier entry declared names no value, as in a program file."""
-        s = open_session()
-        assert s.eval_entry("enum Col\n  | Red\n  | Paint(n: int)").ok
-        assert s.eval_entry("type C = Col\ntype I = int").ok
-
-        with pytest.raises(AglTypeError):
-            s.type_of(f"print({name})")
-        assert not s.eval_entry(f"print({name})").ok
+        assert_histories(
+            tmp_path,
+            {
+                "ambiguous across entries": History(
+                    ("enum A = Red | Green", "enum B = Red | Blue\nlet a: A = A::Green"),
+                    dict.fromkeys(positions("::Red", "a"), AmbiguousConstructorError),
+                ),
+                "superseded": History(
+                    ("enum A = Red | Green", "enum A = Red | Blue\nlet a: A = A::Blue"),
+                    {
+                        "a is ::Red": BoolValue(False),
+                        "case ::Red as A of | ::Red => 1 | _ => 0": IntValue(1),
+                        "::Green": UnknownMemberError,
+                    },
+                ),
+                "referenced from a scope": History(
+                    (
+                        "scope checks\n  enum Review = Pass | Fail(reason: text)\nend checks",
+                        "enum Verdict = ::checks::Review::Pass | Maybe\n"
+                        "let verdict: Verdict = Verdict::Maybe",
+                    ),
+                    dict.fromkeys(positions("::Pass", "verdict"), ReferencedMemberError),
+                ),
+                "a type is no value": History(
+                    ("enum Col\n  | Red\n  | Paint(n: int)", "type C = Col\ntype I = int"),
+                    dict.fromkeys(("print(Col)", "print(C)", "print(I)"), AglTypeError),
+                ),
+            },
+            library=True,
+        )
 
     @pytest.mark.parametrize(
         "entries",
@@ -5453,7 +3960,7 @@ enum Agent
         ids=["across-entries", "one-entry"],
     )
     def test_alias_of_a_used_enum_selects_its_members(self, entries: tuple[str, ...]) -> None:
-        s = open_session()
+        s = open_session(default_stdlib=False)
         for entry in entries:
             assert s.eval_entry(entry).ok
 
@@ -5466,22 +3973,11 @@ enum Agent
         assert result.ok, result.diagnostics
         assert result.value == IntValue(3)
 
-    @pytest.mark.parametrize(
-        ("value", "expected"),
-        [
-            ("Ints::Filled(value = 2)", "2"),
-            ("I::Filled(value = 2)", "2"),
-            ("Nested::Filled(value = 2)", "2"),
-            ("Rows::Filled(value = [2])", "[2]"),
-        ],
-        ids=["used", "renamed", "nested-scope", "generic"],
-    )
-    def test_used_scope_alias_qualifies_a_constructor_value(
-        self, value: str, expected: str
-    ) -> None:
-        s = open_session()
-        assert s.eval_entry("enum Held[T]\n  | Filled(value: T)\n  | Empty").ok
-        assert s.eval_entry(
+    def test_used_scope_alias_qualifies_a_constructor_value(self) -> None:
+        s = open_session(default_stdlib=False)
+        eval_ok(s, "enum Held[T]\n  | Filled(value: T)\n  | Empty")
+        eval_ok(
+            s,
             "scope R\n"
             "  type Ints = Held[int]\n"
             "  type Rows[A] = Held[array[A]]\n"
@@ -5489,133 +3985,27 @@ enum Agent
             "  scope N\n"
             "    type Nested = Held[int]\n"
             "  end N\n"
-            "end R"
-        ).ok
+            "end R",
+        )
 
-        result = s.eval_entry(
+        result = eval_ok(
+            s,
             "scope M\n"
             "  use R::*\n"
             "  use R::{Ints as I}\n"
             "  use R::N::*\n"
-            f'  let made = "%{{({value}).value}}"\n'
+            "  let made = [\n"
+            "    Ints::Filled(value = 1).value,\n"
+            "    I::Filled(value = 2).value,\n"
+            "    Nested::Filled(value = 3).value,\n"
+            "    Rows::Filled(value = [4]).value[0],\n"
+            "  ]\n"
             "end M\n"
-            "M::made"
+            "\n"
+            "M::made",
         )
 
-        assert result.ok, result.diagnostics
-        assert result.value == TextValue(expected)
-
-    @pytest.mark.parametrize(
-        "entry",
-        [
-            "Point::Point(x = 1).x",
-            "P::P(x = 1).x",
-            "P::Point(x = 1).x",
-            "case Point(x = 1) of | Point::Point(x) => x",
-            "case Point(x = 1) of | P::P(x) => x",
-        ],
-    )
-    def test_retained_record_qualifies_its_own_constructor(self, entry: str) -> None:
-        s = open_session()
-        assert s.eval_entry("record Point\n  x: int").ok
-        assert s.eval_entry("type P = Point").ok
-
-        result = s.eval_entry(entry)
-
-        assert result.ok, result.diagnostics
-        assert result.value == IntValue(1)
-
-    @pytest.mark.parametrize(
-        "entry",
-        ["Point::Foo(x = 1)", "P::Foo(x = 1)", "case Point(x = 1) of | P::Foo(x) => x"],
-    )
-    def test_retained_record_rejects_a_foreign_member_name(self, entry: str) -> None:
-        s = open_session()
-        assert s.eval_entry("record Point\n  x: int").ok
-        assert s.eval_entry("type P = Point").ok
-
-        assert not s.eval_entry(entry).ok
-
-    @pytest.mark.parametrize(
-        "entry",
-        [
-            "P::P(x = 1)",
-            "P::Point(x = 1)",
-            "let make = P::P\nmake(1)",
-            "case P(x = 1) of | P::P(x) => P(x = x)",
-        ],
-    )
-    def test_record_alias_owner_keeps_its_target_after_a_redeclaration(self, entry: str) -> None:
-        s = open_session()
-        assert s.eval_entry("record Point\n  x: int").ok
-        old = s.eval_entry("Point(x = 1)")
-        assert s.eval_entry("type P = Point").ok
-        assert s.eval_entry("record Point\n  y: int").ok
-
-        result = s.eval_entry(entry)
-
-        assert result.ok, result.diagnostics
-        assert isinstance(old.value, RecordValue)
-        assert isinstance(result.value, RecordValue)
-        assert result.value.nominal == old.value.nominal
-        assert not s.eval_entry("P::P(y = 1)").ok
-        assert not s.eval_entry("P::Point(y = 1)").ok
-
-    @pytest.mark.parametrize(
-        ("entry", "expected"),
-        [
-            ("C::Mem(v = 1).v", IntValue(1)),
-            (
-                "let kept: C = C::Mem(v = 2)\ncase kept of | C::Mem(v) => v | C::Nil => 0",
-                IntValue(2),
-            ),
-            ("let make = C::Mem\nmake(3).v", IntValue(3)),
-            ("let kept: C = C::Mem(v = 4)\nkept is C::Mem", BoolValue(True)),
-            ("let kept: C = C::Nil\nkept is C::Mem", BoolValue(False)),
-        ],
-    )
-    def test_enum_alias_owner_keeps_its_target_after_a_redeclaration(
-        self, entry: str, expected: object
-    ) -> None:
-        s = open_session()
-        assert s.eval_entry("enum Src[T]\n  | Mem(v: T)\n  | Nil").ok
-        assert s.eval_entry("type C = Src[int]").ok
-        assert s.eval_entry("enum Src[T]\n  | Other(w: T)").ok
-
-        result = s.eval_entry(entry)
-
-        assert result.ok, result.diagnostics
-        assert result.value == expected
-
-    @pytest.mark.parametrize(
-        "entry",
-        [
-            "C::Other(w = 1)",
-            'C::Mem(v = "s")',
-            "let other: Src[int] = Src::Other(w = 1)\nother is C::Mem",
-        ],
-    )
-    def test_enum_alias_owner_rejects_the_redeclared_target_members(self, entry: str) -> None:
-        s = open_session()
-        assert s.eval_entry("enum Src[T]\n  | Mem(v: T)\n  | Nil").ok
-        assert s.eval_entry("type C = Src[int]").ok
-        assert s.eval_entry("enum Src[T]\n  | Other(w: T)").ok
-
-        assert not s.eval_entry(entry).ok
-
-    @pytest.mark.parametrize(
-        "entry",
-        ["s::A::A(z = 1).z", "s::A::Q(z = 1).z", "case s::Q(z = 1) of | s::A::A(z) => z"],
-    )
-    def test_retained_scope_region_alias_qualifies_its_target(self, entry: str) -> None:
-        s = open_session()
-        assert s.eval_entry("record Q\n  x: int").ok
-        assert s.eval_entry("scope s\n  record Q\n    z: int\n  type A = Q\nend s").ok
-
-        result = s.eval_entry(entry)
-
-        assert result.ok, result.diagnostics
-        assert result.value == IntValue(1)
+        assert result.value == ArrayValue([IntValue(n) for n in (1, 2, 3, 4)])
 
     def test_redeclaring_a_record_as_an_enum_reports_a_diagnostic_not_a_crash(self) -> None:
         """A record's construction spelling does not outlive its declaration.
@@ -5624,7 +4014,7 @@ enum Agent
         is reported as a diagnostic, exactly as for an enum declared in the
         same program, rather than building the superseded record.
         """
-        s = open_session()
+        s = open_session(default_stdlib=False)
         assert s.eval_entry("record R\n  a: int").ok
         assert s.eval_entry("enum R\n  | V(b: int)").ok
 
@@ -5639,7 +4029,7 @@ enum Agent
         assert fresh.ok, fresh.diagnostics
 
     def test_redeclaring_an_enum_as_a_record_drops_stale_variants(self) -> None:
-        session = open_session()
+        session = open_session(default_stdlib=False)
         assert session.eval_entry("enum Color | Red").ok
         assert session.eval_entry("record Color\n  value: int").ok
 
@@ -5649,23 +4039,53 @@ enum Agent
         assert not stale_use.ok
         assert fresh.ok, fresh.diagnostics
 
-    def test_redeclaring_an_enum_preserves_unrelated_retained_static_members(self) -> None:
-        session = open_session()
-        assert session.eval_entry("enum Color | Red").ok
-        assert session.eval_entry("def Color::code() -> int = 42").ok
+    def test_redeclaring_a_type_retires_what_only_its_old_members_held(
+        self, tmp_path: Path
+    ) -> None:
+        """A record replacing an enum retires the enum's members as another enum does.
 
-        redeclared = session.eval_entry("enum Color | Blue\nColor::code()")
-        retained = session.eval_entry("Color::code()")
-        obsolete = session.eval_entry("Color::Red")
-
-        assert redeclared.ok, redeclared.diagnostics
-        assert redeclared.value == IntValue(42)
-        assert retained.ok, retained.diagnostics
-        assert retained.value == IntValue(42)
-        assert not obsolete.ok
+        A redeclaration an entry never reached retires nothing.
+        """
+        nested = ("enum Color | Old", "record Color::Old::Meta\n  value: int")
+        meta = ("Color::Old::Meta(value = 1)", "fn(x: Color::Old::Meta) => 1")
+        assert_histories(
+            tmp_path,
+            {
+                "another member is kept": History(
+                    ("enum Color | Red", "def Color::code() -> int = 42", "enum Color | Blue"),
+                    {"Color::code()": IntValue(42), "Color::Red": UnknownMemberError},
+                ),
+                "a type beneath the member is gone": History(
+                    (*nested, "enum Color | New"),
+                    {"Color::New": ACCEPTED, **dict.fromkeys(meta, UnknownMemberError)},
+                ),
+                "and already gone in the entry": History(
+                    nested, {f"enum Color | New\n{use}": UnknownMemberError for use in meta}
+                ),
+                "a record replaces the enum": History(
+                    ("enum E\n  | A(v: int)\n  | B", "record E\n  x: int"),
+                    {"E::A": UnknownMemberError, "fn(a: E::A) => 1": UnknownMemberError},
+                ),
+                "a use exposes the new variants only": History(
+                    ("enum Color\n  | Red\n  | Green", "use Color::*", "enum Color\n  | Blue"),
+                    {"Red": AglScopeError, "Blue": ACCEPTED},
+                ),
+                "a failed entry keeps what it put in the member's place": History(
+                    (
+                        "enum Color | Old(x: int) | New",
+                        Fails("enum Color | New\ndef Color::Old() -> int = 5\nlet crash = [1][5]"),
+                    ),
+                    {"Color::Old()": IntValue(5)},
+                ),
+                "a failed entry never reached the redeclaration": History(
+                    (*nested, Fails("let stop: int = [1][5]\nenum Color | New")),
+                    dict.fromkeys(meta, ACCEPTED),
+                ),
+            },
+        )
 
     def test_redeclaring_a_type_preserves_nested_constructor_members(self) -> None:
-        session = open_session()
+        session = open_session(default_stdlib=False)
         assert session.eval_entry("enum Color | Old").ok
         assert session.eval_entry("record Color::Meta\n  value: int").ok
         assert session.eval_entry("use Color::*").ok
@@ -5678,27 +4098,8 @@ enum Agent
         assert nested.descriptors is not None
         assert nested.descriptors.nominals[nested.value.nominal].display_name == "Color::Meta"
 
-    @pytest.mark.parametrize("use", ["Color::Old::Meta(value = 1)", "fn(x: Color::Old::Meta) => 1"])
-    @pytest.mark.parametrize("same_entry", [True, False])
-    def test_redeclaring_an_enum_retires_a_type_nested_under_an_old_member(
-        self, use: str, same_entry: bool
-    ) -> None:
-        """Neither the entry redeclaring the enum nor a later one reaches the nested type."""
-        session = open_session()
-        assert session.eval_entry("enum Color | Old").ok
-        assert session.eval_entry("record Color::Old::Meta\n  value: int").ok
-
-        if same_entry:
-            retired = session.eval_entry(f"enum Color | New\n{use}")
-        else:
-            assert session.eval_entry("enum Color | New").ok
-            retired = session.eval_entry(use)
-            assert session.eval_entry("Color::New").ok
-
-        assert isinstance(retired.failure, UnknownMemberError)
-
     def test_a_type_under_a_member_its_entry_retires_takes_no_method(self) -> None:
-        session = open_session()
+        session = open_session(default_stdlib=False)
         assert session.eval_entry("enum Color | Old").ok
         assert session.eval_entry("record Color::Old::Meta\n  value: int").ok
 
@@ -5706,47 +4107,32 @@ enum Agent
 
         assert isinstance(rejected.failure, UnknownMemberError)
 
-    @pytest.mark.parametrize("replacement", ["enum Color | New", "record Color\n  z: int"])
-    @pytest.mark.parametrize(
-        ("declaration", "use"),
-        [
-            ("def Color::Old() -> int = 5", "Color::Old()"),
-            ("scope Color\n  let Old = 5\nend Color", "Color::Old"),
-            ("record Color::Old\n  y: int", "Color::Old(y = 5).y"),
-            ("enum Color::Old | P(y: int) | Q", "Color::Old::P(y = 5).y"),
-            ("def Color::Old::m() -> int = 5", "Color::Old::m()"),
-            ("type Color::Old = int", "let n: Color::Old = 5"),
-        ],
-        ids=["function", "binding", "record", "enum", "function-beneath", "alias"],
-    )
     def test_a_declaration_takes_the_path_of_a_member_its_entry_retires(
-        self, replacement: str, declaration: str, use: str
+        self, tmp_path: Path
     ) -> None:
         """What one entry declares at a dropped member's path stays for later entries."""
-        session = open_session()
-        assert session.eval_entry("enum Color | Old(x: int) | New").ok
-
-        replaced = session.eval_entry(f"{replacement}\n{declaration}")
-        used = session.eval_entry(use)
-
-        assert replaced.ok, replaced.diagnostics
-        assert used.ok, used.diagnostics
-        assert used.value == IntValue(5)
-
-    def test_a_partial_entry_keeps_what_it_declared_at_a_retired_members_path(self) -> None:
-        session = open_session()
-        assert session.eval_entry("enum Color | Old(x: int) | New").ok
-
-        failed = session.eval_entry(
-            "enum Color | New\ndef Color::Old() -> int = 5\nlet crash = [1][5]"
+        assert_histories(
+            tmp_path,
+            {
+                f"{replacement}; {declaration}": History(
+                    ("enum Color | Old(x: int) | New", f"{replacement}\n{declaration}"),
+                    {use: IntValue(5)},
+                )
+                for replacement in ("enum Color | New", "record Color\n  z: int")
+                for declaration, use in (
+                    ("def Color::Old() -> int = 5", "Color::Old()"),
+                    ("scope Color\n  let Old = 5\nend Color", "Color::Old"),
+                    ("record Color::Old\n  y: int", "Color::Old(y = 5).y"),
+                    ("enum Color::Old | P(y: int) | Q", "Color::Old::P(y = 5).y"),
+                    ("def Color::Old::m() -> int = 5", "Color::Old::m()"),
+                    ("type Color::Old = int", "let n: Color::Old = 5\nn"),
+                )
+            },
         )
-
-        assert not failed.ok
-        assert session.eval_entry("Color::Old()").value == IntValue(5)
 
     @pytest.mark.parametrize("same_entry", [True, False])
     def test_redeclaring_a_trait_retires_a_member_it_no_longer_has(self, same_entry: bool) -> None:
-        session = open_session()
+        session = open_session(default_stdlib=False)
         narrowed = "trait T[A]\n  def kept(self) -> int"
         assert session.eval_entry(f"{narrowed}\n  def dropped(self) -> int").ok
 
@@ -5761,7 +4147,7 @@ enum Agent
         assert failure_calling("T::kept") is None
 
     def test_a_binding_takes_the_name_of_an_earlier_entrys_alias(self) -> None:
-        session = open_session()
+        session = open_session(default_stdlib=False)
         assert session.eval_entry("type A = int").ok
 
         rebound = session.eval_entry("let A = 1")
@@ -5769,136 +4155,46 @@ enum Agent
         assert rebound.ok, rebound.diagnostics
         assert session.eval_entry("A").value == IntValue(1)
 
-    def test_a_runtime_failed_redeclaration_does_not_retire_an_unpromoted_members_scope(
-        self,
-    ) -> None:
-        """A partially-promoted entry retires only the member scopes of a type
-        path it actually replaced: when an enum redeclaration itself fails at
-        runtime and is never promoted, an earlier member's own nested type
-        must stay resolvable and constructible exactly as before."""
-        session = open_session()
-        assert session.eval_entry("enum Color | Old").ok
-        assert session.eval_entry("record Color::Old::Meta\n  value: int").ok
-
-        failed = session.eval_entry(
-            'let stop: int = raise Abort(message = "stop")\nenum Color | New'
-        )
-        assert not failed.ok
-        assert failed.error is not None
-
-        kept_type = session.eval_entry("fn(x: Color::Old::Meta) => 1")
-        assert kept_type.ok, kept_type.diagnostics
-
-        kept_value = session.eval_entry("let q = Color::Old::Meta(value = 2)\nq")
-        assert kept_value.ok, kept_value.diagnostics
-
-    def test_redeclaring_an_enum_as_a_record_retires_its_members_as_types(self) -> None:
-        """A record replacing an enum also retires the enum's members as types.
-
-        A same-name enum-to-enum redeclaration already rejects a superseded
-        member's type; a record redeclaration must reject it exactly the same
-        way, rather than leaving the superseded enum's member spellable as a
-        type merely because the redeclaration is not itself an enum.
-        """
-        session = open_session()
-        assert session.eval_entry("enum E\n  | A(v: int)\n  | B").ok
-
-        assert session.eval_entry("record E\n  x: int").ok
-
-        as_type = session.eval_entry("E::A")
-        as_param = session.eval_entry("fn(a: E::A) => 1")
-        assert not as_type.ok
-        assert as_type.diagnostics
-        assert not as_param.ok
-        assert as_param.diagnostics
-
-    def test_redeclaring_a_used_enum_drops_its_stale_bare_variant(self) -> None:
-        """A local use recorded before the enum is redeclared must not
-        resurrect a variant the redeclaration's fresh member layer dropped."""
-        s = open_session()
-        assert s.eval_entry("enum Color\n  | Red\n  | Green").ok
-        assert s.eval_entry("use Color::*").ok
-        assert s.eval_entry("enum Color\n  | Blue").ok
-
-        stale = s.eval_entry("Red")
-        fresh = s.eval_entry("Blue")
-
-        assert not stale.ok
-        assert fresh.ok, fresh.diagnostics
-
-    def test_failed_record_redefinition_restores_previous_methods(self) -> None:
+    def test_an_unpromoted_redeclaration_changes_nothing(self, tmp_path: Path) -> None:
         """A failed entry that would have redeclared a type changes nothing.
 
         The previous declaration, its methods, and a binding built against it
-        all remain in effect exactly as before the failed entry.
+        remain in effect, and it still owns the name: a later method is checked
+        against its members, never against those of the declaration that no
+        value and no name has.
         """
-        session = open_session()
-        assert session.eval_entry("record R\n  value: int").ok
-        assert session.eval_entry("def R::get(self) -> int = self.value").ok
-        assert session.eval_entry("let existing = R(value = 7)").ok
-
-        failed = session.eval_entry(
-            'let stop: int = raise Abort(message = "stop")\nrecord R\n  value: text'
+        assert_histories(
+            tmp_path,
+            {
+                "methods": History(
+                    (
+                        "record R\n  value: int",
+                        "def R::get(self) -> int = self.value",
+                        "let existing = R(value = 7)",
+                        Fails("let stop: int = [1][5]\nrecord R\n  value: text"),
+                    ),
+                    {"R(value = 42).get()": IntValue(42), "existing.get()": IntValue(7)},
+                ),
+                "method names": History(
+                    (
+                        "record R\n  a: int",
+                        Fails("let stop: int = [1][5]\nrecord R\n  b: int"),
+                        Rejected("def R::a(self) -> int = 1"),
+                        "def R::b(self) -> int = 2",
+                    ),
+                    {"R(a = 1).b()": IntValue(2)},
+                ),
+                "method names of a base": History(
+                    (
+                        "exception Base extends Exception\n  a: int",
+                        Fails("let stop: int = [1][5]\nexception Ghost extends Base\n  b: int"),
+                        Rejected('Ghost(a = 1, b = 2, message = "x")'),
+                        "def Base::b(self) -> int = self.a",
+                    ),
+                    {'Base(a = 7, message = "m").b()': IntValue(7)},
+                ),
+            },
         )
-
-        assert not failed.ok
-        result = session.eval_entry("R(value = 42).get()")
-        assert result.ok, result.diagnostics
-        assert result.value == IntValue(42)
-        existing_method = session.eval_entry("existing.get()")
-        assert existing_method.ok, existing_method.diagnostics
-        assert existing_method.value == IntValue(7)
-
-    def test_unpromoted_redeclaration_leaves_the_previous_declaration_owning_the_name(
-        self,
-    ) -> None:
-        """A redeclaration the entry never promoted does not keep the name.
-
-        The previous declaration owns the name afterwards, so a later method
-        declaration is checked against ITS members: a method colliding with a
-        field it has is rejected, and one named after a field only the
-        rolled-back declaration had is accepted and callable.
-        """
-        session = open_session()
-        assert session.eval_entry("record R\n  a: int").ok
-
-        failed = session.eval_entry(
-            'let stop: int = raise Abort(message = "stop")\nrecord R\n  b: int'
-        )
-
-        assert not failed.ok
-        collides = session.eval_entry("def R::a(self) -> int = 1")
-        allowed = session.eval_entry("def R::b(self) -> int = 2")
-        call = session.eval_entry("R(a = 1).b()")
-        assert not collides.ok
-        assert allowed.ok, allowed.diagnostics
-        assert call.ok, call.diagnostics
-        assert call.value == IntValue(2)
-
-    def test_unpromoted_exception_is_not_a_member_conflict_for_a_later_method(self) -> None:
-        """A never-promoted exception cannot make a later method collide.
-
-        A retained SUPERSEDED declaration still owns its own members, because
-        values built from it survive; a declaration the entry never promoted
-        has no values and no name, so a method named after one of its fields
-        must be accepted rather than rejected against a type the session
-        cannot even name.
-        """
-        session = open_session()
-        assert session.eval_entry("exception Base extends Exception\n  a: int").ok
-
-        failed = session.eval_entry(
-            'let stop: int = raise Abort(message = "stop")\nexception Ghost extends Base\n  b: int'
-        )
-        assert not failed.ok
-        assert not session.eval_entry('Ghost(a = 1, b = 2, message = "x")').ok
-
-        method = session.eval_entry("def Base::b(self) -> int = self.a")
-
-        assert method.ok, method.diagnostics
-        call = session.eval_entry('Base(a = 7, message = "m").b()')
-        assert call.ok, call.diagnostics
-        assert call.value == IntValue(7)
 
     def test_unpromoted_builtin_declaration_does_not_type_a_later_host_call(self) -> None:
         """A never-promoted ``builtin`` declaration must not steer a later entry.
@@ -5935,55 +4231,42 @@ enum Agent
 
 
 class TestMemberEnumMethodSelectionAcrossEntries:
-    def test_retained_member_of_a_superseded_enum_keeps_its_old_methods(self) -> None:
-        s = open_session()
-        assert s.eval_entry("enum Color\n  | Red\n  | Blue").ok
-        assert s.eval_entry('def Color::label(self) -> text = "old"').ok
-        assert s.eval_entry("let r = Color::Red").ok
-        assert s.eval_entry("enum Color\n  | Red\n  | Green").ok
-
-        result = s.eval_entry("r.label()")
-
-        assert result.ok, result.diagnostics
-        assert result.value == TextValue("old")
-
-    def test_superseded_owning_enum_is_skipped_for_a_current_record(self) -> None:
-        s = open_session()
-        assert s.eval_entry("record Saved\n  id: int\nenum Stored = ::Saved | Fresh(value: int)").ok
-        assert s.eval_entry('def Stored::describe(self) -> text = "stored"').ok
-        assert s.eval_entry("enum Stored = Fresh(value: int)").ok
-
-        accepted = s.eval_entry('def Saved::describe(self) -> text = "saved"')
-
-        assert accepted.ok, accepted.diagnostics
-
-    def test_new_enum_member_sees_no_methods_until_one_is_declared(self) -> None:
-        s = open_session()
-        assert s.eval_entry("enum Color\n  | Red\n  | Blue").ok
-        assert s.eval_entry('def Color::label(self) -> text = "old"').ok
-        assert s.eval_entry("enum Color\n  | Red\n  | Green").ok
-
-        before = s.eval_entry("Color::Green.label()")
-        assert s.eval_entry('def Color::label(self) -> text = "new"').ok
-        after = s.eval_entry("Color::Green.label()")
-
-        assert not before.ok
-        assert after.ok, after.diagnostics
-        assert after.value == TextValue("new")
-
-    def test_later_entry_enum_method_is_callable_on_a_value_bound_earlier(self) -> None:
-        s = open_session()
-        assert s.eval_entry("enum Color\n  | Red\n  | Blue").ok
-        assert s.eval_entry("let c = Color::Red").ok
-        assert s.eval_entry('def Color::label(self) -> text = "color"').ok
-
-        result = s.eval_entry("c.label()")
-
-        assert result.ok, result.diagnostics
-        assert result.value == TextValue("color")
+    def test_an_enums_members_have_the_methods_declared_for_it(self, tmp_path: Path) -> None:
+        red, green = "enum Color\n  | Red\n  | Blue", "enum Color\n  | Red\n  | Green"
+        old = 'def Color::label(self) -> text = "old"'
+        new = 'def Color::label(self) -> text = "new"'
+        assert_histories(
+            tmp_path,
+            {
+                "a superseded enum's value keeps its own": History(
+                    (red, old, "let r = Color::Red", green), {"r.label()": TextValue("old")}
+                ),
+                "a new enum has none": History(
+                    (red, old, green), {"Color::Green.label()": AglTypeError}
+                ),
+                "a new enum has its own": History(
+                    (red, old, green, new), {"Color::Green.label()": TextValue("new")}
+                ),
+                "a value bound before the method has it": History(
+                    (red, "let c = Color::Red", new), {"c.label()": TextValue("new")}
+                ),
+                "a later declaration replaces it": History(
+                    (red, old, new), {"Color::Red.label()": TextValue("new")}
+                ),
+                "a record a superseded enum held may declare its own": History(
+                    (
+                        "record Saved\n  id: int\nenum Stored = ::Saved | Fresh(value: int)",
+                        'def Stored::describe(self) -> text = "stored"',
+                        "enum Stored = Fresh(value: int)",
+                        'def Saved::describe(self) -> text = "saved"',
+                    ),
+                    {"Saved(id = 1).describe()": TextValue("saved")},
+                ),
+            },
+        )
 
     def test_member_method_then_enum_method_pair_is_rejected_across_entries(self) -> None:
-        s = open_session()
+        s = open_session(default_stdlib=False)
         assert s.eval_entry("record Saved\n  id: int\nenum Stored = ::Saved | Fresh(value: int)").ok
         assert s.eval_entry('def Saved::describe(self) -> text = "one"').ok
 
@@ -5993,7 +4276,7 @@ class TestMemberEnumMethodSelectionAcrossEntries:
         assert "conflicts" in rejected.diagnostics[0].message.lower()
 
     def test_enum_method_then_member_method_pair_is_rejected_across_entries(self) -> None:
-        s = open_session()
+        s = open_session(default_stdlib=False)
         assert s.eval_entry("record Saved\n  id: int\nenum Stored = ::Saved | Fresh(value: int)").ok
         assert s.eval_entry('def Stored::describe(self) -> text = "two"').ok
 
@@ -6003,7 +4286,7 @@ class TestMemberEnumMethodSelectionAcrossEntries:
         assert "conflicts" in rejected.diagnostics[0].message.lower()
 
     def test_exception_base_and_descendant_method_pair_is_rejected_across_entries(self) -> None:
-        s = open_session()
+        s = open_session(default_stdlib=False)
         assert s.eval_entry("exception Base extends Exception").ok
         assert s.eval_entry("exception Derived extends Base").ok
         assert s.eval_entry('def Base::describe(self) -> text = "base"').ok
@@ -6023,7 +4306,7 @@ class TestMemberEnumMethodSelectionAcrossEntries:
         only ``describe`` is the earlier, span-less, registered one - before
         it reaches the owner that actually completes the pair this entry.
         """
-        s = open_session()
+        s = open_session(default_stdlib=False)
         assert s.eval_entry("record Saved\n  id: int\nenum Stored = ::Saved | Fresh(value: int)").ok
         assert s.eval_entry('def Saved::describe(self) -> text = "one"').ok
 
@@ -6039,7 +4322,7 @@ class TestMemberEnumMethodSelectionAcrossEntries:
     def test_exception_pair_completed_alongside_an_unrelated_method_blames_the_new_declaration(
         self,
     ) -> None:
-        s = open_session()
+        s = open_session(default_stdlib=False)
         assert s.eval_entry("exception Base extends Exception").ok
         assert s.eval_entry("exception Derived extends Base").ok
         assert s.eval_entry('def Base::describe(self) -> text = "base"').ok
@@ -6060,7 +4343,7 @@ class TestMemberEnumMethodSelectionAcrossEntries:
         registered, unlike an orphaned, never-promoted declaration), so its
         earlier ``describe`` method still pairs with a later ``Parent::describe``.
         """
-        s = open_session()
+        s = open_session(default_stdlib=False)
         assert s.eval_entry("exception Parent extends Exception").ok
         assert s.eval_entry("exception Derived extends Parent").ok
         assert s.eval_entry('def Derived::describe(self) -> text = "derived"').ok
@@ -6070,18 +4353,6 @@ class TestMemberEnumMethodSelectionAcrossEntries:
 
         assert not rejected.ok
         assert "conflicts" in rejected.diagnostics[0].message.lower()
-
-    def test_redeclaring_the_same_method_path_in_a_later_entry_is_accepted(self) -> None:
-        s = open_session()
-        assert s.eval_entry("enum Color\n  | Red\n  | Blue").ok
-        assert s.eval_entry('def Color::label(self) -> text = "first"').ok
-
-        redeclared = s.eval_entry('def Color::label(self) -> text = "second"')
-        result = s.eval_entry("Color::Red.label()")
-
-        assert redeclared.ok, redeclared.diagnostics
-        assert result.ok, result.diagnostics
-        assert result.value == TextValue("second")
 
 
 # ---------------------------------------------------------------------------
@@ -6098,7 +4369,7 @@ class TestRecursiveTypesAcrossEntries:
     """
 
     def test_recursive_enum_constructed_and_matched_in_later_entries(self) -> None:
-        s = open_session()
+        s = open_session(default_stdlib=False)
         declare = s.eval_entry("enum Tree\n  | Leaf\n  | Node(value: int, left: Tree, right: Tree)")
         assert declare.ok
 
@@ -6112,139 +4383,121 @@ class TestRecursiveTypesAcrossEntries:
         assert match.ok
         assert match.value is not None
 
-    def test_recursive_record_still_rejects_redefinition_style_reset(self) -> None:
-        # Redefinition semantics are unaffected: a later entry redeclaring
-        # the same name with a different (still recursive) shape shadows it,
-        # exactly like any other record redefinition.
-        s = open_session()
-        first = s.eval_entry("record Category\n  name: text\n  subcategories: array[Category]")
-        assert first.ok
-        second = s.eval_entry("record Category\n  label: text\n  kids: array[Category]")
-        assert second.ok
-        use = s.eval_entry('let c = Category(label = "root", kids = [])')
-        assert use.ok
-        stale = s.eval_entry('let bad = Category(name = "root", subcategories = [])')
-        assert not stale.ok
+    def test_redeclaring_a_type_supersedes_rather_than_invalidates(self, tmp_path: Path) -> None:
+        """A value built against the old declaration keeps its fields and methods.
 
-    def test_binding_before_redeclaration_keeps_reading_old_fields_and_rendering(self) -> None:
-        """A record redeclaration is supersession, not invalidation.
-
-        A binding built against the old declaration keeps reading its own
-        (old) fields and rendering the same way, while a new construction
-        under the same name uses the new shape; accessing a field the old
-        declaration never had still fails, exactly as it always would.
+        A new construction under the same name uses the new shape, and the two
+        are unrelated nominal types. Everything a name spells, also in a
+        pattern or a ``catch``, is the newest declaration where it is written.
         """
-        s = open_session()
-        assert s.eval_entry("record R\n  old: int").ok
-        assert s.eval_entry("let stale = R(old = 1)").ok
-        old_render = s.eval_entry("stale")
-        assert old_render.ok
-        assert s.eval_entry("record R\n  fresh: int").ok
-
-        old_field = s.eval_entry("stale.old")
-        old_render_after = s.eval_entry("stale")
-        fresh = s.eval_entry("R(fresh = 2)")
-        missing_field = s.eval_entry("stale.fresh")
-
-        assert old_field.ok, old_field.diagnostics
-        assert old_field.value == IntValue(1)
-        assert old_render_after.ok
-        assert old_render_after.value == old_render.value
-        assert fresh.ok, fresh.diagnostics
-        assert not missing_field.ok
-
-    def test_old_declarations_methods_still_resolve_new_declaration_starts_with_none(
-        self,
-    ) -> None:
-        s = open_session()
-        assert s.eval_entry("record R\n  value: int").ok
-        assert s.eval_entry("def R::get(self) -> int = self.value").ok
-        assert s.eval_entry("let old = R(value = 1)").ok
-        assert s.eval_entry("record R\n  value: text").ok
-
-        old_method = s.eval_entry("old.get()")
-        new_method = s.eval_entry('R(value = "x").get()')
-
-        assert old_method.ok, old_method.diagnostics
-        assert old_method.value == IntValue(1)
-        assert not new_method.ok
-
-    def test_old_and_new_typed_values_are_never_comparable(self) -> None:
-        """Two values of the same (old) declaration compare equal; across
-        declarations, equality is a static type error even when both share
-        one display name — the two are unrelated nominal types."""
-        s = open_session()
-        assert s.eval_entry("record R\n  value: int").ok
-        assert s.eval_entry("let a = R(value = 1)").ok
-        assert s.eval_entry("let b = R(value = 1)").ok
-        assert s.eval_entry("record R\n  value: int").ok
-        assert s.eval_entry("let c = R(value = 1)").ok
-
-        same_old = s.eval_entry("a == b")
-        cross = s.eval_entry("a == c")
-
-        assert same_old.ok, same_old.diagnostics
-        assert same_old.value == BoolValue(True)
-        assert not cross.ok
-
-    def test_catch_clause_matches_the_declaration_in_scope_where_it_is_written(self) -> None:
-        s = open_session()
-        assert s.eval_entry("exception E extends Exception").ok
-        assert s.eval_entry('let old-exc = E(message = "old")').ok
-        assert s.eval_entry(
-            'def catch-only-old() -> text = try raise old-exc catch E as e => "caught-old"'
-        ).ok
-        assert s.eval_entry("exception E extends Exception").ok
-        assert s.eval_entry('let new-exc = E(message = "new")').ok
-
-        # A ``catch E`` written after the redeclaration binds the new E: it
-        # catches a freshly raised new-E value but not the retained old one.
-        catches_new = s.eval_entry('try raise new-exc catch E as e => "caught-new-clause"')
-        does_not_catch_old = s.eval_entry('try raise old-exc catch E as e => "caught-new-clause"')
-        # A ``catch E`` compiled before the redeclaration keeps matching only
-        # the old E, unaffected by the redeclaration that came afterward.
-        still_catches_old = s.eval_entry("catch-only-old()")
-
-        assert catches_new.ok, catches_new.diagnostics
-        assert catches_new.value == TextValue("caught-new-clause")
-        assert not does_not_catch_old.ok
-        assert does_not_catch_old.error is not None
-        assert does_not_catch_old.error.type_name == "E"
-        assert still_catches_old.ok, still_catches_old.diagnostics
-        assert still_catches_old.value == TextValue("caught-old")
-
-    def test_enum_variant_on_an_old_typed_value_is_no_visible_constructor(self) -> None:
-        s = open_session()
-        assert s.eval_entry("enum Color\n  | Red(shade: int)\n  | Green").ok
-        assert s.eval_entry("let old: Color = Color::Red(shade = 1)").ok
-        assert s.eval_entry("enum Color\n  | Blue").ok
-
-        old_match = s.eval_entry("case old of\n  | Red(shade) => shade\n  | Green() => 0")
-        fresh = s.eval_entry("Color::Blue")
-        cross_match = s.eval_entry("case old of\n  | Blue() => 1\n  | Green() => 0")
-        wildcard = s.eval_entry("case old of\n  | _ => 1")
-
-        assert not old_match.ok
-        assert fresh.ok, fresh.diagnostics
-        assert not cross_match.ok
-        assert wildcard.value == IntValue(1), wildcard.diagnostics
-
-    def test_phantom_generic_member_on_a_retained_value_survives_enum_redeclaration(self) -> None:
-        """A retained member value stays usable, but its superseded constructor is not visible."""
-        s = open_session()
-        assert s.eval_entry("enum E[T]\n  | A").ok
-        assert s.eval_entry("let old = A").ok
-        assert s.eval_entry("enum E[T]\n  | B").ok
-
-        matched = s.eval_entry("case old of\n  | A() => 1")
-        wildcard = s.eval_entry("case old of\n  | _ => 1")
-
-        assert not matched.ok
-        assert wildcard.value == IntValue(1), wildcard.diagnostics
+        raised = 'try raise {} catch E as e => "new clause"'
+        assert_histories(
+            tmp_path,
+            {
+                "a recursive record": History(
+                    (
+                        "record Category\n  name: text\n  subcategories: array[Category]",
+                        "record Category\n  label: text\n  kids: array[Category]",
+                    ),
+                    {
+                        'Category(label = "root", kids = [])': ACCEPTED,
+                        'Category(name = "root", subcategories = [])': AglTypeError,
+                    },
+                ),
+                "a record's fields and methods": History(
+                    (
+                        "record R\n  before: int",
+                        "def R::get(self) -> int = self.before",
+                        "let stale = R(before = 1)\nlet same = R(before = 1)",
+                        "record R\n  after: int",
+                        "let fresh = R(after = 2)",
+                    ),
+                    {
+                        "stale.before": IntValue(1),
+                        "stale.get()": IntValue(1),
+                        "stale == same": BoolValue(True),
+                        "fresh.after": IntValue(2),
+                        "stale.after": AglTypeError,
+                        "fresh.get()": AglTypeError,
+                        "stale == fresh": AglTypeError,
+                    },
+                ),
+                "a record of the same shape": History(
+                    (
+                        "record R\n  value: int",
+                        "let stale = R(value = 1)",
+                        "record R\n  value: int",
+                    ),
+                    {"stale == R(value = 1)": AglTypeError},
+                ),
+                "an exception and its handlers": History(
+                    (
+                        "exception E extends Exception",
+                        'let old-exc = E(message = "m")',
+                        'def catch-old() -> text = try raise old-exc catch E as e => "old clause"',
+                        "exception E extends Exception",
+                        'let new-exc = E(message = "m")',
+                        Fails(raised.format("old-exc"), "E"),
+                    ),
+                    {
+                        raised.format("new-exc"): TextValue("new clause"),
+                        "catch-old()": TextValue("old clause"),
+                    },
+                ),
+                "an enum": History(
+                    (
+                        "enum Color\n  | Red(shade: int)\n  | Green",
+                        "let old: Color = Color::Red(shade = 1)",
+                        "enum Color\n  | Blue",
+                    ),
+                    {
+                        "case old of\n  | Red(shade) => shade\n  | Green() => 0": (
+                            NoVisibleConstructorError
+                        ),
+                        "case old of\n  | Blue() => 1\n  | Green() => 0": (
+                            NoVisibleConstructorError
+                        ),
+                        "case old of\n  | _ => 1": IntValue(1),
+                        "Color::Blue": ACCEPTED,
+                    },
+                ),
+                "a generic enum's member without a payload": History(
+                    ("enum E[T]\n  | A", "let old = A", "enum E[T]\n  | B"),
+                    {
+                        "case old of\n  | A() => 1": NoVisibleConstructorError,
+                        "case old of\n  | _ => 1": IntValue(1),
+                    },
+                ),
+                "an enum with the same member": History(
+                    (
+                        "enum E\n  | A(x: int)",
+                        "let old: E = E::A(x = 1)",
+                        "enum E\n  | A(x: int)",
+                    ),
+                    {
+                        "case old of\n  | A(x) => x": AglTypeError,
+                        "case old of\n  | E::A(x) => x": EnumOwnerMismatchError,
+                        "let fresh: E = E::A(x = 2)\ncase fresh of\n  | E::A(x) => x": IntValue(2),
+                    },
+                ),
+                "a scoped record a function returns": History(
+                    (
+                        "scope A\n  record R\n    n: int\nend A",
+                        "scope A\n  def make() -> A::R = A::R(1)\nend A",
+                        "scope A\n  record R\n    m: text\nend A",
+                    ),
+                    {
+                        "A::make().n": IntValue(1),
+                        "A::make().m": AglTypeError,
+                        'let fresh: A::R = A::R("hi")\nfresh': ACCEPTED,
+                    },
+                ),
+            },
+        )
 
     def test_superseded_enum_members_do_not_suggest_the_reused_enum_annotation(self) -> None:
         """An old enum's members cannot be joined through its reused name."""
-        s = open_session()
+        s = open_session(default_stdlib=False)
         assert s.eval_entry("enum Choice\n  | Yes\n  | No").ok
 
         current = s.eval_entry("[Choice::Yes, Choice::No]")
@@ -6261,51 +4514,6 @@ class TestRecursiveTypesAcrossEntries:
         assert all(
             "annotate" not in diagnostic.message.lower() for diagnostic in mismatch.diagnostics
         )
-
-    def test_type_qualified_variant_pattern_names_the_newest_enum_declaration(self) -> None:
-        """A qualifier is a type name, so it names the newest declaration.
-
-        A pattern that spells the enum out qualifies against the enum the name
-        means now — which is not the subject's — and is rejected; a bare
-        pattern selects only the visible constructor, likewise the newest one.
-        """
-        s = open_session()
-        assert s.eval_entry("enum E\n  | A(x: int)").ok
-        assert s.eval_entry("let old: E = E::A(x = 1)").ok
-        assert s.eval_entry("enum E\n  | A(x: int)").ok
-
-        bare = s.eval_entry("case old of\n  | A(x) => x")
-        qualified = s.eval_entry("case old of\n  | E::A(x) => x")
-        fresh = s.eval_entry("let fresh: E = E::A(x = 2)\ncase fresh of\n  | E::A(x) => x")
-
-        assert not bare.ok
-        assert not qualified.ok
-        assert fresh.ok, fresh.diagnostics
-        assert fresh.value == IntValue(2)
-
-    def test_scoped_binding_before_redeclaration_keeps_using_its_old_declaration(self) -> None:
-        """A scoped record redeclaration supersedes rather than invalidates.
-
-        A scoped function returning a scoped record built before the record
-        is redeclared keeps returning a value of the OLD declaration —
-        readable through its own (old) field — after the redeclaration.
-        """
-        s = open_session()
-        assert s.eval_entry("scope A\n  record R\n    n: int\nend A").ok
-        assert s.eval_entry("scope A\n  def make() -> A::R = A::R(1)\nend A").ok
-        call = s.eval_entry("A::make().n")
-        assert call.ok
-        assert call.value == IntValue(1)
-        assert s.eval_entry("scope A\n  record R\n    m: text\nend A").ok
-
-        still_old = s.eval_entry("A::make().n")
-        missing_new_field = s.eval_entry("A::make().m")
-        fresh = s.eval_entry('let fresh: A::R = A::R("hi")')
-
-        assert still_old.ok, still_old.diagnostics
-        assert still_old.value == IntValue(1)
-        assert not missing_new_field.ok
-        assert fresh.ok, fresh.diagnostics
 
     def test_ask_with_recursive_output_type_does_not_crash(self) -> None:
         """The REPL handles a recursive ask target.
@@ -6335,79 +4543,56 @@ class TestRecursiveTypesAcrossEntries:
 
 class TestEchoData:
     def test_expression_echo_value_type_kind(self) -> None:
-        s = open_session()
+        s = open_session(default_stdlib=False)
         r = s.eval_entry("3 * 4")
         assert r.kind == "expression"
         assert r.name is None
         assert r.value is not None and _int(r.value) == 12
         assert isinstance(r.value_type, IntType)
 
-    @pytest.mark.parametrize(
-        ("source", "rendered"),
-        (
-            ('Agent::AgentCommand("runner")', 'Agent::AgentCommand(\n  command = "runner"\n)'),
-            (
-                'Agent::AgentClaude("sonnet", "medium")',
-                'Agent::AgentClaude(\n  model = "sonnet",\n  thinking = "medium"\n)',
-            ),
-            (
-                'Agent::AgentCodex("o3", "high")',
-                'Agent::AgentCodex(\n  model = "o3",\n  thinking = "high"\n)',
-            ),
-            (
-                'Agent::AgentPi("openai", "gpt", "low")',
-                'Agent::AgentPi(\n  provider = "openai",\n  model = "gpt",\n  thinking = "low"\n)',
-            ),
-        ),
-    )
-    def test_qualified_builtin_agent_constructor_echoes_its_surface_form(
-        self, source: str, rendered: str
-    ) -> None:
+    def test_qualified_builtin_agent_constructor_echoes_its_surface_form(self) -> None:
         """REPL echoes every qualified built-in Agent constructor unambiguously."""
-        from agnette.agl.repl.render import render_entry_result
+        echoes = {
+            'Agent::AgentCommand("runner")': 'Agent::AgentCommand(\n  command = "runner"\n)',
+            'Agent::AgentClaude("sonnet", "medium")': (
+                'Agent::AgentClaude(\n  model = "sonnet",\n  thinking = "medium"\n)'
+            ),
+            'Agent::AgentCodex("o3", "high")': (
+                'Agent::AgentCodex(\n  model = "o3",\n  thinking = "high"\n)'
+            ),
+            'Agent::AgentPi("openai", "gpt", "low")': (
+                'Agent::AgentPi(\n  provider = "openai",\n  model = "gpt",\n  thinking = "low"\n)'
+            ),
+        }
 
-        result = open_session().eval_entry(source)
+        assert loop_output(open_session(), *echoes) == list(echoes.values())
 
-        assert result.ok, result.diagnostics
-        assert render_entry_result(result, echo=True) == rendered
-
-    @pytest.mark.parametrize(
-        ("source", "rendered"),
-        (
-            ('{"a b": 1, "q\\"": 2}', '{\n  "a b": 1,\n  "q\\"": 2\n}'),
-            ("{1: [true]}", "{\n  1: [\n    true\n  ]\n}"),
-            ("{1: [3], 2: []}", "{\n  1: [\n    3\n  ],\n  2: []\n}"),
-            ("{1.50: 1}", "{\n  1.5: 1\n}"),
-            ("{false: 1}", "{\n  false: 1\n}"),
-            ("{Color::Tint(level = 2): 1}", "{\n  Color::Tint(level = 2): 1\n}"),
-            ("{Point(x = 1, y = 2): 1}", "{\n  Point(x = 1, y = 2): 1\n}"),
-            ('{({"k": [1]} as json): 1}', '{\n  {"k": [1]}: 1\n}'),
-        ),
-    )
-    def test_dict_echo_renders_each_key_on_one_line_in_value_syntax(
-        self, source: str, rendered: str
-    ) -> None:
+    def test_dict_echo_renders_each_key_on_one_line_in_value_syntax(self) -> None:
         """REPL echo spells every dict key in value syntax, one line per key."""
-        from agnette.agl.repl.render import render_entry_result
+        session = open_session(default_stdlib=False)
+        eval_ok(
+            session,
+            "enum Color\n  | Red\n  | Tint(level: int)\n\nrecord Point\n  x: int\n  y: int",
+        )
+        echoes = {
+            '{"a b": 1, "q\\"": 2}': '{\n  "a b": 1,\n  "q\\"": 2\n}',
+            "{1: [true]}": "{\n  1: [\n    true\n  ]\n}",
+            "{1: [3], 2: []}": "{\n  1: [\n    3\n  ],\n  2: []\n}",
+            "{1.50: 1}": "{\n  1.5: 1\n}",
+            "{false: 1}": "{\n  false: 1\n}",
+            "{Color::Tint(level = 2): 1}": "{\n  Color::Tint(level = 2): 1\n}",
+            "{Point(x = 1, y = 2): 1}": "{\n  Point(x = 1, y = 2): 1\n}",
+            '{({"k": [1]} as json): 1}': '{\n  {"k": [1]}: 1\n}',
+            "let d = {1.50: [1]}": "d : dict[decimal, array[int]] = {\n  1.5: [\n    1\n  ]\n}",
+        }
 
-        session = open_session()
-        assert session.eval_entry("enum Color\n  | Red\n  | Tint(level: int)").ok
-        assert session.eval_entry("record Point\n  x: int\n  y: int").ok
-        expression = session.eval_entry(source)
-        binding = session.eval_entry(f"let d = {source}")
-
-        assert expression.ok, expression.diagnostics
-        assert binding.ok, binding.diagnostics
-        assert render_entry_result(expression, echo=True) == rendered
-        echoed_binding = render_entry_result(binding, echo=True)
-        assert echoed_binding is not None
-        assert echoed_binding.endswith(f" = {rendered}")
+        assert loop_output(session, *echoes) == list(echoes.values())
 
     @pytest.mark.parametrize("binder", ("let", "var"))
     def test_trailing_binder_echoes_declared_value(self, binder: str) -> None:
         from agnette.agl.repl.render import render_entry_result
 
-        s = open_session()
+        s = open_session(default_stdlib=False)
         r = s.eval_entry(f"{binder} total = 5")
 
         assert r.kind == "binding"
@@ -6425,7 +4610,7 @@ class TestEchoData:
         scoped ``let``/``var``, so ``A::total`` and a root ``total`` were
         indistinguishable in the echo.
         """
-        s = open_session()
+        s = open_session(default_stdlib=False)
         r = s.eval_entry(f"{binder} A::total = 5")
 
         assert r.kind == "binding"
@@ -6436,7 +4621,7 @@ class TestEchoData:
     def test_trailing_discard_binder_evaluates_and_echoes_nothing(self, binder: str) -> None:
         from agnette.agl.repl.render import render_entry_result
 
-        s = open_session()
+        s = open_session(default_stdlib=False)
         r = s.eval_entry(f"{binder} _ = 6")
 
         assert r.ok, r.diagnostics
@@ -6444,26 +4629,25 @@ class TestEchoData:
         assert render_entry_result(r, echo=True) is None
         assert s.bindings() == []
 
-    @pytest.mark.parametrize("binder", ("let", "var"))
-    def test_annotated_discard_binder_is_checked_and_introduces_no_binding(
-        self, binder: str
-    ) -> None:
-        s = open_session()
-
-        assert not s.eval_entry(f'{binder} _: int = "abc"').ok
-        for _ in range(2):
-            r = s.eval_entry(f"record R\n  n: int\n\n{binder} _: R = R(1)")
-            assert r.ok, r.diagnostics
-            assert (r.kind, r.value) == ("statement", None)
+    def test_annotated_discard_binder_is_checked_and_introduces_no_binding(self) -> None:
+        s = open_session(default_stdlib=False)
+        for binder in ("let", "var"):
+            assert not s.eval_entry(f'{binder} _: int = "abc"').ok
+            for _ in range(2):
+                r = s.eval_entry(f"record R\n  n: int\n\n{binder} _: R = R(1)")
+                assert r.ok, r.diagnostics
+                assert (r.kind, r.value) == ("statement", None)
         assert s.bindings() == []
 
     def test_multi_item_entry_keeps_normal_block_discard_strictness(self) -> None:
-        result = open_session().eval_entry("let first = 1\nfirst\nlet second = 2")
+        result = open_session(default_stdlib=False).eval_entry(
+            "let first = 1\nfirst\nlet second = 2"
+        )
 
         assert not result.ok
 
     def test_declaration_echo_kind(self) -> None:
-        s = open_session()
+        s = open_session(default_stdlib=False)
         r = s.eval_entry("type Age = int")
         assert r.kind == "declaration"
         assert r.name == "Age"
@@ -6472,7 +4656,7 @@ class TestEchoData:
     def test_assign_stmt_echo_kind(self) -> None:
         # In AgL, ``:=`` is the only binder-kind that maps to "statement"
         # (it mutates an existing binding, has no new name, yields unit).
-        s = open_session()
+        s = open_session(default_stdlib=False)
         s.eval_entry("var v = 0")
         r = s.eval_entry("v := 1")
         assert r.kind == "statement"
@@ -6494,7 +4678,7 @@ class TestEchoData:
     def test_unit_literal_echoes_nothing(self) -> None:
         from agnette.agl.repl.render import render_entry_result
 
-        s = open_session()
+        s = open_session(default_stdlib=False)
         r = s.eval_entry("()")
         assert r.kind == "expression"
         assert r.ok
@@ -6504,7 +4688,7 @@ class TestEchoData:
     def test_loop_echo_value_is_unit(self) -> None:
         from agnette.agl.repl.render import render_entry_result
 
-        s = open_session()
+        s = open_session(default_stdlib=False)
         r = s.eval_entry("do[0] () done")
         assert r.kind == "expression"
         assert r.ok
@@ -6520,32 +4704,32 @@ class TestEchoData:
 
 class TestTypeOf:
     def test_type_of_returns_canonical_type(self) -> None:
-        s = open_session()
+        s = open_session(default_stdlib=False)
         s.eval_entry("let x = 1")
         assert s.type_of("x + 1") == repr(IntType())
 
     def test_type_of_displays_record_fields(self) -> None:
-        s = open_session()
+        s = open_session(default_stdlib=False)
         s.eval_entry("record Point\n  x: int\n  y: text")
         s.eval_entry('let p = Point(x = 1, y = "north")')
 
         assert s.type_of("p") == "record Point\n  x: int\n  y: text"
 
     def test_type_of_scoped_nominal_displays_its_path(self) -> None:
-        s = open_session()
+        s = open_session(default_stdlib=False)
         assert s.eval_entry("scope Left\n  record Token\nend Left\n\nlet token = Left::Token()").ok
 
         assert s.type_of("token") == "record Left::Token"
 
     def test_type_of_displays_enum_constructors(self) -> None:
-        s = open_session()
+        s = open_session(default_stdlib=False)
         s.eval_entry("enum Result\n  | Ok(value: int)\n  | Err(message: text)\n  | Unknown")
         s.eval_entry("let r = Ok(value = 1)")
 
         assert s.type_of("r") == "record Result::Ok\n  value: int"
 
     def test_type_of_resolves_prior_entry_constructor(self) -> None:
-        s = open_session()
+        s = open_session(default_stdlib=False)
         assert s.eval_entry("enum Result\n  | Ok(value: int)\n  | Err(message: text)").ok
 
         expected = "record Result::Ok\n  value: int"
@@ -6553,7 +4737,7 @@ class TestTypeOf:
         assert s.type_of("Result::Ok(value = 1)") == expected
 
     def test_type_of_does_not_promote_or_advance(self) -> None:
-        s = open_session()
+        s = open_session(default_stdlib=False)
         s.eval_entry("let x = 1")
         before = [(n, repr(t)) for n, t, _v in s.bindings()]
         source_before = s.dump_source()
@@ -6573,20 +4757,20 @@ class TestTypeOf:
         assert agent.calls == 0
 
     def test_type_of_rejects_non_expression(self) -> None:
-        s = open_session()
+        s = open_session(default_stdlib=False)
         with pytest.raises(AglError):
             s.type_of("let q = 1")
 
     def test_type_of_propagates_type_error(self) -> None:
         from agnette.agl.typecheck.env import AglTypeError
 
-        s = open_session()
+        s = open_session(default_stdlib=False)
         s.eval_entry('let s = "x"')
         with pytest.raises(AglTypeError):
             s.type_of("s + 1")
 
     def test_type_of_propagates_match_compilation_error(self) -> None:
-        s = open_session()
+        s = open_session(default_stdlib=False)
         with pytest.raises(AglError, match="Non-exhaustive"):
             s.type_of("case true of | true => 1")
 
@@ -6600,7 +4784,7 @@ class TestInferenceBoundaries:
     def test_generic_entry_infers_concrete_result_in_graph_and_type_sessions(self) -> None:
         from agnette.agl.repl.render import render_entry_result
 
-        s = open_session()
+        s = open_session(default_stdlib=False)
         assert s.eval_entry("def id[T](x: T) -> T = x").ok
         assert s.eval_entry("def app[T](f: T -> T, x: T) -> T = f(x)").ok
 
@@ -6619,7 +4803,7 @@ class TestInferenceBoundaries:
     ) -> None:
         from agnette.agl.repl.render import render_entry_result
 
-        s = open_session()
+        s = open_session(default_stdlib=False)
         assert s.eval_entry("def id[T](x: T) -> T = x").ok
         assert s.eval_entry("def app[T](f: T -> T, x: T) -> T = f(x)").ok
         assert s.eval_entry("def same[T](left: T, right: T) -> T = left").ok
@@ -6641,7 +4825,7 @@ class TestInferenceBoundaries:
         assert s.eval_entry("app(id, 7)").value_type == IntType()
 
     def test_failed_entry_does_not_persist_a_generic_declaration(self) -> None:
-        s = open_session()
+        s = open_session(default_stdlib=False)
 
         failed = s.eval_entry("def transient[T](x: T) -> T = x\ntransient")
 
@@ -6659,7 +4843,7 @@ class TestInferenceBoundaries:
 
 class TestFailureEffects:
     def test_the_methods_an_entry_declared_before_it_failed_stay_usable(self) -> None:
-        s = open_session()
+        s = open_session(default_stdlib=False)
         failed = s.eval_entry(
             "record Box\n  size: int\n"
             "def Box::scaled(self, by: int = 3) -> int = self.size * by\n"
@@ -6670,7 +4854,7 @@ class TestFailureEffects:
         assert loop_output(s, "Box(2).scaled()", "Box(2).scaled(by = 5)") == ["6", "10"]
 
     def test_type_error_leaves_bindings_unchanged(self) -> None:
-        s = open_session()
+        s = open_session(default_stdlib=False)
         s.eval_entry("let a = 10")
         before = _snapshot(s)
         r = s.eval_entry('let b = a + "oops"')
@@ -6680,7 +4864,7 @@ class TestFailureEffects:
         assert _snapshot(s) == before
 
     def test_runtime_raise_preserves_completed_binding(self) -> None:
-        s = open_session()
+        s = open_session(default_stdlib=False)
         s.eval_entry("let a = 10")
         r = s.eval_entry("let before = 20\nlet z: decimal = 1 / 0")
         assert not r.ok
@@ -6692,7 +4876,7 @@ class TestFailureEffects:
         assert use.value is not None and _int(use.value) == 30
 
     def test_forward_let_argument_failure_precedes_later_written_argument(self) -> None:
-        session = open_session()
+        session = open_session(default_stdlib=False)
         assert session.eval_entry("var marked = false").ok
 
         failed = session.eval_entry(
@@ -6710,340 +4894,300 @@ class TestFailureEffects:
         assert failed.error.type_name == "ArithmeticError"
         assert session.eval_entry("marked").value == BoolValue(False)
 
-    @pytest.mark.parametrize(
-        ("second_read", "trailing"),
-        [
-            ("", ""),
-            ("", "\nearly"),
-            ("let again = try read() catch ArithmeticError => fallback()\n", ""),
-        ],
-    )
     def test_caught_on_demand_initializer_failure_is_reported_at_its_turn(
-        self, second_read: str, trailing: str
+        self, tmp_path: Path
     ) -> None:
-        session = open_session()
-        assert session.eval_entry(
-            "var attempts = 0\n"
-            "var catches = 0\n"
-            "def fallback() -> decimal\n"
-            "  catches := catches + 1\n"
-            "  0.0"
-        ).ok
-        failed = session.eval_entry(
-            "let early = try read() catch ArithmeticError => fallback()\n"
-            f"{second_read}"
-            "let later = fail()\n"
-            "def read() -> decimal = later\n"
-            "def fail() -> decimal\n"
-            "  attempts := attempts + 1\n"
-            f"  1 / 0{trailing}"
+        again = "let again = try read() catch ArithmeticError => fallback()\n"
+        assert_histories(
+            tmp_path,
+            {
+                f"{second_read}...{trailing}": History(
+                    (
+                        "var attempts = 0\n"
+                        "var catches = 0\n"
+                        "def fallback() -> decimal\n"
+                        "  catches := catches + 1\n"
+                        "  0.0",
+                        Fails(
+                            "let early = try read() catch ArithmeticError => fallback()\n"
+                            f"{second_read}"
+                            "let later = fail()\n"
+                            "def read() -> decimal = later\n"
+                            "def fail() -> decimal\n"
+                            "  attempts := attempts + 1\n"
+                            f"  1 / 0{trailing}",
+                            "ArithmeticError",
+                        ),
+                    ),
+                    {
+                        "catches": IntValue(2 if second_read else 1),
+                        "attempts": IntValue(1),
+                        "later": AglScopeError,
+                    },
+                )
+                for second_read, trailing in (("", ""), ("", "\nearly"), (again, ""))
+            },
         )
 
-        assert not failed.ok
-        assert failed.error is not None
-        assert failed.error.type_name == "ArithmeticError"
-        assert session.eval_entry("catches").value == IntValue(2 if second_read else 1)
-        assert session.eval_entry("attempts").value == IntValue(1)
-        assert not session.eval_entry("later").ok
-
-    def test_installed_report_includes_promoted_type_declaration(self) -> None:
-        # Regression: a promoted RECORD/ENUM/EXCEPTION/type-alias declaration is
-        # tracked separately (``promoted_type_names``) from the value bindings
-        # that build ``installed``, so it used to be silently dropped from the
-        # "Installed before failure" report even though it fully survived and a
-        # later entry could use it.
-        session = open_session()
-
-        failed = session.eval_entry("record Point\n  x: int\nlet z = [1, 2][9]")
-
-        assert not failed.ok
-        assert "Point" in failed.installed
-        assert session.eval_entry("Point(x = 1)").ok
-
-    def test_trait_declared_before_a_runtime_failure_is_installed_and_retained(self) -> None:
-        session = open_session()
-
-        failed = session.eval_entry("trait Show[A]\nlet z = [1, 2][9]")
-
-        assert not failed.ok
-        assert "Show" in failed.installed
-        assert session.eval_entry("trait Pretty[A] extends Show[A]").ok
-
     def test_trait_dispatchers_are_initialized_ahead_of_an_earlier_binding(self) -> None:
-        session = open_session()
-
-        result = session.eval_entry(
+        result = open_session(default_stdlib=False).eval_entry(
             "let early = shout()\n"
             'def shout() -> text = Shout(shout = fn(x: int) => "%{x}!").shout(1)\n'
             "trait Shout[A]\n  def shout(x: A) -> text\n"
             "early"
         )
-
         assert result.ok, result.diagnostics
         assert result.value == TextValue("1!")
 
-    def test_binding_of_a_trait_type_survives_a_later_runtime_failure(self) -> None:
-        session = open_session()
-
-        failed = session.eval_entry(
-            "trait Show[A]\n  def show(x: A) -> text\n"
-            'let s: Show[int] = Show(show = fn(x: int) => "v%{x}")\n'
-            "let z = [1, 2][9]"
+    def test_types_and_traits_a_failing_entry_installs(self, tmp_path: Path) -> None:
+        show = "trait Show[A]\n  def show(x: A) -> text\n"
+        crash = "let crash = [1, 2][9]"
+        item = "record Item\n  x: int"
+        assert_histories(
+            tmp_path,
+            {
+                "a record": History(
+                    (Fails(f"record Point\n  x: int\n{crash}", installed=("Point",)),),
+                    {"Point(x = 1).x": IntValue(1)},
+                ),
+                "a trait without members": History(
+                    (
+                        Fails(f"trait Plain[A]\n{crash}", installed=("Plain",)),
+                        "trait Pretty[A] extends Plain[A]",
+                    ),
+                    {},
+                ),
+                "a value of a trait type": History(
+                    (
+                        Fails(
+                            f'{show}let s: Show[int] = Show(show = fn(x: int) => "v%{{x}}")\n'
+                            f"{crash}"
+                        ),
+                    ),
+                    {"s.show(1)": TextValue("v1")},
+                ),
+                "a function selecting a trait member": History(
+                    (
+                        Fails(
+                            f"{show}def shown(s: Show[int]) -> text = s.show(1)\n{crash}",
+                            installed=("Show", "shown"),
+                        ),
+                    ),
+                    {'shown(Show(show = fn(x: int) => "v%{x}"))': TextValue("v1")},
+                ),
+                "a trait naming a record before the failure": History(
+                    (
+                        Fails(
+                            f"{item}\ntrait Holder[A]\n  def hold(x: Item) -> text\n{crash}",
+                            installed=("Item", "Holder"),
+                        ),
+                    ),
+                    {'Holder::[int](hold = fn(i: Item) => "h").hold(Item(x = 1))': TextValue("h")},
+                ),
+                **{
+                    f"{trait} after the failure": History(
+                        (Fails(f"{crash}\n{trait}", installed=("Marker",)),), {}
+                    )
+                    for trait in ("trait Marker[A]", "trait Marker[A]\n  def m(x: A) -> text")
+                },
+                **{
+                    f"{trait} beside its record after the failure": History(
+                        (Fails(f"{crash}\n{item}\n{trait}", installed=installed),),
+                        {"Holder": AglScopeError, "fn(item: Item) => 1": AglTypeError},
+                    )
+                    for trait, installed in (
+                        ("trait Holder[A]\n  def hold(x: Item) -> text", ()),
+                        ("trait Holder[A]\n  def hold(x: A) -> Item", ()),
+                        ("trait Base[A, B]\ntrait Holder[A] extends Base[A, Item]", ("Base",)),
+                    )
+                },
+            },
         )
 
-        assert not failed.ok
-        assert session.eval_entry("s.show(1)").value == TextValue("v1")
-
-    @pytest.mark.parametrize("trait", ["trait Marker[A]", "trait Marker[A]\n  def m(x: A) -> text"])
-    def test_trait_declared_after_a_runtime_failure_is_promoted_with_or_without_members(
-        self, trait: str
-    ) -> None:
-        session = open_session()
-
-        failed = session.eval_entry(f"let z = [1, 2][9]\n{trait}")
-
-        assert not failed.ok
-        assert "Marker" in failed.installed
-
-    @pytest.mark.parametrize(
-        "trait",
-        [
-            "trait Holder[A]\n  def hold(x: Item) -> text",
-            "trait Holder[A]\n  def hold(x: A) -> Item",
-            "trait Base[A]\ntrait Holder[A] extends Base[Item]",
-        ],
-    )
-    def test_trait_is_not_promoted_without_the_record_its_signature_names(self, trait: str) -> None:
-        session = open_session()
-
-        failed = session.eval_entry(f"let z = [1, 2][9]\nrecord Item\n  x: int\n{trait}")
-
-        assert not failed.ok
-        assert "Item" not in failed.installed
-        assert "Holder" not in failed.installed
-        assert not session.eval_entry("Holder").ok
-
-    def test_trait_is_promoted_with_the_record_its_signature_names(self) -> None:
-        session = open_session()
-
-        failed = session.eval_entry(
-            "record Item\n  x: int\ntrait Holder[A]\n  def hold(x: Item) -> text\nlet z = [1, 2][9]"
+    def test_functions_reading_a_value_the_failing_entry_never_bound(self, tmp_path: Path) -> None:
+        unbound = 'let value: int = raise Abort(message = "stop")'
+        assert_histories(
+            tmp_path,
+            {
+                "a function": History(
+                    (Fails(f"{unbound}\ndef needs() -> int = value", "Abort", ()),),
+                    {"needs()": AglScopeError},
+                ),
+                "a function calling such a method": History(
+                    (
+                        Fails(
+                            f"import geometry::{{X}}\n{unbound}\ndef X::m(self) -> int = value\n"
+                            "def call(x: X) -> int = x.m()",
+                            "Abort",
+                            (),
+                        ),
+                        "import geometry::{X}",
+                    ),
+                    {"call(X())": AglScopeError},
+                    {"geometry": "record X\n"},
+                ),
+                "a method over a retained one": History(
+                    (
+                        "record R\ndef R::m(self) -> int = 1",
+                        Fails(f"{unbound}\ndef R::m(self) -> int = value", "Abort"),
+                    ),
+                    {"R().m()": IntValue(1)},
+                ),
+                "a builtin type's method over a retained one": History(
+                    (
+                        "def int::m(self) -> int = 1",
+                        Fails(f"{unbound}\ndef int::m(self) -> int = value", "Abort"),
+                    ),
+                    {"(0).m()": IntValue(1)},
+                ),
+                "a fresh method": History(
+                    ("record R", Fails(f"{unbound}\ndef R::fresh(self) -> int = value", "Abort")),
+                    {"R().fresh()": AglTypeError},
+                ),
+                "a fresh method of a builtin type": History(
+                    (Fails(f"{unbound}\ndef int::fresh(self) -> int = value", "Abort"),),
+                    {"(0).fresh()": AglTypeError},
+                ),
+            },
         )
 
-        assert not failed.ok
-        assert {"Item", "Holder"} <= set(failed.installed)
-        held = session.eval_entry('Holder::[int](hold = fn(i: Item) => "h").hold(Item(x = 1))')
-        assert held.value == TextValue("h")
-
-    def test_function_selecting_a_trait_member_survives_a_later_runtime_failure(self) -> None:
-        session = open_session()
-
-        failed = session.eval_entry(
-            "trait Show[A]\n  def show(x: A) -> text\n"
-            "def shown(s: Show[int]) -> text = s.show(1)\n"
-            "let z = [1, 2][9]"
+    def test_scopes_and_uses_a_failing_entry_never_reached(self, tmp_path: Path) -> None:
+        crash = "let crash: decimal = 1 / 0"
+        ghost = Fails(f"{crash}\n\nscope Ghost\nend Ghost", "ArithmeticError")
+        assert_histories(
+            tmp_path,
+            {
+                "a use in a retained scope": History(
+                    (
+                        "scope Source\n  def leaked() -> int = 1\nend Source\n\n"
+                        "scope Outer\nend Outer",
+                        Fails(
+                            f"scope Outer\nend Outer\n\n{crash}\n\n"
+                            "scope Outer\n  use Source::*\nend Outer",
+                            "ArithmeticError",
+                        ),
+                        Rejected("def Outer::call() -> int = leaked()"),
+                    ),
+                    {},
+                ),
+                "the scope of a reached use": History(
+                    (
+                        Fails(
+                            f"use Source::*\n{crash}\n\n"
+                            "scope Source\n  let unavailable = 1\nend Source",
+                            "ArithmeticError",
+                        ),
+                    ),
+                    {"unavailable": AglScopeError},
+                ),
+                "a region after a long retained source": History(
+                    (
+                        f"# {'padding' * 30}\nscope Kept\n  import lib::*\nend Kept",
+                        ghost,
+                        Rejected("use Ghost::*"),
+                    ),
+                    {},
+                    {"lib": "let value = 1\n"},
+                ),
+                "a region": History((ghost, Rejected("use Ghost::*")), {}),
+                "a nested region": History(
+                    (
+                        Fails(
+                            "scope Kept\n\n  scope Inner\n  end Inner\nend Kept\n\n"
+                            f"{crash}\n\n"
+                            "scope Ghost\n\n  scope Inner\n  end Inner\nend Ghost",
+                            "ArithmeticError",
+                        ),
+                        "use Kept::Inner::*",
+                        Rejected("use Ghost::Inner::*"),
+                    ),
+                    {},
+                ),
+            },
         )
 
-        assert not failed.ok
-        assert "shown" in failed.installed
-        built = session.eval_entry('shown(Show(show = fn(x: int) => "v%{x}"))')
-        assert built.value == TextValue("v1")
+    def test_what_names_a_type_after_the_failure_is_not_installed(self, tmp_path: Path) -> None:
+        def failed(before: str, after: str, *installed: str) -> tuple[Fails]:
+            return (
+                Fails(f"{before}let crash: decimal = 1 / 0\n{after}", "ArithmeticError", installed),
+            )
 
-    def test_runtime_failure_excludes_function_with_uninitialized_value_dependency(self) -> None:
-        session = open_session()
-
-        failed = session.eval_entry(
-            'def needs-value() -> int = value\nlet value: int = raise Abort(message = "stop")'
+        assert_histories(
+            tmp_path,
+            {
+                "aliases": History(
+                    failed(
+                        "def first() -> int = 1\ntype Box = Item\n"
+                        "def twice(count: Count) -> int = count * 2\n",
+                        "record Item\ntype Count = int",
+                        "first",
+                    ),
+                    {"fn(box: Box) => 1": AglTypeError, "twice(2)": AglScopeError},
+                ),
+                "an alias inside a type": History(
+                    failed(
+                        "type Delayed = Later\n"
+                        "def needs(value: dict[text, Delayed]) -> dict[text, Delayed] = value\n",
+                        "record Later\n  value: int",
+                    ),
+                    {
+                        "fn(later: Delayed) => 1": AglTypeError,
+                        "needs": AglScopeError,
+                        "Later(value = 1)": AglScopeError,
+                    },
+                ),
+                "a self-qualified annotation": History(
+                    failed("let p: ::R = R(value = 1)\n", "record R\n  value: int"),
+                    {"p": AglScopeError},
+                ),
+                "an enum's referenced member": History(
+                    failed("enum E = ::R\n", "record R"),
+                    {"fn(e: E) => 1": AglTypeError, "fn(r: R) => 1": AglTypeError},
+                ),
+                "an applied referenced member": History(
+                    failed("enum E = ::R[Payload]\n", "record Payload\nrecord R[T]"),
+                    {"fn(e: E) => 1": AglTypeError},
+                ),
+                "an inline member": History(
+                    failed(
+                        "def read(value: E::A) -> int = value.value\n",
+                        "enum E\n  | A(value: int)",
+                    ),
+                    {"read": AglScopeError},
+                ),
+                "the record itself": History(
+                    failed("", "record Box\n  item: int"),
+                    {
+                        "Box": AglScopeError,
+                        "Box(item = 1)": AglScopeError,
+                        "fn(b: Box) => 1": AglTypeError,
+                    },
+                ),
+                "the generic alias itself": History(
+                    failed("", "type Pair[a] = array[a]"),
+                    {"fn(xs: Pair[int]) => 1": AglTypeError},
+                ),
+                "a type parameter spelled like the type": History(
+                    failed("def identity[T](value: T) -> T = value\n", "record T", "identity"),
+                    {"identity(1)": IntValue(1), "T()": AglScopeError},
+                ),
+                "a namesake in another scope": History(
+                    failed(
+                        "scope A\n  record T\n    value: int\nend A\n\n"
+                        "def keep(value: A::T) -> A::T = value\n",
+                        "\nscope B\n  record T\n    value: int\nend B",
+                        "keep",
+                    ),
+                    {
+                        "keep(A::T(value = 1)).value": IntValue(1),
+                        "B::T(value = 1)": UnknownQualifierError,
+                    },
+                ),
+            },
         )
-
-        assert not failed.ok
-        assert "needs-value" not in failed.installed
-        assert not session.eval_entry("needs-value()").ok
-
-    def test_runtime_failure_excludes_function_with_unpromoted_method_dependency(
-        self, tmp_path: Path
-    ) -> None:
-        (tmp_path / "geometry.agl").write_text("record X\n", encoding="utf-8")
-        session = ReplSession(cwd=tmp_path)
-        assert not session.open()
-
-        failed = session.eval_entry(
-            "import geometry::{X}\n"
-            'let unavailable: int = raise Abort(message = "stop")\n'
-            "def X::m(self) -> int = unavailable\n"
-            "def call-m(value: X) -> int = value.m()"
-        )
-
-        assert not failed.ok
-        assert "call-m" not in failed.installed
-        assert session.eval_entry("import geometry::{X}").ok
-        assert not session.eval_entry("call-m(X())").ok
-
-    def test_runtime_failure_restores_replaced_nominal_receiver_method(self) -> None:
-        session = open_session()
-        assert session.eval_entry("record R").ok
-        assert session.eval_entry("def R::m(self) -> int = 1").ok
-
-        failed = session.eval_entry(
-            'let value: int = raise Abort(message = "stop")\ndef R::m(self) -> int = value'
-        )
-
-        assert not failed.ok
-        assert session.eval_entry("R().m()").value == IntValue(1)
-
-    def test_runtime_failure_restores_replaced_builtin_receiver_method(self) -> None:
-        session = open_session()
-        assert session.eval_entry("def int::m(self) -> int = 1").ok
-
-        failed = session.eval_entry(
-            'let value: int = raise Abort(message = "stop")\ndef int::m(self) -> int = value'
-        )
-
-        assert not failed.ok
-        result = session.eval_entry("(0).m()")
-        assert result.ok
-        assert result.value == IntValue(1)
-
-    def test_runtime_failure_does_not_promote_unreached_use_in_retained_scope(self) -> None:
-        session = open_session(default_stdlib=False)
-        assert session.eval_entry(
-            "scope Source\n  def leaked() -> int = 1\nend Source\n\nscope Outer\nend Outer"
-        ).ok
-
-        failed = session.eval_entry(
-            "scope Outer\nend Outer\n\n"
-            "let z: decimal = 1 / 0\n\n"
-            "scope Outer\n  use Source::*\nend Outer"
-        )
-
-        assert not failed.ok
-        assert not session.eval_entry("def Outer::call() -> int = leaked()").ok
-
-    def test_reached_use_does_not_promote_its_unreached_local_source(self) -> None:
-        session = open_session(default_stdlib=False)
-
-        failed = session.eval_entry(
-            "use Source::*\n"
-            "let z: decimal = 1 / 0\n\n"
-            "scope Source\n  let unavailable = 1\nend Source"
-        )
-
-        assert not failed.ok
-        assert not session.eval_entry("unavailable").ok
-
-    def test_runtime_failure_scope_frontier_ignores_retained_source_offsets(
-        self, tmp_path: Path
-    ) -> None:
-        (tmp_path / "lib.agl").write_text("let value = 1\n", encoding="utf-8")
-        session = ReplSession(cwd=tmp_path)
-        assert not session.open()
-        assert session.eval_entry(f"# {'padding' * 30}\nscope Kept\n  import lib::*\nend Kept").ok
-
-        failed = session.eval_entry("let z: decimal = 1 / 0\n\nscope Ghost\nend Ghost")
-
-        assert not failed.ok
-        assert not session.eval_entry("use Ghost::*").ok
-
-    def test_runtime_failure_does_not_retain_a_later_scope_region(self) -> None:
-        session = open_session(default_stdlib=False)
-
-        failed = session.eval_entry("let z: decimal = 1 / 0\n\nscope Ghost\nend Ghost")
-
-        assert not failed.ok
-        assert not session.eval_entry("use Ghost::*").ok
-
-    def test_runtime_failure_retains_a_nested_region_it_followed(self) -> None:
-        session = open_session(default_stdlib=False)
-
-        failed = session.eval_entry(
-            "scope Kept\n\n  scope Inner\n  end Inner\nend Kept\n\n"
-            "let z: decimal = 1 / 0\n\n"
-            "scope Ghost\n\n  scope Inner\n  end Inner\nend Ghost"
-        )
-
-        assert not failed.ok
-        assert session.eval_entry("use Kept::Inner::*").ok
-        assert not session.eval_entry("use Ghost::Inner::*").ok
-
-    def test_runtime_failure_excludes_what_names_a_later_type(self) -> None:
-        session = open_session(default_stdlib=False)
-
-        failed = session.eval_entry(
-            "def first() -> int = 1\n"
-            "type Box = Item\n"
-            "def twice(count: Count) -> int = count * 2\n"
-            "let z: decimal = 1 / 0\n"
-            "record Item\n"
-            "type Count = int"
-        )
-
-        assert not failed.ok
-        assert failed.installed == ("first",)
-        assert not session.eval_entry("def open(box: Box) -> int = 1").ok
-        assert not session.eval_entry("twice(2)").ok
-
-    def test_runtime_failure_excludes_function_with_unpromoted_nominal_dependency(self) -> None:
-        session = open_session()
-
-        failed = session.eval_entry(
-            "type Delayed = Later\n"
-            "def needs-type(value: dict[text, Delayed]) -> dict[text, Delayed] = value\n"
-            'let stop: int = raise Abort(message = "stop")\n'
-            "record Later\n"
-            "  value: int"
-        )
-
-        assert not failed.ok
-        assert "needs-type" not in failed.installed
-        assert "Delayed" not in session.type_names()
-        assert not session.eval_entry("needs-type").ok
-        assert not session.eval_entry("Later(value = 1)").ok
-
-    def test_runtime_failure_promotes_generic_function_independent_of_same_named_nominal(
-        self,
-    ) -> None:
-        session = open_session()
-
-        failed = session.eval_entry(
-            "def identity[T](value: T) -> T = value\n"
-            'let stop: int = raise Abort(message = "stop")\n'
-            "record T\n"
-            "  value: int"
-        )
-
-        assert not failed.ok
-        assert "identity" in failed.installed
-        assert session.eval_entry("identity(1)").value == IntValue(1)
-        assert not session.eval_entry("T(value = 1)").ok
-
-    def test_runtime_failure_distinguishes_same_named_scoped_nominal_dependencies(
-        self,
-    ) -> None:
-        session = open_session()
-
-        failed = session.eval_entry(
-            "scope A\n"
-            "  record T\n"
-            "    value: int\n"
-            "end A\n"
-            "\n"
-            "def keep(value: A::T) -> A::T = value\n"
-            'let stop: int = raise Abort(message = "stop")\n'
-            "\n"
-            "scope B\n"
-            "  record T\n"
-            "    value: int\n"
-            "end B"
-        )
-
-        assert not failed.ok
-        assert "keep" in failed.installed
-        kept = session.eval_entry("keep(A::T(value = 1))")
-        assert kept.ok, kept.diagnostics
-        assert not session.eval_entry("B::T(value = 1)").ok
 
     def test_runtime_raise_in_else_branch_returns_entry_error(self) -> None:
-        s = open_session()
+        s = open_session(default_stdlib=False)
 
         result = s.eval_entry('let x = if 0 == 1 => 1 else => raise Abort(message = "a")')
 
@@ -7054,7 +5198,7 @@ class TestFailureEffects:
         assert s.eval_entry("1").ok
 
     def test_runtime_raise_does_not_install_failing_binding_from_prior_function(self) -> None:
-        s = open_session()
+        s = open_session(default_stdlib=False)
         declare = s.eval_entry('def f[T]() -> T = raise Abort(message = "A")')
         assert declare.ok
 
@@ -7066,137 +5210,63 @@ class TestFailureEffects:
         assert [name for name, _typ, _value in s.bindings()] == ["f"]
         assert not s.eval_entry("x").ok
 
-    def test_runtime_raise_does_not_promote_let_with_unpromoted_self_qualified_type(self) -> None:
-        s = open_session()
+    def test_what_a_failing_entry_keeps(self, tmp_path: Path) -> None:
+        crash = "let crash: decimal = 1 / 0"
 
-        result = s.eval_entry(
-            'let p: ::R = R(value = 1)\nlet stop: int = raise Abort(message = "stop")\n'
-            "record R\n  value: int"
+        def failed(text: str, *installed: str) -> Fails:
+            return Fails(text, "ArithmeticError", installed)
+
+        assert_histories(
+            tmp_path,
+            {
+                "a generic function after it": History(
+                    (failed(f"{crash}\ndef later[T](x: T) -> T = x", "later"),),
+                    {"later(1)": IntValue(1)},
+                ),
+                "what is before it, and a function after it": History(
+                    (
+                        failed(
+                            f"let before = 1\n{crash}\ndef later() -> int = 4", "before", "later"
+                        ),
+                    ),
+                    {"before + later()": IntValue(5), "crash": AglScopeError},
+                ),
+                "no exception after it": History(
+                    (failed(f"{crash}\nexception Later extends Exception\n  code: int"),),
+                    {"Later": AglScopeError, 'Later(message = "m", code = 3)': AglScopeError},
+                ),
+                "exceptions before it": History(
+                    (
+                        failed(
+                            "exception Before extends Exception\n  code: int\n"
+                            f"exception Child extends Before\n  detail: int\n{crash}",
+                            "Before",
+                            "Child",
+                        ),
+                    ),
+                    {
+                        'Before(message = "m", code = 3).code': IntValue(3),
+                        'Child(message = "m", code = 3, detail = 4).detail': IntValue(4),
+                    },
+                ),
+                "a record before it, and no value after it": History(
+                    (failed(f"record Box\n  value: int\n{crash}\nlet after = 9\nafter", "Box"),),
+                    {"Box(value = 3).value": IntValue(3), "after": AglScopeError},
+                ),
+                "assignments to retained variables": History(
+                    ("var v = 1\nvar xs = [1, 2, 3]", failed(f"v := 99\nxs[0] := 99\n{crash}")),
+                    {
+                        "v": IntValue(99),
+                        "xs": ArrayValue([IntValue(99), IntValue(2), IntValue(3)]),
+                    },
+                ),
+            },
         )
-
-        assert not result.ok
-        assert not s.eval_entry("p").ok
-
-    def test_runtime_raise_does_not_promote_later_type(self) -> None:
-        s = open_session()
-        result = s.eval_entry("let z: decimal = 1 / 0\nrecord After\n  value: int")
-        assert not result.ok
-        assert not s.eval_entry("After").ok
-        assert not s.eval_entry("After(value = 3)").ok
-
-    def test_runtime_raise_does_not_promote_enum_without_its_later_referenced_member(
-        self,
-    ) -> None:
-        s = open_session()
-
-        failed = s.eval_entry("enum E = ::R\nlet z: decimal = 1 / 0\nrecord R")
-
-        assert not failed.ok
-        assert "E" not in failed.installed
-        assert "E" not in s.type_names()
-        assert "R" not in s.type_names()
-
-    def test_runtime_raise_tracks_applied_referenced_member_dependencies(self) -> None:
-        s = open_session()
-
-        failed = s.eval_entry(
-            "enum E = ::R[Payload]\nlet z: decimal = 1 / 0\nrecord Payload\nrecord R[T]"
-        )
-
-        assert not failed.ok
-        assert "E" not in s.type_names()
-
-    def test_runtime_raise_does_not_promote_function_typed_with_later_inline_member(
-        self,
-    ) -> None:
-        s = open_session()
-
-        failed = s.eval_entry(
-            "def read(value: E::A) -> int = value.value\n"
-            "let z: decimal = 1 / 0\n"
-            "enum E\n"
-            "  | A(value: int)"
-        )
-
-        assert not failed.ok
-        assert "read" not in failed.installed
-        assert not s.eval_entry("read").ok
-
-    def test_runtime_raise_retains_completed_function_initializer_metadata(self) -> None:
-        s = open_session()
-        failed = s.eval_entry("let z: decimal = 1 / 0\ndef later[T](x: T) -> T = x")
-
-        assert not failed.ok
-        assert s.eval_entry("later(1)").value_type == IntType()
-
-    def test_runtime_failure_promotes_function_declared_after_failing_source_item(self) -> None:
-        s = open_session()
-        failed = s.eval_entry(
-            'let before = 1\nlet stop: int = raise Abort(message = "stop")\ndef later() -> int = 4'
-        )
-
-        assert not failed.ok
-        assert set(failed.installed) == {"before", "later"}
-        assert s.eval_entry("later()").value == IntValue(4)
-        assert not s.eval_entry("stop").ok
-
-    def test_runtime_raise_does_not_promote_later_exception_type(self) -> None:
-        s = open_session()
-        result = s.eval_entry(
-            "let z: decimal = 1 / 0\nexception Later extends Exception\n  code: int"
-        )
-        assert not result.ok
-        assert not s.eval_entry("Later").ok
-        assert not s.eval_entry('Later(message = "m", code = 3)').ok
-
-    def test_runtime_raise_promotes_prior_exception_constructor(self) -> None:
-        s = open_session()
-        result = s.eval_entry(
-            "exception Before extends Exception\n"
-            "  code: int\n"
-            "exception Child extends Before\n"
-            "  detail: int\n"
-            "let z: decimal = 1 / 0"
-        )
-        assert not result.ok
-        assert s.eval_entry('Before(message = "m", code = 3)').ok
-        assert s.eval_entry('Child(message = "m", code = 3, detail = 4)').ok
-
-    def test_runtime_raise_preserves_prior_type_but_not_later_binding(self) -> None:
-        s = open_session()
-        result = s.eval_entry(
-            "record Box\n  value: int\nlet z: decimal = 1 / 0\nlet after = 9\nafter"
-        )
-        assert not result.ok
-        assert s.eval_entry("Box(value = 3)").ok
-        assert not s.eval_entry("after").ok
-
-    def test_runtime_raise_preserves_assign_to_prior_var(self) -> None:
-        s = open_session()
-        r1 = s.eval_entry("var v = 1")
-        assert r1.ok
-        r2 = s.eval_entry("v := 99\nlet z: decimal = 1 / 0")
-        assert not r2.ok
-        assert r2.error is not None
-        vals = {n: _int(v) for n, _t, v in s.bindings()}
-        assert vals["v"] == 99
-
-    def test_runtime_raise_preserves_indexed_assign_to_prior_var(self) -> None:
-        from agnette.agl.semantics.values import ArrayValue, IntValue
-
-        s = open_session()
-        r1 = s.eval_entry("var xs = [1, 2, 3]")
-        assert r1.ok
-        r2 = s.eval_entry("xs[0] := 99\nlet z: decimal = 1 / 0")
-        assert not r2.ok
-        assert r2.error is not None
-        vals = {n: v for n, _t, v in s.bindings()}
-        assert vals["xs"] == ArrayValue([IntValue(99), IntValue(2), IntValue(3)])
 
     def test_successful_assign_to_prior_var_persists(self) -> None:
         # The positive counterpart: a successful ``:=`` in a later entry DOES
         # persist into the session.
-        s = open_session()
+        s = open_session(default_stdlib=False)
         s.eval_entry("var v = 1")
         r = s.eval_entry("v := 5")
         assert r.ok
@@ -7204,7 +5274,7 @@ class TestFailureEffects:
         assert vals["v"] == 5
 
     def test_syntax_error_does_not_advance_state(self) -> None:
-        s = open_session()
+        s = open_session(default_stdlib=False)
         r = s.eval_entry("let = = =")
         assert not r.ok
         assert r.diagnostics
@@ -7228,86 +5298,33 @@ class TestUnpromotedDeclarationTables:
     :class:`TestFailureEffects`.
     """
 
-    def test_unpromoted_method_on_a_nominal_receiver_is_unreachable(self) -> None:
-        session = open_session()
-        assert session.eval_entry("record R").ok
-
-        failed = session.eval_entry(
-            'let value: int = raise Abort(message = "stop")\ndef R::fresh(self) -> int = value'
-        )
-
-        assert not failed.ok
-        assert not session.eval_entry("R().fresh()").ok
-
-    def test_unpromoted_method_on_a_builtin_receiver_is_unreachable(self) -> None:
-        session = open_session()
-
-        failed = session.eval_entry(
-            'let value: int = raise Abort(message = "stop")\ndef int::fresh(self) -> int = value'
-        )
-
-        assert not failed.ok
-        assert not session.eval_entry("(0).fresh()").ok
-
-    def test_unpromoted_record_is_not_nameable_by_a_later_annotation(self) -> None:
-        session = open_session()
-
-        failed = session.eval_entry(
-            'let value: int = raise Abort(message = "stop")\nrecord Box\n  item: int'
-        )
-
-        assert not failed.ok
-        assert "Box" not in session.type_names()
-        assert not session.eval_entry("Box(item = 1)").ok
-        # The name index alone is not enough: an annotation reads the type
-        # namespace, which the entry also wrote.
-        assert not session.eval_entry("def take(b: Box) -> int = 1").ok
-
-    def test_unpromoted_generic_alias_leaves_no_type_parameters(self) -> None:
-        session = open_session()
-
-        failed = session.eval_entry(
-            'let value: int = raise Abort(message = "stop")\ntype Pair[a] = array[a]'
-        )
-
-        assert not failed.ok
-        assert "Pair" not in session.type_names()
-        assert not session.eval_entry("def take(xs: Pair[int]) -> int = 1").ok
-
-    @pytest.mark.parametrize(
-        ("setup", "declarations", "spelling", "promoted"),
-        [
-            pytest.param("", "type A = int", "A", False, id="root-alias"),
-            pytest.param("", "type A = int", "::A", False, id="anchored-root-alias"),
-            pytest.param("", "scope S\n  type A = int\nend S", "S::A", False, id="region-alias"),
-            pytest.param(
-                "", "scope S\n  type A = int\nend S", "::S::A", False, id="anchored-region-alias"
-            ),
-            pytest.param(
-                "import lib::*",
-                "scope S\n  type A = bool\nend S",
-                "A",
-                True,
-                id="imported-alias-beside-a-region-alias",
-            ),
-        ],
-    )
-    def test_a_declaration_is_promoted_only_with_the_alias_it_selects(
-        self, tmp_path: Path, setup: str, declarations: str, spelling: str, promoted: bool
-    ) -> None:
+    def test_a_declaration_is_promoted_only_with_the_alias_it_selects(self, tmp_path: Path) -> None:
         """A function whose signature names an alias the failed entry never promotes stays out."""
-        (tmp_path / "lib.agl").write_text("type A = int\n", encoding="utf-8")
-        session = repl_session_with_root(tmp_path)
-        session.open()
-        if setup:
-            assert session.eval_entry(setup).ok
-
-        failed = session.eval_entry(
-            f"def take(x: {spelling}) -> int = 1\nlet boom: int = [1][5]\n{declarations}"
+        region = "scope S\n  type A = int\nend S"
+        histories = {
+            f"{spelling} of {declared}": History(
+                (Fails(f"def take(x: {spelling}) -> int = 1\nlet boom = [1][5]\n{declared}"),),
+                {"take(1)": AglScopeError},
+            )
+            for spelling, declared in (
+                ("A", "type A = int"),
+                ("::A", "type A = int"),
+                ("S::A", region),
+                ("::S::A", region),
+            )
+        }
+        histories["an imported alias beside a region's"] = History(
+            (
+                "import lib::*",
+                Fails(
+                    "def take(x: A) -> int = 1\nlet boom = [1][5]\n\n"
+                    "scope S\n  type A = bool\nend S"
+                ),
+            ),
+            {"take(1)": IntValue(1)},
+            {"lib": "type A = int\n"},
         )
-
-        assert not failed.ok
-        assert session.eval_entry("take", check_only=True).ok is promoted
+        assert_histories(tmp_path, histories)
 
 
 # ---------------------------------------------------------------------------
@@ -7345,7 +5362,7 @@ class TestExactlyOnce:
     ) -> None:
         from agnette.agl.semantics.types import BottomType
 
-        session = open_session()
+        session = open_session(default_stdlib=False)
         result = session.eval_entry(
             'let doomed: int = raise Abort(message = "stop")', check_only=True
         )
@@ -7457,7 +5474,7 @@ class TestReset:
         assert host.default(agent, "Cli", env={}) != first
 
     def test_reset_clears_all_state(self) -> None:
-        s = open_session()
+        s = open_session(default_stdlib=False)
         s.eval_entry("let x = 1")
         s.reset()
         assert s.bindings() == []
@@ -7467,7 +5484,7 @@ class TestReset:
         assert not r.ok
 
     def test_reset_restarts_node_ids(self) -> None:
-        s = open_session()
+        s = open_session(default_stdlib=False)
         s.eval_entry("let a = 1")
         s.reset()
         r = s.eval_entry("let a = 2")
@@ -7475,7 +5492,7 @@ class TestReset:
         assert _int({name: value for name, _typ, value in s.bindings()}["a"]) == 2
 
     def test_reset_clears_retained_uses(self) -> None:
-        s = open_session()
+        s = open_session(default_stdlib=False)
         assert s.eval_entry("scope Tools\n  def twice(x: int) -> int = x * 2\nend Tools").ok
         assert s.eval_entry("use Tools::*").ok
         assert s.eval_entry("twice(3)").ok
@@ -7508,7 +5525,7 @@ class TestLoadFile:
     ) -> None:
         f = tmp_path / "saved.agl"
         f.write_text(transcript)
-        s = open_session()
+        s = open_session(default_stdlib=False)
 
         results = s.load_file(f)
 
@@ -7518,7 +5535,7 @@ class TestLoadFile:
     def test_load_file_executes_into_session(self, tmp_path: Path) -> None:
         f = tmp_path / "prog.agl"
         f.write_text("let a = 1\nlet b = a + 2\n")
-        s = open_session()
+        s = open_session(default_stdlib=False)
         results = s.load_file(f)
         assert all(r.ok for r in results)
         assert len(results) == 2
@@ -7546,7 +5563,7 @@ class TestLoadFile:
             encoding="utf-8",
         )
 
-        session = open_session()
+        session = open_session(default_stdlib=False)
         results = session.load_file(transcript)
 
         assert len(results) == 2
@@ -7557,25 +5574,25 @@ class TestLoadFile:
     def test_load_file_incremental_redefinition_round_trips(self, tmp_path: Path) -> None:
         # Redefinition across entries is supported; a saved transcript containing
         # a redefinition must reload because :load runs one statement per entry.
-        a = open_session()
+        a = open_session(default_stdlib=False)
         a.eval_entry("let x = 1")
         a.eval_entry("let x = 2")
         f = tmp_path / "redef.agl"
         f.write_text(a.dump_source())
 
-        b = open_session()
+        b = open_session(default_stdlib=False)
         results = b.load_file(f)
         assert all(r.ok for r in results)
         vals = {n: _int(v) for n, _t, v in b.bindings()}
         assert vals == {"x": 2}
 
     def test_load_file_round_trips_a_forward_resolved_use_entry(self, tmp_path: Path) -> None:
-        original = open_session()
+        original = open_session(default_stdlib=False)
         assert original.eval_entry("use S::*\ndef S::value() -> int = 1").ok
         transcript = tmp_path / "session.agl"
         transcript.write_text(original.dump_source(), encoding="utf-8")
 
-        loaded = open_session()
+        loaded = open_session(default_stdlib=False)
         results = loaded.load_file(transcript)
 
         assert all(result.ok for result in results)
@@ -7584,13 +5601,13 @@ class TestLoadFile:
         assert value.value == IntValue(1)
 
     def test_load_file_round_trips_a_use_after_a_declaration(self, tmp_path: Path) -> None:
-        original = open_session()
+        original = open_session(default_stdlib=False)
         assert original.eval_entry("scope S\n  def value() -> int = 1\nend S").ok
         assert original.eval_entry("use S::*").ok
         transcript = tmp_path / "session.agl"
         transcript.write_text(original.dump_source(), encoding="utf-8")
 
-        loaded = open_session()
+        loaded = open_session(default_stdlib=False)
         results = loaded.load_file(transcript)
 
         assert all(result.ok for result in results)
@@ -7607,7 +5624,7 @@ class TestLoadFile:
             "def increment(n: int) = n + 1\n"
             "def reset(_: Counter) = Counter::zero\n"
         )
-        session = open_session()
+        session = open_session(default_stdlib=False)
 
         first = session.load_file(f)
         second = session.load_file(f)
@@ -7618,13 +5635,13 @@ class TestLoadFile:
         assert _int(result.value) == 3
 
     def test_load_file_multi_binding_round_trips(self, tmp_path: Path) -> None:
-        a = open_session()
+        a = open_session(default_stdlib=False)
         a.eval_entry("let a = 1")
         a.eval_entry("let b = a + 1")
         f = tmp_path / "multi.agl"
         f.write_text(a.dump_source())
 
-        b = open_session()
+        b = open_session(default_stdlib=False)
         results = b.load_file(f)
         assert all(r.ok for r in results)
         vals = {n: _int(v) for n, _t, v in b.bindings()}
@@ -7643,7 +5660,7 @@ class TestLoadFile:
             '  label := "many"\n'
             "label\n"
         )
-        s = open_session()
+        s = open_session(default_stdlib=False)
         results = s.load_file(f)
         assert all(r.ok for r in results), [r.diagnostics for r in results if not r.ok]
         vals = {n: v for n, _t, v in s.bindings()}
@@ -7652,7 +5669,7 @@ class TestLoadFile:
     def test_load_file_record_block_slices_correctly(self, tmp_path: Path) -> None:
         f = tmp_path / "rec.agl"
         f.write_text("record Point\n    x: int\n    y: int\nlet p = Point(x = 1, y = 2)\np.x\n")
-        s = open_session()
+        s = open_session(default_stdlib=False)
         results = s.load_file(f)
         assert all(r.ok for r in results), [r.diagnostics for r in results if not r.ok]
         assert results[-1].value is not None
@@ -7665,7 +5682,7 @@ class TestLoadFile:
             "let z: decimal = 1 / 0\n"  # runtime raise — halts the load here
             "let b = 99\n"  # never reached
         )
-        s = open_session()
+        s = open_session(default_stdlib=False)
         results = s.load_file(f)
         # The load halted at the failing statement; nothing after it ran.
         assert len(results) == 2
@@ -7678,7 +5695,7 @@ class TestLoadFile:
     def test_load_file_syntax_error_single_failed_result(self, tmp_path: Path) -> None:
         f = tmp_path / "syntax.agl"
         f.write_text("let = oops\n")
-        s = open_session()
+        s = open_session(default_stdlib=False)
         results = s.load_file(f)
         assert len(results) == 1
         assert not results[0].ok
@@ -7687,7 +5704,7 @@ class TestLoadFile:
     def test_load_file_empty_file_no_results(self, tmp_path: Path) -> None:
         f = tmp_path / "empty.agl"
         f.write_text("")
-        s = open_session()
+        s = open_session(default_stdlib=False)
         results = s.load_file(f)
         assert results == []
         assert s.bindings() == []
@@ -7695,7 +5712,7 @@ class TestLoadFile:
     def test_load_file_comment_only_no_results(self, tmp_path: Path) -> None:
         f = tmp_path / "comments.agl"
         f.write_text("# just a comment\n# and another\n")
-        s = open_session()
+        s = open_session(default_stdlib=False)
         results = s.load_file(f)
         assert results == []
         assert s.bindings() == []
@@ -7708,7 +5725,7 @@ class TestLoadFile:
 
 class TestDumpSource:
     def test_dump_source_accumulates_successful_entries(self) -> None:
-        s = open_session()
+        s = open_session(default_stdlib=False)
         s.eval_entry("let a = 1")
         s.eval_entry("let b = 2")
         assert s.dump_source() == (
@@ -7716,7 +5733,7 @@ class TestDumpSource:
         )
 
     def test_dump_source_excludes_failed_entries(self) -> None:
-        s = open_session()
+        s = open_session(default_stdlib=False)
         s.eval_entry("let a = 1")
         s.eval_entry("let z: decimal = 1 / 0")  # runtime fail
         s.eval_entry('let b = a + "x"')  # type fail
@@ -7730,7 +5747,7 @@ class TestDumpSource:
 
 class TestWarnings:
     def test_non_exhaustive_case_error_surfaced(self) -> None:
-        s = open_session()
+        s = open_session(default_stdlib=False)
         s.eval_entry("enum R\n  | Pass\n  | Fail")
         s.eval_entry("let r: R = Pass")
         r = s.eval_entry("case r of\n  | Pass() => ()")
@@ -7742,7 +5759,7 @@ class TestWarnings:
     def test_tab_warning_surfaced(self) -> None:
         # A TAB character in the entry source surfaces a per-entry advisory
         # warning (mirroring ``PipelineDriver.run``), without failing the entry.
-        s = open_session()
+        s = open_session(default_stdlib=False)
         r = s.eval_entry("let x =\t1")
         assert r.ok
         assert [w.warning_name for w in r.warnings] == [TAB_INDENTATION.name]
@@ -7758,7 +5775,7 @@ class TestEntryResultFailure:
     """
 
     def test_parse_error_sets_failure(self) -> None:
-        s = open_session()
+        s = open_session(default_stdlib=False)
         text = "let = oops"
         r = s.eval_entry(text)
         assert not r.ok
@@ -7771,7 +5788,7 @@ class TestEntryResultFailure:
         text = "let = oops\n"
         f = tmp_path / "syntax.agl"
         f.write_text(text, encoding="utf-8")
-        s = open_session()
+        s = open_session(default_stdlib=False)
         results = s.load_file(f)
         assert len(results) == 1
         assert not results[0].ok
@@ -7782,7 +5799,7 @@ class TestEntryResultFailure:
         assert text[span.start_offset : span.end_offset] == "="
 
     def test_scope_error_sets_failure(self) -> None:
-        s = open_session()
+        s = open_session(default_stdlib=False)
         text = "undefined_name_xyz"
         r = s.eval_entry(text)
         assert not r.ok
@@ -7792,7 +5809,7 @@ class TestEntryResultFailure:
         assert text[span.start_offset : span.end_offset] == text
 
     def test_typecheck_error_sets_failure(self) -> None:
-        s = open_session()
+        s = open_session(default_stdlib=False)
         text = 'let b: int = "oops"'
         r = s.eval_entry(text)
         assert not r.ok
@@ -7802,7 +5819,7 @@ class TestEntryResultFailure:
         assert text[span.start_offset : span.end_offset] == text
 
     def test_match_compile_error_sets_failure(self) -> None:
-        s = open_session()
+        s = open_session(default_stdlib=False)
         assert s.eval_entry("enum Shape\n  | Circle\n  | Square").ok
         text = "let f = fn(s: Shape) => case s of | Circle => 1"
         r = s.eval_entry(text)
@@ -7814,7 +5831,7 @@ class TestEntryResultFailure:
 
     @pytest.mark.own_thread
     def test_lowering_nesting_too_deep_sets_failure_with_no_span(self) -> None:
-        s = open_session()
+        s = open_session(default_stdlib=False)
         text = "let deep: int = " + "+".join(["1"] * 1200)
         r = s.eval_entry(text)
         assert not r.ok
@@ -7824,7 +5841,7 @@ class TestEntryResultFailure:
 
     def test_type_entry_hidden_member_sets_failure(self, tmp_path: Path) -> None:
         (tmp_path / "m.agl").write_text("enum Color = Red | Blue\n", encoding="utf-8")
-        s = repl_session_with_root(tmp_path)
+        s = repl_session_with_root(tmp_path, default_stdlib=False)
         assert s.eval_entry("import m::* hiding Color::Red").ok
         assert s.eval_entry("type C = Color").ok
         text = "C::Red"
@@ -7836,13 +5853,13 @@ class TestEntryResultFailure:
         assert text[span.start_offset : span.end_offset] == text
 
     def test_successful_entry_has_no_failure(self) -> None:
-        s = open_session()
+        s = open_session(default_stdlib=False)
         r = s.eval_entry("1 + 1")
         assert r.ok
         assert r.failure is None
 
     def test_runtime_error_has_no_failure(self) -> None:
-        s = open_session()
+        s = open_session(default_stdlib=False)
         r = s.eval_entry("let z: decimal = 1 / 0")
         assert not r.ok
         assert r.error is not None
@@ -7856,7 +5873,7 @@ class TestEntryResultFailure:
         ) -> Mapping[HostParamKey, HostValue]:
             return {params[0].key: declared_value("oops")}
 
-        s = repl_session_with_root(tmp_path, param_seed_resolver=resolve)
+        s = repl_session_with_root(tmp_path, param_seed_resolver=resolve, default_stdlib=False)
         r = s.eval_entry("import settings\nsettings::value")
         assert not r.ok
         assert r.diagnostics
@@ -7875,7 +5892,7 @@ class TestEntryResultFailure:
             "extern def add_one(x: int) -> int\n", encoding="utf-8"
         )
         (tmp_path / "extlib.py").write_text("def add_one(x)\n  return x + 1\n", encoding="utf-8")
-        s = repl_session_with_root(tmp_path)
+        s = repl_session_with_root(tmp_path, default_stdlib=False)
         r = s.eval_entry("import extlib::*")
         assert not r.ok
         assert r.diagnostics
@@ -7992,6 +6009,7 @@ class TestTraceLogging:
         s = open_session(
             trace_path=trace,
             engine_base={"agent": agent_value("AgentCommand", command="agent -p 'open")},
+            default_stdlib=False,
         )
         assert not s.eval_entry("1 + 1").ok
 
@@ -8055,7 +6073,7 @@ class TestTraceLogging:
 
 class TestSnapshotOptimisation:
     def test_assign_to_prior_binding_in_raising_entry_persists(self) -> None:
-        s = open_session()
+        s = open_session(default_stdlib=False)
         r1 = s.eval_entry("var counter = 0")
         assert r1.ok
         # This entry assigns counter=99 then raises (division by zero).
@@ -8072,7 +6090,7 @@ class TestSnapshotOptimisation:
         This guards that the optimisation (no snapshot for assignment-free entries) does
         not accidentally allow prior bindings to be mutated on success.
         """
-        s = open_session()
+        s = open_session(default_stdlib=False)
         s.eval_entry("var a = 1")
         s.eval_entry("let b = 2")
         # An entry that only reads a and b, with no assignment.
@@ -8084,7 +6102,7 @@ class TestSnapshotOptimisation:
 
     def test_entry_with_only_new_bindings_does_not_disturb_prior(self) -> None:
         """Adding new bindings in an entry that raises leaves old bindings clean."""
-        s = open_session()
+        s = open_session(default_stdlib=False)
         s.eval_entry("let x = 10")
         # Entry raises; it tries to add a new binding (no assignment to prior state).
         r = s.eval_entry("let _fail: decimal = 1 / 0")
@@ -8102,7 +6120,7 @@ class TestIfExpr:
     def test_parenthesized_if_expr_echoes_value(self) -> None:
         # A parenthesized if-expression at the prompt wraps into an ExprStmt,
         # so _classify returns "expression" and the evaluated value is echoed.
-        s = open_session()
+        s = open_session(default_stdlib=False)
         r = s.eval_entry("(if true => 1 | else => 2)")
         assert r.ok
         assert r.kind == "expression"
@@ -8111,7 +6129,7 @@ class TestIfExpr:
 
     def test_parenthesized_if_expr_else_branch_taken(self) -> None:
         # Verify the else branch is taken when the condition is false.
-        s = open_session()
+        s = open_session(default_stdlib=False)
         r = s.eval_entry("(if false => 1 | else => 2)")
         assert r.ok
         assert r.kind == "expression"
@@ -8120,7 +6138,7 @@ class TestIfExpr:
 
     def test_parenthesized_if_expr_leading_pipe_echoes_value(self) -> None:
         # The leading-pipe form inside parens also works as an expression echo.
-        s = open_session()
+        s = open_session(default_stdlib=False)
         r = s.eval_entry("(if | true => 10 | else => 20)")
         assert r.ok
         assert r.kind == "expression"
@@ -8131,7 +6149,7 @@ class TestIfExpr:
         # In AgL, ``if`` is a value-producing expression.  A bare ``if`` entry
         # at the prompt is classified as "expression" (it yields a value).
         # The value is unit when the branches are statement-like (e.g. ``:=``).
-        s = open_session()
+        s = open_session(default_stdlib=False)
         s.eval_entry("var x = 0")
         r = s.eval_entry("if true =>\n    x := 42\n| else =>\n    x := 0")
         assert r.ok
@@ -8144,7 +6162,7 @@ class TestIfExpr:
     def test_if_expr_in_let_binding_echoes_value(self) -> None:
         # An if-expression used in a let binding produces a binding echo with
         # the correct value and type.
-        s = open_session()
+        s = open_session(default_stdlib=False)
         r = s.eval_entry("let result = if true => 7 | else => 3")
         assert r.ok
         assert r.kind == "binding"
@@ -8165,7 +6183,7 @@ class TestDoExpr:
         # as "expression" (not statement), and the ``:=`` side-effect must be
         # visible in the session after promotion.  This exercises the Do branch
         # in ``_assign_targets_in_program`` (session.py lines 80-81).
-        s = open_session()
+        s = open_session(default_stdlib=False)
         s.eval_entry("var counter = 0")
         r = s.eval_entry("do\n  counter := counter + 1\nuntil counter >= 3\ncounter")
         assert r.ok
@@ -8176,7 +6194,7 @@ class TestDoExpr:
     def test_do_loop_assignment_rolls_back_on_error(self) -> None:
         # A ``:=`` inside a failing do-loop entry rolls back atomically: the
         # var is restored to its pre-entry value.
-        s = open_session()
+        s = open_session(default_stdlib=False)
         s.eval_entry("var x = 0")
         # The loop mutates x but the trailing type error kills the entry.
         r = s.eval_entry('do\n  x := x + 1\nuntil x >= 2\nlet bad: int = "oops"')
@@ -8187,7 +6205,7 @@ class TestDoExpr:
 
 class TestIndexedAssignTargets:
     def test_nested_indexed_assign_rolls_back_on_error(self) -> None:
-        s = open_session()
+        s = open_session(default_stdlib=False)
         s.eval_entry("var xs = [[1, 2]]")
         r = s.eval_entry('xs[0][1] := 9\nlet bad: int = "oops"')
         assert not r.ok
@@ -8205,7 +6223,7 @@ class TestTryExpr:
         # A ``try`` expression containing a ``:=`` in its body must have the
         # ``:=`` target detected by ``_assign_targets_in_program``
         # so the var is included in atomic rollback tracking.
-        s = open_session()
+        s = open_session(default_stdlib=False)
         s.eval_entry("var x = 0")
         r = s.eval_entry("try\n  x := 1\ncatch _ =>\n  x := 99\nx")
         assert r.ok
@@ -8215,7 +6233,7 @@ class TestTryExpr:
     def test_try_assign_target_detected_in_handler(self) -> None:
         # A ``:=`` inside a catch handler must also be detected so
         # the var snapshot is captured before the entry runs.
-        s = open_session()
+        s = open_session(default_stdlib=False)
         s.eval_entry("var x = 0")
         # The handler assignment path requires the try body to raise, which is tricky
         # to trigger without a real exception; we just verify that an assignment inside
@@ -8228,7 +6246,7 @@ class TestTryExpr:
     def test_try_assignment_rolls_back_on_type_error(self) -> None:
         # A type error in the same entry causes the whole entry to roll back,
         # including any ``:=`` in a try body.
-        s = open_session()
+        s = open_session(default_stdlib=False)
         s.eval_entry("var x = 0")
         r = s.eval_entry('try\n  x := 5\ncatch _ =>\n  ()\nlet bad: int = "oops"')
         assert not r.ok
@@ -8245,7 +6263,7 @@ class TestFuncDef:
     def test_funcdef_classified_as_declaration(self) -> None:
         # A bare ``def`` entry must be classified as "declaration" with the
         # function name as the declared name.
-        s = open_session()
+        s = open_session(default_stdlib=False)
         r = s.eval_entry("def double(x: int) -> int = x * 2")
         assert r.ok
         assert r.kind == "declaration"
@@ -8255,7 +6273,7 @@ class TestFuncDef:
         # A function defined in one REPL entry must be callable in a later entry
         # (cross-entry callability via TypeEnvironment.seed_from + closure
         # promotion into session scope).
-        s = open_session()
+        s = open_session(default_stdlib=False)
         s.eval_entry("def add(a: int, b: int) -> int = a + b")
         r = s.eval_entry("add(3, 4)")
         assert r.ok
@@ -8263,7 +6281,7 @@ class TestFuncDef:
         assert _int(r.value) == 7
 
     def test_typed_nullary_constructor_call_as_juxt_arg(self) -> None:
-        s = open_session()
+        s = open_session(default_stdlib=False)
         r = s.eval_entry(
             "enum Opt[T]\n  | None\ndef f(x: Opt[int]) -> bool = false\nf Opt[int]::None()"
         )
@@ -8273,7 +6291,7 @@ class TestFuncDef:
 
     def test_funcdef_result_used_in_binding(self) -> None:
         # A function defined in entry 1 can be used in a let-binding in entry 2.
-        s = open_session()
+        s = open_session(default_stdlib=False)
         s.eval_entry("def square(n: int) -> int = n * n")
         r = s.eval_entry("let result = square(5)")
         assert r.ok
@@ -8285,100 +6303,59 @@ class TestFuncDef:
     def test_funcdef_failed_entry_does_not_persist(self) -> None:
         # A function in a failing entry (type error) must not be callable in
         # the next entry — atomic rollback must erase the definition.
-        s = open_session()
+        s = open_session(default_stdlib=False)
         bad = s.eval_entry('def broken(x: int) -> int = x\nlet y: int = "oops"')
         assert not bad.ok
         r = s.eval_entry("broken(1)")
         assert not r.ok  # broken not in scope
 
-    def test_runtime_failure_promotes_scoped_types_by_completed_initializers(self) -> None:
-        """A scoped type follows the same completion rule as a root type.
+    def test_runtime_failure_keeps_only_what_its_regions_completed(self, tmp_path: Path) -> None:
+        """Each declaration of a region completes on its own, and a later one is unknown."""
 
-        The region completed before the failing statement, so its member stays
-        usable; a region after the failure never took effect.
-        """
-        s = open_session()
-        before = s.eval_entry("scope A\n  record Token\nend A\n\n1 / 0")
-        assert not before.ok
-        assert s.eval_entry("A::Token()").ok
+        def failed(text: str) -> tuple[Fails]:
+            return (Fails(text, "ArithmeticError"),)
 
-        after = s.eval_entry("let z: decimal = 1 / 0\n\nscope B\n  record Later\nend B")
-        assert not after.ok
-        assert not s.eval_entry("B::Later()").ok
-
-    def test_runtime_failure_promotes_only_the_completed_binder_in_a_region(self) -> None:
-        """A region is not one promotable group: each binder completes on its own.
-
-        ``A::a``'s initializer runs and completes before ``A::b``'s raises, so
-        only ``a`` may be promoted — a failed sibling binder in the same region
-        must not be treated as completed merely because it shares the region.
-        """
-        s = open_session()
-        failed = s.eval_entry("scope A\n  let a = 1\n  var b = 1 / 0\nend A")
-        assert not failed.ok
-        assert s.eval_entry("A::a").value == IntValue(1)
-        assert not s.eval_entry("A::b").ok
-
-    def test_runtime_failure_after_region_form_scoped_let_gives_clean_diagnostic(self) -> None:
-        """A region-form ``let`` past a failing sibling initializer never ran.
-
-        Regression test: ``d``'s scope-member ref keys on its pattern binder
-        candidate node id, not the ``LetDecl`` node's own id; the promotion
-        plan's node-id set must be computed the same way, or ``d`` is treated
-        as unconditionally promoted and later lookup crashes the session
-        instead of diagnosing cleanly.
-        """
-        s = open_session()
-        failed = s.eval_entry("scope A\n  let a = 1\n  var c = 1 / 0\n  let d = 4\nend A")
-        assert not failed.ok
-        r = s.eval_entry("A::d")
-        assert not r.ok
-
-    def test_runtime_failure_after_scoped_let_in_nested_region_gives_clean_diagnostic(
-        self,
-    ) -> None:
-        """The region-form ``let`` fix also holds across nested regions."""
-        s = open_session()
-        failed = s.eval_entry(
-            "scope A\n"
-            "  let a = 1\n"
-            "\n"
-            "  scope B\n"
-            "    var c = 1 / 0\n"
-            "    let d = 4\n"
-            "  end B\n"
-            "\n"
-            "  let e = 5\n"
-            "end A"
+        assert_histories(
+            tmp_path,
+            {
+                "a type before": History(
+                    failed("scope A\n  record Token\nend A\n\n1 / 0"), {"A::Token()": ACCEPTED}
+                ),
+                "a type after": History(
+                    failed("let z: decimal = 1 / 0\n\nscope B\n  record Later\nend B"),
+                    {"B::Later()": UnknownQualifierError},
+                ),
+                "bindings of one region": History(
+                    failed(
+                        "scope A\n  let a = 1\n  var c = 1 / 0\n  let d = 4\n  var e = 5\nend A"
+                    ),
+                    {
+                        "A::a": IntValue(1),
+                        "A::c": UnknownMemberError,
+                        "A::d": UnknownMemberError,
+                        "A::e": UnknownMemberError,
+                    },
+                ),
+                "bindings of a nested region": History(
+                    failed(
+                        "scope A\n  let a = 1\n\n  scope B\n    var c = 1 / 0\n    let d = 4\n"
+                        "  end B\n\n  let e = 5\nend A"
+                    ),
+                    {"A::e": UnknownMemberError, "A::B::d": UnknownMemberError},
+                ),
+                "bindings of a reopened region": History(
+                    failed(
+                        "scope A\n  let a = 1\nend A\n\n"
+                        "scope A\n  var b = 1 / 0\n  let c = 4\nend A"
+                    ),
+                    {"A::c": UnknownMemberError},
+                ),
+                "shorthand bindings": History(
+                    failed("let A::a = 1\nvar A::c = 1 / 0\nlet A::d = 4"),
+                    {"A::d": UnknownMemberError},
+                ),
+            },
         )
-        assert not failed.ok
-        assert not s.eval_entry("A::e").ok
-        assert not s.eval_entry("A::B::d").ok
-
-    def test_runtime_failure_after_scoped_let_in_repeated_region_gives_clean_diagnostic(
-        self,
-    ) -> None:
-        """The region-form ``let`` fix also holds when the same scope is reopened."""
-        s = open_session()
-        failed = s.eval_entry(
-            "scope A\n  let a = 1\nend A\n\nscope A\n  var b = 1 / 0\n  let c = 4\nend A"
-        )
-        assert not failed.ok
-        assert not s.eval_entry("A::c").ok
-
-    def test_runtime_failure_after_scoped_var_in_region_gives_clean_diagnostic(self) -> None:
-        """Control: a ``var`` past a failing sibling was already handled correctly."""
-        s = open_session()
-        failed = s.eval_entry("scope A\n  let a = 1\n  var c = 1 / 0\n  var d = 4\nend A")
-        assert not failed.ok
-        assert not s.eval_entry("A::d").ok
-
-    def test_runtime_failure_after_shorthand_scoped_let_gives_clean_diagnostic(self) -> None:
-        """Control: the declaration-path shorthand form was already handled correctly."""
-        s = open_session()
-        failed = s.eval_entry("let A::a = 1\nvar A::c = 1 / 0\nlet A::d = 4")
-        assert not failed.ok
-        assert not s.eval_entry("A::d").ok
 
 
 # ---------------------------------------------------------------------------
@@ -8390,7 +6367,7 @@ class TestInfixDecl:
     """REPL persistence of user-defined infix operator declarations."""
 
     def test_a_failed_entry_changes_only_the_fixities_it_reached(self) -> None:
-        s = open_session()
+        s = open_session(default_stdlib=False)
         declare = "infixl <+> at 6\ndef <+>(a: int, b: int) -> int = a - b"
         use = "10 <+> 3 <+> 2"
 
@@ -8406,66 +6383,33 @@ class TestInfixDecl:
 
         assert (left, unreached, reached) == ("5", "5", "9")
 
-    def test_infixl_usable_in_subsequent_entry(self) -> None:
-        # ``infixl`` declared in one entry must make the operator usable in a
-        # later entry (the fixity persists across entries).
-        s = open_session()
-        s.eval_entry("def +++(x: int, y: int) -> int = x + y")
-        assert s.eval_entry("infixl +++ at 5").ok
-        r = s.eval_entry("1 +++ 2")
-        assert r.ok, r.diagnostics
-        assert r.value is not None
-        assert _int(r.value) == 3
-
-    def test_infixr_usable_in_subsequent_entry(self) -> None:
+    def test_fixities_persist_until_redeclared_or_reset(self) -> None:
         s = open_session(default_stdlib=False)
-        s.eval_entry('def <<(x: text, y: text) -> text = "(%{x}%{y})"')
-        assert s.eval_entry("infixr << at 40").ok
-        r = s.eval_entry('"a" << "b" << "c"')
-        assert r.ok, r.diagnostics
-        assert r.value is not None
-        assert _text(r.value) == "(a(bc))"
+        plus = "def +++(x: int, y: int) -> int = x + y"
+        eval_ok(
+            s,
+            f"{plus}\n"
+            "def ***(x: int, y: int) -> int = x * y\n"
+            "def |>>(x: int, y: int) -> int = x * 10 + y\n"
+            'def <<<(x: text, y: text) -> text = "(%{x}%{y})"',
+        )
+        eval_ok(s, "infixl +++ at 5\ninfixl |>> at prio > + 1\ninfixr <<< at 40")
+        eval_ok(s, "infixl *** at prio +++ + 1")
+        entries = {
+            "1 +++ 2": IntValue(3),
+            "1 +++ 2 *** 3": IntValue(7),
+            "1 + 2 |>> 3 > 20": BoolValue(True),
+            '"a" <<< "b" <<< "c"': TextValue("(a(bc))"),
+        }
+        assert {entry: s.eval_entry(entry).value for entry in entries} == entries
+        assert s.type_of("1 +++ 2") == "int"
 
-    def test_infix_relative_priority_persists(self) -> None:
-        # A relative priority (``at prio > + 1``) declared in one entry must
-        # keep binding correctly when the operator is used in a later entry.
-        s = open_session(default_stdlib=False)
-        s.eval_entry("def |>(x: int, y: int) -> int = x * 10 + y")
-        assert s.eval_entry("infixl |> at prio > + 1").ok
-        r = s.eval_entry("1 + 2 |> 3 > 20")
-        assert r.ok, r.diagnostics
-        assert r.value is not None
-        # ((1+2) |> 3) > 20  =>  33 > 20  =>  true
-        assert isinstance(r.value, BoolValue)
-        assert r.value.value is True
+        eval_ok(s, "infixl +++ at 7")
+        assert eval_ok(s, "1 +++ 2 *** 3").value == IntValue(9)
 
-    def test_infix_redefinition_shadows(self) -> None:
-        # Redeclaring an infix operator in a later entry updates its fixity
-        # (mirrors how ``let``/``record`` redefinitions shadow in the REPL).
-        s = open_session()
-        s.eval_entry("def +++(x: int, y: int) -> int = x + y")
-        assert s.eval_entry("infixl +++ at 5").ok
-        # Redeclare with a different priority; the operator is still usable.
-        r_decl = s.eval_entry("infixl +++ at 7")
-        assert r_decl.ok, r_decl.diagnostics
-        r = s.eval_entry("1 +++ 2")
-        assert r.ok, r.diagnostics
-        assert _int(r.value) == 3
-
-    def test_infix_relative_priority_to_user_operator_persists(self) -> None:
-        # A relative priority may reference a user operator declared in an earlier
-        # entry; the reference resolves against the accumulated fixity.
-        s = open_session()
-        s.eval_entry("def +++(x: int, y: int) -> int = x + y")
-        s.eval_entry("def ***(x: int, y: int) -> int = x * y")
-        assert s.eval_entry("infixl +++ at 5").ok
-        assert s.eval_entry("infixl *** at prio +++ + 1").ok
-        # ``+++`` binds at 5, ``***`` at 6 (tighter), so ``1 +++ 2 *** 3``
-        # groups as ``1 +++ (2 *** 3)`` = 1 + (2*3) = 7.
-        r = s.eval_entry("1 +++ 2 *** 3")
-        assert r.ok, r.diagnostics
-        assert r.value is not None
-        assert _int(r.value) == 7
+        s.reset()
+        eval_ok(s, plus)
+        assert not s.eval_entry("1 +++ 2").ok
 
     def test_used_scoped_facade_export_makes_operator_fixity_available(
         self, tmp_path: Path
@@ -8476,7 +6420,7 @@ class TestInfixDecl:
             "infixl %% at 5\ndef %%(x: int, y: int) -> int = x + y\n"
         )
         (root / "facade.agl").write_text("scope Public\n  export operators::{%%}\nend Public\n")
-        s = repl_session_with_root(root)
+        s = repl_session_with_root(root, default_stdlib=False)
 
         result = s.eval_entry("import facade::*\nuse Public::*\n1 %% 2")
 
@@ -8490,7 +6434,7 @@ class TestInfixDecl:
         (root / "operators.agl").write_text(
             "infixl %% at 5\ndef %%(x: int, y: int) -> int = x * 10 + y\n"
         )
-        s = repl_session_with_root(root)
+        s = repl_session_with_root(root, default_stdlib=False)
 
         declared = s.eval_entry(
             "import operators::*\n"
@@ -8511,7 +6455,7 @@ class TestInfixDecl:
         (root / "operators.agl").write_text(
             "infixr %% at 5\ndef %%(x: int, y: int) -> int = x * y\n"
         )
-        s = repl_session_with_root(root)
+        s = repl_session_with_root(root, default_stdlib=False)
 
         assert s.eval_entry("def %%(x: int, y: int) -> int = x + y").ok
         assert s.eval_entry("infixl %% at 5").ok
@@ -8520,34 +6464,66 @@ class TestInfixDecl:
         assert result.ok, result.diagnostics
         assert _int(result.value) == 6
 
-    def test_reset_clears_infix_declarations(self) -> None:
-        s = open_session()
-        s.eval_entry("def +++(x: int, y: int) -> int = x + y\ninfixl +++ at 5")
-        assert s.eval_entry("1 +++ 2").ok
-        s.reset()
-        assert s.eval_entry("def +++(x: int, y: int) -> int = x + y").ok
-        assert not s.eval_entry("1 +++ 2").ok
-
-    def test_type_of_uses_accumulated_infix(self) -> None:
-        # ``:type`` parses with the session's accumulated fixity too.
-        s = open_session()
-        s.eval_entry("def +++(x: int, y: int) -> int = x + y")
-        s.eval_entry("infixl +++ at 5")
-        assert s.type_of("1 +++ 2") == "int"
-
 
 class TestImports:
     """REPL import and use declaration support."""
 
-    def test_import_basic_function_call(self, tmp_path: Path) -> None:
-        lib = tmp_path / "mylib.agl"
-        lib.write_text("def add(a: int, b: int) -> int = a + b\n")
-        s = repl_session_with_root(tmp_path)
-        # A wildcard import makes functions available unqualified.
-        r = s.eval_entry("import mylib::*\nadd(3, 4)")
-        assert r.ok, r.diagnostics
-        assert r.kind == "expression"
-        assert _int(r.value) == 7
+    def test_imports_and_session_declarations_reach_each_other(self, tmp_path: Path) -> None:
+        lib = {"lib": "def double(x: int) -> int = x * 2\ndef inc(x: int) -> int = x + 1\n"}
+        assert_histories(
+            tmp_path,
+            {
+                "every member, in the entry and a later one": History(
+                    ("import lib::*\nlet now = double(5)",),
+                    {"now": IntValue(10), "double(6)": IntValue(12)},
+                    lib,
+                ),
+                "a selected member": History(
+                    ("import lib::{double}",),
+                    {"double(4)": IntValue(8), "inc(4)": AglScopeError},
+                    lib,
+                ),
+                "an alias": History(("import lib as m",), {"m::inc(9)": IntValue(10)}, lib),
+                "a use of a session scope": History(
+                    ("def Source::value() -> int = 1", "use ::Source::*"),
+                    {"value()": IntValue(1)},
+                ),
+                "a session binding, beside an import": History(
+                    (
+                        "let x = 100",
+                        "import lib\ndef shadow(x: int) -> int = ::x\nlet read = ::x",
+                    ),
+                    {"read": IntValue(100), "shadow(7)": IntValue(100)},
+                    lib,
+                ),
+                "a session type, beside an import": History(
+                    (
+                        "record R\n  x: int",
+                        "import lib\nrecord Box\n  r: R\ndef get-x(r: R) -> int = r.x",
+                    ),
+                    {"get-x(Box(r = R(x = 2)).r)": IntValue(2)},
+                    lib,
+                ),
+                "a module and the modules beneath it": History(
+                    ("import foo/*::*\nlet first = val()", "import foo::*"),
+                    {"first": IntValue(42), "val()": IntValue(42), "top()": IntValue(99)},
+                    {
+                        "foo/a": "def val() -> int = 42\n",
+                        "foo": "def top() -> int = 99\n",
+                    },
+                ),
+                "a region's import, then a root import": History(
+                    (
+                        "import a",
+                        "scope Region\n  import b::*\n  let k = g()\nend Region",
+                        "scope Region\n  let sum = a::f() + g()\nend Region",
+                        "import a::*",
+                    ),
+                    {"Region::sum": IntValue(3), "f() + Region::k": IntValue(3)},
+                    {"a": "def f() -> int = 1\n", "b": "def g() -> int = 2\n"},
+                ),
+            },
+        )
 
     def test_imported_type_parameter_wildcard_is_rejected(self, tmp_path: Path) -> None:
         """A non-method '_' type parameter is rejected even from an imported module in the REPL."""
@@ -8558,7 +6534,7 @@ class TestImports:
             "  | ok(value: T)\n"
             "type Items[_, T] = array[T]\n"
         )
-        s = repl_session_with_root(tmp_path)
+        s = repl_session_with_root(tmp_path, default_stdlib=False)
 
         result = s.eval_entry(
             "import generic\n"
@@ -8573,112 +6549,160 @@ class TestImports:
         assert "Box" in messages, "the diagnostic names the declaration carrying the '_' slot"
         assert "receiver" in messages, "'_' is a receiver-slot spelling, not a type parameter"
 
-    def test_import_persists_across_entries(self, tmp_path: Path) -> None:
-        lib = tmp_path / "util.agl"
-        lib.write_text("def double(x: int) -> int = x * 2\n")
-        s = repl_session_with_root(tmp_path)
-        r1 = s.eval_entry("import util::*")
-        assert r1.ok, r1.diagnostics
-        r2 = s.eval_entry("double(5)")
-        assert r2.ok, r2.diagnostics
-        assert _int(r2.value) == 10
+    def test_a_use_replaces_the_retained_use_of_its_target(self, tmp_path: Path) -> None:
+        members = "def old() -> int = 1\ndef new() -> int = 2\n"
+        scope = "scope Source\n  def old() -> int = 1\n\n  def new() -> int = 2\nend Source\n"
+        lib = {"lib": members}
+        scoped_lib = {"lib": f"{scope}\nscope Other\n  def value() -> int = 3\nend Other\n"}
+        histories: dict[str, tuple[tuple[str | Rejected, ...], dict[str, str]]] = {
+            "a scope": ((scope, "use Source::{old}", "use Source::{new}"), {}),
+            "a scope, spelled from the module": (
+                (scope, "use Source::{old}", "use ::Source::{new}"),
+                {},
+            ),
+            "a scope, beside an unrelated import alias": (
+                ("import lib as Other", scope, "use Source::{old}", "use ::Source::{new}"),
+                lib,
+            ),
+            "a scope, then a rejected entry": (
+                (
+                    scope,
+                    "use Source::{old}",
+                    "use Source::{new}",
+                    Rejected('use Source::{old}\nlet bad: int = "not an int"'),
+                ),
+                {},
+            ),
+            "a scope of a module": (
+                ("import lib::*\nuse Source::{old}", "use /lib::Source::{new}"),
+                scoped_lib,
+            ),
+            "a renamed scope of a module": (
+                (
+                    "import lib::{Source as Alias, Other}",
+                    "use Alias::{old}",
+                    "use /lib::Source::{new}",
+                ),
+                scoped_lib,
+            ),
+            "modules under one alias": (
+                ("import pkg/* as Old\nuse Old::{old}", "import pkg/* as New\nuse New::{new}"),
+                {"pkg/a": "def old() -> int = 1\n", "pkg/b": "def new() -> int = 2\n"},
+            ),
+            "a module, then from the root": (
+                ("import pkg/lib\nuse lib::{old}", "use /pkg/lib::{new}"),
+                {"pkg/lib": members},
+            ),
+            "a module in entries of its own": (
+                ("import lib", "use lib::{old}", "use /lib::{new}"),
+                lib,
+            ),
+            "a module under another alias": (
+                ("import lib as L\nuse L::{old}", "import lib as X\nuse X::{new}"),
+                lib,
+            ),
+            "a module gaining an alias": (
+                ("import lib\nuse lib::{old}", "import lib as X\nuse X::{new}"),
+                lib,
+            ),
+        }
+        outcomes: dict[str, Outcome] = {"new()": IntValue(2), "old()": AglScopeError}
+        assert_histories(
+            tmp_path,
+            {
+                name: History(entries, outcomes, modules)
+                for name, (entries, modules) in histories.items()
+            },
+        )
 
-    def test_current_module_use_is_retained(self) -> None:
-        s = open_session()
-        assert s.eval_entry("def Source::value() -> int = 1").ok
-        assert s.eval_entry("use ::Source::*").ok
-        assert s.eval_entry("value()").value == IntValue(1)
-
-    def test_same_target_use_is_replaced_and_failed_entries_preserve_it(self) -> None:
-        s = open_session()
-        assert s.eval_entry("def Source::original() -> int = 1").ok
-        assert s.eval_entry("def Source::replacement() -> int = 2").ok
-        assert s.eval_entry("use Source::{original}").ok
-        assert s.eval_entry("original()").value == IntValue(1)
-
-        assert s.eval_entry("use Source::{replacement}").ok
-        assert not s.eval_entry("original()").ok
-        assert s.eval_entry("replacement()").value == IntValue(2)
-
-        failed = s.eval_entry('use Source::{original}\nlet bad: int = "not an int"')
-        assert not failed.ok
-        assert not s.eval_entry("original()").ok
-        assert s.eval_entry("replacement()").value == IntValue(2)
-
-    def test_a_tail_use_keeps_a_rename_of_its_target(self) -> None:
-        session = open_session()
-        assert session.eval_entry("def Source::old() -> int = 1").ok
-        assert session.eval_entry("def Source::new() -> int = 2").ok
-        assert session.eval_entry("use Source::old as selected").ok
-
-        replacement = session.eval_entry("use Source::{new}")
-
-        assert replacement.ok, replacement.diagnostics
-        assert session.eval_entry("new()").value == IntValue(2)
-        assert session.eval_entry("selected()").value == IntValue(1)
-
-    def test_a_rename_keeps_a_tail_use_of_its_target(self) -> None:
-        session = open_session()
-        assert session.eval_entry("def Source::old() -> int = 1").ok
-        assert session.eval_entry("def Source::new() -> int = 2").ok
-        assert session.eval_entry("use Source::{old}").ok
-
-        renamed = session.eval_entry("use Source::new as selected\nold() + selected()")
-
-        assert renamed.ok, renamed.diagnostics
-        assert renamed.value == IntValue(3)
-        assert session.eval_entry("old() + selected()").value == IntValue(3)
-
-    def test_a_rename_keeps_a_rename_of_its_target_to_another_name(self) -> None:
-        session = open_session()
-        assert session.eval_entry("def Source::old() -> int = 1").ok
-        assert session.eval_entry("def Source::new() -> int = 2").ok
-        assert session.eval_entry("use Source::old as first").ok
-
-        renamed = session.eval_entry("use Source::new as second")
-
-        assert renamed.ok, renamed.diagnostics
-        assert session.eval_entry("first() + second()").value == IntValue(3)
-
-    @pytest.mark.parametrize(
-        ("earlier", "later", "read", "before", "after"),
-        [
-            ("use Source::old as selected", "use Source::new as selected", "selected()", 1, 2),
-            ("use Source::old as selected", "use Other::new as selected", "selected()", 1, 4),
-            ("use Source as selected", "use Other as selected", "selected::old()", 1, 3),
-        ],
-        ids=["same-target", "another-target", "whole-scope"],
-    )
-    def test_a_rename_replaces_an_earlier_rename_to_its_name_transactionally(
-        self, earlier: str, later: str, read: str, before: int, after: int
-    ) -> None:
-        session = open_session()
-        assert session.eval_entry(
+    def test_uses_of_other_names_are_kept(self, tmp_path: Path) -> None:
+        scopes = (
             "scope Source\n  def old() -> int = 1\n\n  def new() -> int = 2\nend Source\n\n"
             "scope Other\n  def old() -> int = 3\n\n  def new() -> int = 4\nend Other"
-        ).ok
-        assert session.eval_entry(earlier).ok
-
-        failed = session.eval_entry(f'{later}\nlet bad: int = "not an int"')
-
-        assert not failed.ok
-        assert session.eval_entry(read).value == IntValue(before)
-        replacement = session.eval_entry(f"{later}\n{read}")
-        assert replacement.ok, replacement.diagnostics
-        assert replacement.value == IntValue(after)
-        assert session.eval_entry(read).value == IntValue(after)
-
-    def test_nested_whole_target_alias_does_not_replace_its_parent_use(self) -> None:
-        session = open_session()
-        assert session.eval_entry("def Source::old() -> int = 1").ok
-        assert session.eval_entry("def Source::Nested::value() -> int = 2").ok
-        assert session.eval_entry("use Source::{old}").ok
-
-        aliased = session.eval_entry("use Source::Nested as N\nold() + N::value()")
-
-        assert aliased.ok, aliased.diagnostics
-        assert aliased.value == IntValue(3)
-        assert session.eval_entry("old()").value == IntValue(1)
+        )
+        assert_histories(
+            tmp_path,
+            {
+                "a rename, then a selection": History(
+                    (scopes, "use Source::old as selected", "use Source::{new}"),
+                    {"new()": IntValue(2), "selected()": IntValue(1)},
+                ),
+                "a selection, then a rename": History(
+                    (
+                        scopes,
+                        "use Source::{old}",
+                        "use Source::new as selected\nlet both = old() + selected()",
+                    ),
+                    {"both": IntValue(3), "old() + selected()": IntValue(3)},
+                ),
+                "renames to two names": History(
+                    (scopes, "use Source::old as first", "use Source::new as second"),
+                    {"first() + second()": IntValue(3)},
+                ),
+                "a selection, then a rename of a nested scope": History(
+                    (
+                        "def Source::old() -> int = 1",
+                        "def Source::Nested::value() -> int = 2",
+                        "use Source::{old}",
+                        "use Source::Nested as N\nlet both = old() + N::value()",
+                    ),
+                    {"both": IntValue(3), "old()": IntValue(1)},
+                ),
+                "a scope, then an import named like it": History(
+                    ("def Source::local() -> int = 1", "use Source::*", "import lib as Source"),
+                    {"local()": IntValue(1)},
+                    {"lib": "def imported() -> int = 2\n"},
+                ),
+                "two scopes with one member name": History(
+                    (scopes, "use Source::*", "use Other::*"),
+                    {
+                        "old()": AmbiguousQualificationError,
+                        "Source::old()": IntValue(1),
+                        "Other::old()": IntValue(3),
+                    },
+                ),
+                # A rename to the same name replaces the earlier one, but not in a rejected entry.
+                **{
+                    f"{earlier}, then {later}": History(
+                        (
+                            scopes,
+                            earlier,
+                            Rejected(f'{later}\nlet bad: int = "not an int"'),
+                            f"let before = {read}",
+                            f"{later}\nlet within = {read}",
+                        ),
+                        {
+                            "before": IntValue(before),
+                            "within": IntValue(after),
+                            read: IntValue(after),
+                        },
+                    )
+                    for earlier, later, read, before, after in (
+                        (
+                            "use Source::old as selected",
+                            "use Source::new as selected",
+                            "selected()",
+                            1,
+                            2,
+                        ),
+                        (
+                            "use Source::old as selected",
+                            "use Other::new as selected",
+                            "selected()",
+                            1,
+                            4,
+                        ),
+                        (
+                            "use Source as selected",
+                            "use Other as selected",
+                            "selected::old()",
+                            1,
+                            3,
+                        ),
+                    )
+                },
+            },
+        )
 
     def test_a_rename_spelled_through_a_retained_rename_of_its_name_keeps_it(
         self, tmp_path: Path
@@ -8694,123 +6718,93 @@ class TestImports:
             {"inner": accepted("M::f()", "int"), "outer": accepted("M::g()", "int")},
         )
 
-    def test_a_nested_rename_keeps_the_retained_tail_use_of_its_target(
-        self, tmp_path: Path
-    ) -> None:
-        (tmp_path / "lib.agl").write_text("def value() -> int = 0\n", encoding="utf-8")
-        session = repl_session_with_root(tmp_path)
-        assert session.eval_entry("def Source::old() -> int = 1").ok
-        assert session.eval_entry("def Source::new() -> int = 2").ok
-        assert session.eval_entry(
-            "scope Outer\n"
-            "  import lib\n"
-            "\n"
-            "  scope Inner\n"
-            "    use ::Source::{old}\n"
-            "  end Inner\n"
-            "end Outer"
-        ).ok
+    def test_a_use_in_a_region_is_kept_or_replaced_there(self, tmp_path: Path) -> None:
+        source = "def Source::old() -> int = 1\ndef Source::new() -> int = 2"
 
-        replacement = session.eval_entry(
-            "scope Outer\n"
-            "\n"
-            "  scope Inner\n"
-            "    use ::Source::new as selected\n"
-            "    def read() -> int = selected()\n"
-            "  end Inner\n"
-            "end Outer\n"
-            "\n"
-            "Outer::Inner::read()"
+        def region(*lines: str) -> str:
+            return "\n".join(["scope Outer", *(f"  {line}" for line in lines), "end Outer"])
+
+        def inner(*lines: str) -> str:
+            return region("", "scope Inner", *(f"  {line}" for line in lines), "end Inner")
+
+        assert_histories(
+            tmp_path,
+            {
+                "a rename keeps a selection": History(
+                    (
+                        source,
+                        "scope Outer\n  import lib\n\n  scope Inner\n    use ::Source::{old}\n"
+                        "  end Inner\nend Outer",
+                        inner("use ::Source::new as selected", "def read() -> int = selected()"),
+                        inner("def kept() -> int = old()"),
+                    ),
+                    {"Outer::Inner::read()": IntValue(2), "Outer::Inner::kept()": IntValue(1)},
+                    {"lib": "def value() -> int = 0\n"},
+                ),
+                "the module's spelling replaces a relative one": History(
+                    (
+                        "def Outer::Source::old() -> int = 1\ndef Outer::Source::new() -> int = 2",
+                        region("use Source::{old}"),
+                        region("use ::Outer::Source::{new}"),
+                        Rejected(region("def read() -> int = old()")),
+                        region("def read() -> int = new()"),
+                    ),
+                    {"Outer::read()": IntValue(2)},
+                ),
+                "a target now declared nearer too": History(
+                    (
+                        "def Source::old() -> int = 1",
+                        region("use Source::{old}"),
+                        "def Outer::Source::new() -> int = 2",
+                        # Both uses now spell the scopes Source and Outer::Source.
+                        Rejected(region("use Source::{new}", "def both() -> int = old() + new()")),
+                        region("use Source::{new}", "def only() -> int = new()"),
+                    ),
+                    {"Outer::only()": IntValue(2)},
+                ),
+                "a type declared at the spelling of the target": History(
+                    (
+                        "def Source::old() -> int = 1",
+                        region("use Source::{old}"),
+                        "record Outer::Source\n  x: int\n"
+                        "def Outer::Source::m(self) -> int = self.x",
+                    ),
+                    {"Outer::Source(x = 2).m()": IntValue(2)},
+                ),
+                "the replaced name in the replacing entry": History(
+                    (
+                        source,
+                        region("use Source::{old}"),
+                        Rejected(region("use Source::{new}", "def captured() -> int = old()")),
+                    ),
+                    {"Outer::captured()": UnknownMemberError},
+                ),
+                "an unrelated import of the spelling elsewhere": History(
+                    (
+                        "def Outer::Source::old() -> int = 1\ndef Outer::Source::new() -> int = 2",
+                        "scope Left\n  import lib::{Source}\nend Left\n\n"
+                        + region("use Source::{old}"),
+                        region("use ::Outer::Source::{new}"),
+                        Rejected(region("def read() -> int = old()")),
+                    ),
+                    {},
+                    {"lib": "scope Source\n  def old() -> int = 9\nend Source\n"},
+                ),
+                "one target in two regions": History(
+                    (
+                        "def Source::value() -> int = 3",
+                        "scope Left\n  use Source::*\nend Left",
+                        "scope Right\n  use Source::*\nend Right",
+                        "scope Left\n  def read() -> int = value()\nend Left\n\n"
+                        "scope Right\n  def read() -> int = value()\nend Right",
+                    ),
+                    {"Left::read()": IntValue(3), "Right::read()": IntValue(3)},
+                ),
+            },
         )
-
-        assert replacement.ok, replacement.diagnostics
-        assert replacement.value == IntValue(2)
-        kept = session.eval_entry(
-            "scope Outer\n\n  scope Inner\n    def kept() -> int = old()\n  end Inner\nend Outer"
-            "\n\nOuter::Inner::kept()"
-        )
-        assert kept.ok, kept.diagnostics
-        assert kept.value == IntValue(1)
-
-    def test_unrelated_import_alias_does_not_key_a_local_use(self, tmp_path: Path) -> None:
-        (tmp_path / "lib.agl").write_text("def value() -> int = 0\n", encoding="utf-8")
-        session = repl_session_with_root(tmp_path)
-        assert session.eval_entry("import lib as Other").ok
-        assert session.eval_entry("def Source::old() -> int = 1").ok
-        assert session.eval_entry("def Source::new() -> int = 2").ok
-        assert session.eval_entry("use Source::{old}").ok
-
-        replacement = session.eval_entry("use ::Source::{new}")
-
-        assert replacement.ok, replacement.diagnostics
-        assert not session.eval_entry("old()").ok
-
-    def test_nested_relative_and_current_module_use_targets_replace_each_other(self) -> None:
-        session = open_session()
-        assert session.eval_entry("def Outer::Source::old() -> int = 1").ok
-        assert session.eval_entry("def Outer::Source::new() -> int = 2").ok
-        assert session.eval_entry("scope Outer\n  use Source::{old}\nend Outer").ok
-
-        replacement = session.eval_entry("scope Outer\n  use ::Outer::Source::{new}\nend Outer")
-
-        assert replacement.ok, replacement.diagnostics
-        assert not session.eval_entry(
-            "scope Outer\n  def read() -> int = old()\nend Outer\n\nOuter::read()"
-        ).ok
-
-    def test_relative_use_replaces_a_retained_one_its_target_now_resolves_like(
-        self,
-    ) -> None:
-        session = open_session()
-        assert session.eval_entry("def Source::old() -> int = 1").ok
-        assert session.eval_entry("scope Outer\n  use Source::{old}\nend Outer").ok
-        assert session.eval_entry("def Outer::Source::new() -> int = 2").ok
-
-        # Both uses now spell the scopes Source and Outer::Source.
-        replaced = session.eval_entry(
-            "scope Outer\n  use Source::{new}\n  def both() -> int = old() + new()\nend Outer"
-        )
-        declared = session.eval_entry(
-            "scope Outer\n  use Source::{new}\n  def only() -> int = new()\nend Outer"
-        )
-
-        assert not replaced.ok
-        assert declared.ok, declared.diagnostics
-        result = session.eval_entry("Outer::only()")
-        assert result.ok, result.diagnostics
-        assert result.value == IntValue(2)
-
-    def test_method_path_through_a_region_holding_a_retained_use_declares_its_own_type(
-        self,
-    ) -> None:
-        session = open_session()
-        assert session.eval_entry("def Source::old() -> int = 1").ok
-        assert session.eval_entry("scope Outer\n  use Source::{old}\nend Outer").ok
-
-        declared = session.eval_entry(
-            "record Outer::Source\n  x: int\ndef Outer::Source::m(self) -> int = self.x"
-        )
-
-        assert declared.ok, declared.diagnostics
-        result = session.eval_entry("Outer::Source(x = 2).m()")
-        assert result.ok, result.diagnostics
-        assert result.value == IntValue(2)
-
-    def test_replacing_nested_relative_use_hides_old_names_in_replacement_entry(self) -> None:
-        session = open_session()
-        assert session.eval_entry("def Source::old() -> int = 1").ok
-        assert session.eval_entry("def Source::new() -> int = 2").ok
-        assert session.eval_entry("scope Outer\n  use Source::{old}\nend Outer").ok
-
-        replacement = session.eval_entry(
-            "scope Outer\n  use Source::{new}\n  def captured() -> int = old()\nend Outer"
-        )
-
-        assert not replacement.ok
-        assert not session.eval_entry("Outer::captured()").ok
 
     def test_replacing_a_use_hides_its_old_constructor_in_the_replacement_entry(self) -> None:
-        session = open_session()
+        session = open_session(default_stdlib=False)
         assert session.eval_entry(
             "scope Source\n  record Old\n    x: int\n\n  record New\n    y: int\nend Source"
         ).ok
@@ -8827,192 +6821,73 @@ class TestImports:
         assert session.eval_entry("use Source::{New}\nNew(y = 2)").ok
         assert not session.eval_entry("Old(x = 1)").ok
 
-    def test_regional_import_tail_does_not_canonicalize_an_unrelated_use(
-        self, tmp_path: Path
-    ) -> None:
-        (tmp_path / "lib.agl").write_text(
-            "scope Source\n  def old() -> int = 9\nend Source\n", encoding="utf-8"
+    def test_a_retained_use_reads_the_imports_in_force(self, tmp_path: Path) -> None:
+        value = "def value() -> int = 1\n"
+        nested = {"lib": f"scope Nested\n  {value}end Nested\n"}
+        assert_histories(
+            tmp_path,
+            {
+                "an alias replaced": History(
+                    (
+                        "import lib as Old",
+                        "use Old::*",
+                        "import lib as New",
+                        Rejected("value()"),
+                        "use New::*",
+                    ),
+                    {"value()": IntValue(1)},
+                    {"lib": value},
+                ),
+                "a scope hidden": History(
+                    (
+                        "import lib\nuse lib::Nested::*",
+                        "let before = value()",
+                        "let other = 2\nimport lib hiding Nested",
+                    ),
+                    {"before": IntValue(1), "value()": HiddenMemberError},
+                    nested,
+                ),
+                # A use reads only the uses before it, so the retained one stays empty.
+                "a scope another use exposes": History(
+                    (
+                        "import lib as Old",
+                        "use Old::*",
+                        "use Nested::*",
+                        "let before = value()",
+                        "import lib as New",
+                        Rejected("value()"),
+                        "use New::*",
+                        Rejected("value()"),
+                        "use Nested::*",
+                    ),
+                    {"before": IntValue(1), "value()": IntValue(1)},
+                    nested,
+                ),
+                "an import adding to its scope": History(
+                    (
+                        'scope Shared\n  def h() -> text = "own"\nend Shared',
+                        "use Shared::*",
+                        Rejected("f()"),
+                        "import lib::*",
+                    ),
+                    {"f()": IntValue(1), "h()": TextValue("own")},
+                    {"lib": "scope Shared\n  def f() -> int = 1\nend Shared\n"},
+                ),
+                "modules under one alias": History(
+                    ("import pkg/* as Facade\nuse Facade::*",),
+                    {"first() + second()": IntValue(3)},
+                    {"pkg/a": "def first() -> int = 1\n", "pkg/b": "def second() -> int = 2\n"},
+                ),
+                "packages under one alias": History(
+                    ("import alpha/* as Facade", "import beta/* as Facade", "use Facade::*"),
+                    {"first() + second()": IntValue(3)},
+                    {
+                        "alpha/one": "def first() -> int = 1\n",
+                        "beta/two": "def second() -> int = 2\n",
+                    },
+                ),
+            },
         )
-        session = repl_session_with_root(tmp_path)
-        assert session.eval_entry("def Right::Source::old() -> int = 1").ok
-        assert session.eval_entry("def Right::Source::new() -> int = 2").ok
-        assert session.eval_entry(
-            "scope Left\n"
-            "  import lib::{Source}\n"
-            "end Left\n"
-            "\n"
-            "scope Right\n"
-            "  use Source::{old}\n"
-            "end Right"
-        ).ok
-
-        replacement = session.eval_entry("scope Right\n  use ::Right::Source::{new}\nend Right")
-
-        assert replacement.ok, replacement.diagnostics
-        assert not session.eval_entry(
-            "scope Right\n  def read() -> int = old()\nend Right\n\nRight::read()"
-        ).ok
-
-    def test_glob_imported_scope_use_is_replaced_by_anchored_target(self, tmp_path: Path) -> None:
-        (tmp_path / "lib.agl").write_text(
-            "scope Source\n  def old() -> int = 1\n  def new() -> int = 2\nend Source\n",
-            encoding="utf-8",
-        )
-        session = repl_session_with_root(tmp_path)
-        assert session.eval_entry("import lib::*\nuse Source::{old}").ok
-
-        replacement = session.eval_entry("use /lib::Source::{new}")
-
-        assert replacement.ok, replacement.diagnostics
-        assert session.eval_entry("new()").value == IntValue(2)
-        assert not session.eval_entry("old()").ok
-
-    def test_wildcard_facade_use_survives_alias_replacement(self, tmp_path: Path) -> None:
-        package = tmp_path / "pkg"
-        package.mkdir()
-        (package / "a.agl").write_text("def old() -> int = 1\n", encoding="utf-8")
-        (package / "b.agl").write_text("def new() -> int = 2\n", encoding="utf-8")
-        session = repl_session_with_root(tmp_path)
-        assert session.eval_entry("import pkg/* as Old\nuse Old::{old}").ok
-
-        replacement = session.eval_entry("import pkg/* as New\nuse New::{new}")
-
-        assert replacement.ok, replacement.diagnostics
-        assert session.eval_entry("new()").value == IntValue(2)
-        assert not session.eval_entry("old()").ok
-
-    def test_anchored_use_replaces_suffix_use_of_same_module(self, tmp_path: Path) -> None:
-        package = tmp_path / "pkg"
-        package.mkdir()
-        (package / "lib.agl").write_text(
-            "def old() -> int = 1\ndef new() -> int = 2\n", encoding="utf-8"
-        )
-        s = repl_session_with_root(tmp_path)
-        assert s.eval_entry("import pkg/lib\nuse lib::{old}").ok
-
-        replacement = s.eval_entry("use /pkg/lib::{new}")
-
-        assert replacement.ok, replacement.diagnostics
-        assert s.eval_entry("new()").value == IntValue(2)
-        assert not s.eval_entry("old()").ok
-
-    def test_retained_local_use_ignores_a_later_colliding_import(self, tmp_path: Path) -> None:
-        (tmp_path / "lib.agl").write_text("def imported() -> int = 2\n")
-        session = repl_session_with_root(tmp_path)
-        assert session.eval_entry("def Source::local() -> int = 1").ok
-        assert session.eval_entry("use Source::*").ok
-
-        imported = session.eval_entry("import lib as Source")
-        local = session.eval_entry("local()")
-
-        assert imported.ok, imported.diagnostics
-        assert local.ok, local.diagnostics
-        assert local.value == IntValue(1)
-
-    def test_retained_import_canonicalizes_a_later_use_replacement(self, tmp_path: Path) -> None:
-        (tmp_path / "lib.agl").write_text(
-            "def old() -> int = 1\ndef new() -> int = 2\n", encoding="utf-8"
-        )
-        session = repl_session_with_root(tmp_path)
-        assert session.eval_entry("import lib").ok
-        assert session.eval_entry("use lib::{old}").ok
-
-        replacement = session.eval_entry("use /lib::{new}")
-
-        assert replacement.ok, replacement.diagnostics
-        assert session.eval_entry("new()").value == IntValue(2)
-        assert not session.eval_entry("old()").ok
-
-    def test_retained_imported_use_reads_the_import_alias_in_force(self, tmp_path: Path) -> None:
-        (tmp_path / "lib.agl").write_text("def value() -> int = 1\n", encoding="utf-8")
-        session = repl_session_with_root(tmp_path)
-        assert session.eval_entry("import lib as Old").ok
-        assert session.eval_entry("use Old::*").ok
-
-        changed = session.eval_entry("import lib as New")
-
-        assert changed.ok, changed.diagnostics
-        assert not session.eval_entry("value()").ok
-        assert session.eval_entry("use New::*").ok
-        result = session.eval_entry("value()")
-        assert result.ok, result.diagnostics
-        assert result.value == IntValue(1)
-
-    def test_retained_imported_use_reads_nothing_a_replacement_hides(self, tmp_path: Path) -> None:
-        (tmp_path / "lib.agl").write_text(
-            "scope S\n  def value() -> int = 1\nend S\n", encoding="utf-8"
-        )
-        session = repl_session_with_root(tmp_path)
-        assert session.eval_entry("import lib\nuse lib::S::*").ok
-        assert session.eval_entry("value()").value == IntValue(1)
-
-        replacement = session.eval_entry("let other = 2\nimport lib hiding S")
-
-        assert replacement.ok, replacement.diagnostics
-        assert not session.eval_entry("value()").ok
-
-    def test_retained_use_of_a_used_scope_reads_only_earlier_uses(self, tmp_path: Path) -> None:
-        (tmp_path / "lib.agl").write_text(
-            "scope Nested\n  def value() -> int = 1\nend Nested\n", encoding="utf-8"
-        )
-        session = repl_session_with_root(tmp_path)
-        assert session.eval_entry("import lib as Old").ok
-        assert session.eval_entry("use Old::*").ok
-        assert session.eval_entry("use Nested::*").ok
-        assert session.eval_entry("value()").value == IntValue(1)
-
-        assert session.eval_entry("import lib as New").ok
-        assert not session.eval_entry("value()").ok
-
-        # A use reads only the uses before it, so the retained one stays empty.
-        assert session.eval_entry("use New::*").ok
-        assert not session.eval_entry("value()").ok
-        result = session.eval_entry("use Nested::*\nvalue()")
-        assert result.ok, result.diagnostics
-        assert result.value == IntValue(1)
-
-    def test_retained_use_combines_an_import_a_later_entry_adds(self, tmp_path: Path) -> None:
-        (tmp_path / "lib.agl").write_text(
-            "scope Agent\n  def f() -> int = 1\nend Agent\n", encoding="utf-8"
-        )
-        session = repl_session_with_root(tmp_path)
-        assert session.eval_entry('scope Agent\n  def h() -> text = "own"\nend Agent').ok
-        assert session.eval_entry("use Agent::*").ok
-        assert not session.eval_entry("f()").ok
-
-        assert session.eval_entry("import lib::*").ok
-
-        imported = session.eval_entry("f()")
-        assert imported.ok, imported.diagnostics
-        assert imported.value == IntValue(1)
-        assert session.eval_entry("h()").value == TextValue("own")
-
-    def test_import_tail_rename_canonicalizes_use_replacement(self, tmp_path: Path) -> None:
-        (tmp_path / "lib.agl").write_text(
-            "scope Source\n  def old() -> int = 1\n  def new() -> int = 2\nend Source\n"
-            "\n"
-            "scope Other\n  def value() -> int = 3\nend Other\n",
-            encoding="utf-8",
-        )
-        session = repl_session_with_root(tmp_path)
-        assert session.eval_entry("import lib::{Source as Alias, Other}").ok
-        assert session.eval_entry("use Alias::{old}").ok
-
-        replacement = session.eval_entry("use /lib::Source::{new}")
-
-        assert replacement.ok, replacement.diagnostics
-        assert session.eval_entry("new()").value == IntValue(2)
-        assert not session.eval_entry("old()").ok
-
-    def test_wildcard_alias_facade_use_is_retained(self, tmp_path: Path) -> None:
-        package = tmp_path / "pkg"
-        package.mkdir()
-        (package / "a.agl").write_text("def first() -> int = 1\n", encoding="utf-8")
-        (package / "b.agl").write_text("def second() -> int = 2\n", encoding="utf-8")
-        session = repl_session_with_root(tmp_path)
-
-        assert session.eval_entry("import pkg/* as Facade\nuse Facade::*").ok
-        assert session.eval_entry("first() + second()").value == IntValue(3)
 
     def test_retained_wildcard_facade_use_survives_a_shrinking_import(self, tmp_path: Path) -> None:
         package = tmp_path / "pkg"
@@ -9020,7 +6895,7 @@ class TestImports:
         (package / "a.agl").write_text("def first() -> int = 1\n", encoding="utf-8")
         removed = package / "b.agl"
         removed.write_text("def second() -> int = 2\n", encoding="utf-8")
-        session = repl_session_with_root(tmp_path)
+        session = repl_session_with_root(tmp_path, default_stdlib=False)
         assert session.eval_entry("import pkg/* as Facade\nuse Facade::*").ok
         removed.unlink()
 
@@ -9039,7 +6914,7 @@ class TestImports:
         unrelated.mkdir()
         (package / "a.agl").write_text("def first() -> int = 1\n", encoding="utf-8")
         (unrelated / "c.agl").write_text("def intruder() -> int = 3\n", encoding="utf-8")
-        session = repl_session_with_root(tmp_path)
+        session = repl_session_with_root(tmp_path, default_stdlib=False)
 
         assert session.eval_entry("import pkg/* as Facade\nuse Facade::*").ok
         (package / "b.agl").write_text("def second() -> int = 2\n", encoding="utf-8")
@@ -9056,54 +6931,88 @@ class TestImports:
         assert remaining.ok, remaining.diagnostics
         assert remaining.value == IntValue(3)
 
-    def test_named_scope_retains_a_wildcard_facade_use_of_an_imported_enum_across_entries(
-        self, tmp_path: Path
-    ) -> None:
-        """A ``use`` targeting an imported module inside a named ``scope``
-        region -- not the REPL root -- is retained and replayed the same way
-        a root-level retained use already is, including the enum
-        constructors a wildcard selection exposes."""
-        (tmp_path / "lib.agl").write_text("enum Color\n  | Red\n  | Blue\n", encoding="utf-8")
-        session = repl_session_with_root(tmp_path)
-        assert session.eval_entry("import lib\n\nscope Outer\n  use lib::*\nend Outer").ok
-
-        declared = session.eval_entry(
-            "scope Outer\n"
-            "  def describe(c: Color) -> int = case c of | Color::Red => 1 | Color::Blue => 2\n"
-            "end Outer"
+    def test_a_retained_use_of_imported_types_and_functions(self, tmp_path: Path) -> None:
+        facade = "import pkg/* as Facade\n\nscope Outer\n  use Facade::*\nend Outer"
+        types = {"pkg/a": "record Old\n  n: int\n", "pkg/b": "record New\n  n: int\n"}
+        assert_histories(
+            tmp_path,
+            {
+                "an enum": History(
+                    (
+                        "import lib\n\nscope Outer\n  use lib::*\nend Outer",
+                        "scope Outer\n"
+                        "  def describe(c: Color) -> int =\n"
+                        "    case c of | Color::Red => 1 | Color::Blue => 2\n"
+                        "end Outer",
+                    ),
+                    {"Outer::describe(lib::Color::Red)": IntValue(1)},
+                    {"lib": "enum Color\n  | Red\n  | Blue\n"},
+                ),
+                "a referenced enum member": History(
+                    (
+                        facade,
+                        "scope Outer\n  def make() -> Rec = Rec(x = 1)\n"
+                        "  def describe(r: Rec) -> int = r.x\nend Outer",
+                    ),
+                    {"Outer::describe(Outer::make())": IntValue(1)},
+                    {"pkg/a": "record Rec\n  x: int\n\nenum E = ::Rec | Other\n"},
+                ),
+                "functions whose imports are replaced": History(
+                    (
+                        facade,
+                        "import pkg/a as Q1\nimport pkg/b as Q2",
+                        Rejected("scope Outer\n  def read() -> int = first()\nend Outer"),
+                        "scope Outer\n  def read() -> int = Q1::first() + Q2::second()\nend Outer",
+                    ),
+                    {"Outer::read()": IntValue(3)},
+                    {"pkg/a": "def first() -> int = 1\n", "pkg/b": "def second() -> int = 2\n"},
+                ),
+                # Each module is used through its bare and its anchored spelling.
+                "functions beside constructors a narrower use drops": History(
+                    (
+                        "import a\nimport b\n\nscope Outer\n  use a::*\n  use /a::*\n"
+                        "  use b::*\n  use /b::*\nend Outer",
+                        "scope Outer\n  use a::{only-a}\n  use /a::{only-a}\n"
+                        "  use b::{only-b}\n  use /b::{only-b}\nend Outer",
+                        "scope Outer\n  def check() -> int = only-a() + only-b()\nend Outer",
+                    ),
+                    {"Outer::check()": IntValue(33)},
+                    {
+                        "a": "record Point\n  x: int\ndef only-a() -> int = 11\n",
+                        "b": "record Point\n  y: int\ndef only-b() -> int = 22\n",
+                    },
+                ),
+                "types under a replaced alias": History(
+                    (
+                        "import pkg/* as OldAlias\nuse OldAlias::{Old}",
+                        "import pkg/* as NewAlias\nuse NewAlias::{New}",
+                    ),
+                    {
+                        "fn(x: New) => 1": ACCEPTED,
+                        "New(n = 1).n": IntValue(1),
+                        "fn(x: Old) => 1": AglTypeError,
+                        "Old(n = 1)": AglScopeError,
+                    },
+                    types,
+                ),
+                "types under a replaced alias in a region": History(
+                    (
+                        "import pkg/* as OldAlias\n\nscope Outer\n  use OldAlias::{Old}\nend Outer",
+                        "import pkg/* as NewAlias\n\nscope Outer\n  use NewAlias::{New}\nend Outer",
+                        "scope Outer\n  def typed(x: New) -> int = x.n\n"
+                        "  def valued() -> New = New(n = 1)\nend Outer",
+                        Rejected("scope Outer\n  def typed2(x: Old) -> int = 1\nend Outer"),
+                        Rejected("scope Outer\n  def valued2() -> int = Old(n = 1).n\nend Outer"),
+                    ),
+                    {
+                        "Outer::typed(Outer::valued())": IntValue(1),
+                        "fn(x: Outer::Old) => 1": UnknownMemberError,
+                        "Outer::Old(n = 1)": UnknownMemberError,
+                    },
+                    types,
+                ),
+            },
         )
-        assert declared.ok, declared.diagnostics
-        result = session.eval_entry("Outer::describe(lib::Color::Red)")
-        assert result.ok, result.diagnostics
-        assert result.value == IntValue(1)
-
-    def test_named_scope_retained_wildcard_facade_use_reaches_a_referenced_enum_member(
-        self, tmp_path: Path
-    ) -> None:
-        """A named scope's retained wildcard facade use re-derives a
-        referenced (``::Name``) enum member's bare constructor across entries
-        exactly like an inline member (see
-        ``test_named_scope_retains_a_wildcard_facade_use_of_an_imported_enum_across_entries``)."""
-        package = tmp_path / "pkg"
-        package.mkdir()
-        (package / "a.agl").write_text(
-            "record Rec\n  x: int\n\nenum E = ::Rec | Other\n", encoding="utf-8"
-        )
-        session = repl_session_with_root(tmp_path)
-        assert session.eval_entry(
-            "import pkg/* as Facade\n\nscope Outer\n  use Facade::*\nend Outer"
-        ).ok
-
-        declared = session.eval_entry(
-            "scope Outer\n"
-            "  def make() -> Rec = Rec(x = 1)\n"
-            "  def describe(r: Rec) -> int = r.x\n"
-            "end Outer"
-        )
-        assert declared.ok, declared.diagnostics
-        result = session.eval_entry("Outer::describe(Outer::make())")
-        assert result.ok, result.diagnostics
-        assert result.value == IntValue(1)
 
     def test_named_scope_retained_wildcard_facade_use_survives_a_shrinking_import(
         self, tmp_path: Path
@@ -9113,7 +7022,7 @@ class TestImports:
         (package / "a.agl").write_text("def first() -> int = 1\n", encoding="utf-8")
         removed = package / "b.agl"
         removed.write_text("def second() -> int = 2\n", encoding="utf-8")
-        session = repl_session_with_root(tmp_path)
+        session = repl_session_with_root(tmp_path, default_stdlib=False)
         assert session.eval_entry(
             "import pkg/* as Facade\n\nscope Outer\n  use Facade::*\nend Outer"
         ).ok
@@ -9127,31 +7036,6 @@ class TestImports:
 
         stale = session.eval_entry("scope Outer\n  def readSecond() -> int = second()\nend Outer")
         assert not stale.ok
-
-    def test_named_scope_retained_wildcard_facade_use_reads_nothing_once_its_imports_are_replaced(
-        self, tmp_path: Path
-    ) -> None:
-        package = tmp_path / "pkg"
-        package.mkdir()
-        (package / "a.agl").write_text("def first() -> int = 1\n", encoding="utf-8")
-        (package / "b.agl").write_text("def second() -> int = 2\n", encoding="utf-8")
-        session = repl_session_with_root(tmp_path)
-        assert session.eval_entry(
-            "import pkg/* as Facade\n\nscope Outer\n  use Facade::*\nend Outer"
-        ).ok
-
-        assert session.eval_entry("import pkg/a as Q1\nimport pkg/b as Q2").ok
-
-        assert not session.eval_entry(
-            "scope Outer\n  def readFirst() -> int = first()\nend Outer"
-        ).ok
-        declared = session.eval_entry(
-            "scope Outer\n  def read() -> int = Q1::first() + Q2::second()\nend Outer"
-        )
-        assert declared.ok, declared.diagnostics
-        result = session.eval_entry("Outer::read()")
-        assert result.ok, result.diagnostics
-        assert result.value == IntValue(3)
 
     def test_retained_deep_wildcard_facade_member_use_tolerates_a_removed_module(
         self, tmp_path: Path
@@ -9167,72 +7051,13 @@ class TestImports:
         )
         (package / "b.agl").write_text("def other() -> int = 2\n", encoding="utf-8")
         removed = package / "a.agl"
-        session = repl_session_with_root(tmp_path)
+        session = repl_session_with_root(tmp_path, default_stdlib=False)
         assert session.eval_entry("import pkg/*\nuse /pkg/a::S::*").ok
         removed.unlink()
 
         result = session.eval_entry("1")
 
         assert result.ok, result.diagnostics
-
-    def test_retained_imported_use_with_constructors_survives_a_narrower_replacement(
-        self, tmp_path: Path
-    ) -> None:
-        """A retained imported wildcard use inside a named scope, that
-        exposed record constructors alongside plain bindings from TWO
-        overlapping modules -- each also named through both its bare and its
-        ``/``-anchored spelling -- keeps its plain bindings reachable once a
-        later entry narrows every one of those four declarations down to
-        just them. Two overlapping contributions per module (bare + anchored
-        spellings of the same target) exercise every shape the constructor
-        and binding retraction can see: an atom already retracted by an
-        earlier contribution, one a later contribution still shares, and one
-        a contribution owns outright."""
-        (tmp_path / "a.agl").write_text(
-            "record Point\n  x: int\ndef onlyA() -> int = 11\n", encoding="utf-8"
-        )
-        (tmp_path / "b.agl").write_text(
-            "record Point\n  y: int\ndef onlyB() -> int = 22\n", encoding="utf-8"
-        )
-        session = repl_session_with_root(tmp_path)
-        assert session.eval_entry(
-            "import a\n"
-            "import b\n"
-            "\n"
-            "scope Outer\n"
-            "  use a::*\n"
-            "  use /a::*\n"
-            "  use b::*\n"
-            "  use /b::*\n"
-            "end Outer"
-        ).ok
-
-        narrowed = session.eval_entry(
-            "scope Outer\n"
-            "  use a::{onlyA}\n  use /a::{onlyA}\n  use b::{onlyB}\n  use /b::{onlyB}\nend Outer"
-        )
-        assert narrowed.ok, narrowed.diagnostics
-
-        result = session.eval_entry(
-            "scope Outer\n  def check() -> int = onlyA() + onlyB()\nend Outer"
-        )
-        assert result.ok, result.diagnostics
-        assert session.eval_entry("Outer::check()").value == IntValue(33)
-
-    def test_retained_separate_wildcard_aliases_combine_under_a_use(self, tmp_path: Path) -> None:
-        alpha = tmp_path / "alpha"
-        beta = tmp_path / "beta"
-        alpha.mkdir()
-        beta.mkdir()
-        (alpha / "one.agl").write_text("def first() -> int = 1\n", encoding="utf-8")
-        (beta / "two.agl").write_text("def second() -> int = 2\n", encoding="utf-8")
-        session = repl_session_with_root(tmp_path)
-
-        assert session.eval_entry("import alpha/* as Facade").ok
-        assert session.eval_entry("import beta/* as Facade").ok
-
-        assert session.eval_entry("use Facade::*").ok
-        assert session.eval_entry("first() + second()").value == IntValue(3)
 
     def test_retained_wildcard_facade_use_exposes_a_grown_type_at_every_position(
         self, tmp_path: Path
@@ -9242,7 +7067,7 @@ class TestImports:
         package = tmp_path / "pkg"
         package.mkdir()
         (package / "a.agl").write_text("record First\n  n: int\n", encoding="utf-8")
-        session = repl_session_with_root(tmp_path)
+        session = repl_session_with_root(tmp_path, default_stdlib=False)
         assert session.eval_entry("import pkg/* as Facade\nuse Facade::*").ok
         (package / "b.agl").write_text("record Second\n  n: int\n", encoding="utf-8")
 
@@ -9258,7 +7083,7 @@ class TestImports:
         package = tmp_path / "pkg"
         package.mkdir()
         (package / "a.agl").write_text("record First\n  n: int\n", encoding="utf-8")
-        session = repl_session_with_root(tmp_path)
+        session = repl_session_with_root(tmp_path, default_stdlib=False)
         assert session.eval_entry(
             "import pkg/* as Facade\n\nscope Outer\n  use Facade::*\nend Outer"
         ).ok
@@ -9283,7 +7108,7 @@ class TestImports:
         (package / "a.agl").write_text("record First\n  n: int\n", encoding="utf-8")
         removed = package / "b.agl"
         removed.write_text("record Second\n  n: int\n", encoding="utf-8")
-        session = repl_session_with_root(tmp_path)
+        session = repl_session_with_root(tmp_path, default_stdlib=False)
         assert session.eval_entry("import pkg/* as Facade\nuse Facade::*").ok
         removed.unlink()
 
@@ -9310,7 +7135,7 @@ class TestImports:
         (package / "a.agl").write_text("record First\n  n: int\n", encoding="utf-8")
         removed = package / "b.agl"
         removed.write_text("record Second\n  n: int\n", encoding="utf-8")
-        session = repl_session_with_root(tmp_path)
+        session = repl_session_with_root(tmp_path, default_stdlib=False)
         assert session.eval_entry(
             "import pkg/* as Facade\n\nscope Outer\n  use Facade::*\nend Outer"
         ).ok
@@ -9337,237 +7162,43 @@ class TestImports:
         with pytest.raises(UnknownMemberError):
             session.type_of("Outer::Second(n = 1)")
 
-    def test_wildcard_facade_use_type_position_survives_alias_replacement(
-        self, tmp_path: Path
-    ) -> None:
-        package = tmp_path / "pkg"
-        package.mkdir()
-        (package / "a.agl").write_text("record Old\n  n: int\n", encoding="utf-8")
-        (package / "b.agl").write_text("record New\n  n: int\n", encoding="utf-8")
-        session = repl_session_with_root(tmp_path)
-        assert session.eval_entry("import pkg/* as OldAlias\nuse OldAlias::{Old}").ok
-
-        replacement = session.eval_entry("import pkg/* as NewAlias\nuse NewAlias::{New}")
-        assert replacement.ok, replacement.diagnostics
-
-        new_typed = session.eval_entry("fn(x: New) => 1")
-        new_valued = session.eval_entry("New(n = 1)")
-        old_typed = session.eval_entry("fn(x: Old) => 1")
-        old_valued = session.eval_entry("Old(n = 1)")
-
-        assert new_typed.ok, new_typed.diagnostics
-        assert new_valued.ok, new_valued.diagnostics
-        assert not old_typed.ok
-        assert not old_valued.ok
-        with pytest.raises(AglTypeError) as typed_error:
-            session.type_of("fn(x: Old) => 1")
-        assert not isinstance(typed_error.value, (HiddenMemberError, ReferencedMemberError))
-        with pytest.raises(AglScopeError):
-            session.type_of("Old(n = 1)")
-
-    def test_named_scope_wildcard_facade_use_type_position_survives_alias_replacement(
-        self, tmp_path: Path
-    ) -> None:
-        package = tmp_path / "pkg"
-        package.mkdir()
-        (package / "a.agl").write_text("record Old\n  n: int\n", encoding="utf-8")
-        (package / "b.agl").write_text("record New\n  n: int\n", encoding="utf-8")
-        session = repl_session_with_root(tmp_path)
-        assert session.eval_entry(
-            "import pkg/* as OldAlias\n\nscope Outer\n  use OldAlias::{Old}\nend Outer"
-        ).ok
-
-        replacement = session.eval_entry(
-            "import pkg/* as NewAlias\n\nscope Outer\n  use NewAlias::{New}\nend Outer"
-        )
-        assert replacement.ok, replacement.diagnostics
-
-        new_typed = session.eval_entry("scope Outer\n  def typed(x: New) -> int = 1\nend Outer")
-        new_valued = session.eval_entry(
-            "scope Outer\n  def valued() -> New = New(n = 1)\nend Outer"
-        )
-        old_typed = session.eval_entry("scope Outer\n  def typed2(x: Old) -> int = 1\nend Outer")
-        old_valued = session.eval_entry(
-            "scope Outer\n  def valued2() -> Old = Old(n = 1)\nend Outer"
-        )
-
-        assert new_typed.ok, new_typed.diagnostics
-        assert new_valued.ok, new_valued.diagnostics
-        assert not old_typed.ok
-        assert not old_valued.ok
-        with pytest.raises(UnknownMemberError) as typed_error:
-            session.type_of("fn(x: Outer::Old) => 1")
-        assert not isinstance(typed_error.value, (HiddenMemberError, ReferencedMemberError))
-        with pytest.raises(UnknownMemberError):
-            session.type_of("Outer::Old(n = 1)")
-
-    def test_local_and_current_module_use_spellings_replace_each_other(self) -> None:
-        session = open_session()
-        assert session.eval_entry("def Source::old() -> int = 1").ok
-        assert session.eval_entry("def Source::new() -> int = 2").ok
-        assert session.eval_entry("use Source::{old}").ok
-
-        replacement = session.eval_entry("use ::Source::{new}")
-
-        assert replacement.ok, replacement.diagnostics
-        assert session.eval_entry("new()").value == IntValue(2)
-        assert not session.eval_entry("old()").ok
-
-    def test_import_alias_replacement_replaces_use_of_same_module(self, tmp_path: Path) -> None:
-        (tmp_path / "lib.agl").write_text(
-            "def old() -> int = 1\ndef new() -> int = 2\n", encoding="utf-8"
-        )
-        s = repl_session_with_root(tmp_path)
-        assert s.eval_entry("import lib as L\nuse L::{old}").ok
-
-        replacement = s.eval_entry("import lib as X\nuse X::{new}")
-
-        assert replacement.ok, replacement.diagnostics
-        assert s.eval_entry("new()").value == IntValue(2)
-        assert not s.eval_entry("old()").ok
-
-    def test_plain_import_route_use_is_replaced_when_import_gains_alias(
-        self, tmp_path: Path
-    ) -> None:
-        (tmp_path / "lib.agl").write_text(
-            "def old() -> int = 1\ndef new() -> int = 2\n", encoding="utf-8"
-        )
-        s = repl_session_with_root(tmp_path)
-        assert s.eval_entry("import lib\nuse lib::{old}").ok
-
-        replacement = s.eval_entry("import lib as X\nuse X::{new}")
-
-        assert replacement.ok, replacement.diagnostics
-        assert s.eval_entry("new()").value == IntValue(2)
-        assert not s.eval_entry("old()").ok
-
-    @pytest.mark.parametrize(
-        ("original", "use", "construct"),
-        (
-            ("record NS::R\n  x: int", "use NS::{R as Q}", "Q(y = 7).y"),
-            ("record NS::R\n  x: int", "use NS::{R}", "R(y = 7).y"),
-            ("record R0\n  x: int\n\ntype NS::R = R0", "use NS::{R as Q}", "Q(y = 7).y"),
-            (
-                "record NS::R\n  x: int",
-                "scope Outer\n  use NS::{R as Q}\nend Outer",
-                "scope Outer\n  def make() -> int = Q(y = 7).y\nend Outer\n\nOuter::make()",
-            ),
-        ),
-    )
-    def test_retained_use_selects_the_redeclared_constructor(
-        self, original: str, use: str, construct: str
-    ) -> None:
+    def test_retained_use_selects_the_redeclared_constructor(self, tmp_path: Path) -> None:
         """A redeclared use source supersedes: the retained use names only the newest one."""
-        s = open_session()
-        assert s.eval_entry(original).ok
-        assert s.eval_entry(use).ok
-        assert s.eval_entry("record NS::R\n  y: int").ok
-
-        result = s.eval_entry(construct)
-
-        assert result.ok, result.diagnostics
-        assert result.value == IntValue(7)
-        assert not s.eval_entry(construct.replace("y = 7", "x = 7")).ok
-
-    def test_distinct_use_targets_with_clashing_bare_names_remain_ambiguous(self) -> None:
-        s = open_session()
-        assert s.eval_entry("def First::value() -> int = 1").ok
-        assert s.eval_entry("def Second::value() -> int = 2").ok
-        assert s.eval_entry("use First::*").ok
-        assert s.eval_entry("use Second::*").ok
-
-        assert not s.eval_entry("value()").ok
-        assert s.eval_entry("First::value()").value == IntValue(1)
-        assert s.eval_entry("Second::value()").value == IntValue(2)
-
-    def test_same_target_uses_in_different_regions_remain_independent(self) -> None:
-        s = open_session()
-        assert s.eval_entry("def Source::value() -> int = 3").ok
-        assert s.eval_entry("scope Left\n  use Source::*\nend Left").ok
-        assert s.eval_entry("scope Right\n  use Source::*\nend Right").ok
-
-        left = s.eval_entry("scope Left\n  def read() -> int = value()\nend Left\n\nLeft::read()")
-        right = s.eval_entry(
-            "scope Right\n  def read() -> int = value()\nend Right\n\nRight::read()"
+        outer = "scope Outer\n  def make() -> int = Q({} = 7).y\nend Outer"
+        record = "record NS::R\n  x: int"
+        later = "record NS::R\n  y: int"
+        assert_histories(
+            tmp_path,
+            {
+                "renamed": History(
+                    (record, "use NS::{R as Q}", later),
+                    {"Q(y = 7).y": IntValue(7), "Q(x = 7).y": AglTypeError},
+                ),
+                "selected": History(
+                    (record, "use NS::{R}", later),
+                    {"R(y = 7).y": IntValue(7), "R(x = 7).y": AglTypeError},
+                ),
+                "an alias before": History(
+                    ("record R0\n  x: int\n\ntype NS::R = R0", "use NS::{R as Q}", later),
+                    {"Q(y = 7).y": IntValue(7), "Q(x = 7).y": AglTypeError},
+                ),
+                "in a region": History(
+                    (
+                        record,
+                        "scope Outer\n  use NS::{R as Q}\nend Outer",
+                        later,
+                        Rejected(outer.format("x")),
+                        outer.format("y"),
+                    ),
+                    {"Outer::make()": IntValue(7)},
+                ),
+            },
         )
-
-        assert left.ok, left.diagnostics
-        assert left.value == IntValue(3)
-        assert right.ok, right.diagnostics
-        assert right.value == IntValue(3)
-
-    def test_import_selected_members(self, tmp_path: Path) -> None:
-        lib = tmp_path / "funcs.agl"
-        lib.write_text("def square(n: int) -> int = n * n\ndef cube(n: int) -> int = n * n * n\n")
-        s = repl_session_with_root(tmp_path)
-        r = s.eval_entry("import funcs::{square}\nsquare(4)")
-        assert r.ok, r.diagnostics
-        assert _int(r.value) == 16
-
-    def test_import_as_qualifier(self, tmp_path: Path) -> None:
-        lib = tmp_path / "math.agl"
-        lib.write_text("def inc(n: int) -> int = n + 1\n")
-        s = repl_session_with_root(tmp_path)
-        # 'as' alias creates qualifier, use :: for qualified access
-        r = s.eval_entry("import math as m\nm::inc(9)")
-        assert r.ok, r.diagnostics
-        assert _int(r.value) == 10
-
-    def test_self_ref_colon_colon(self, tmp_path: Path) -> None:
-        # ::name should resolve to a prior session binding in program context
-        s = repl_session_with_root(tmp_path)
-        s.eval_entry("let x = 42")
-        lib = tmp_path / "refs.agl"
-        lib.write_text("def noop(n: int) -> int = n\n")
-        r = s.eval_entry("import refs\n::x")
-        assert r.ok, r.diagnostics
-        assert _int(r.value) == 42
-
-    def test_self_qualifier_in_repl_returns_session_binding(self, tmp_path: Path) -> None:
-        # Regression: ::x in the REPL (program context) must return the
-        # session-level binding, not a same-named lexical param.
-        # A dummy lib import is used to trigger program context so ::name resolves correctly.
-        lib = tmp_path / "dummy.agl"
-        lib.write_text("def noop(n: int) -> int = n\n")
-        s = repl_session_with_root(tmp_path)
-        r1 = s.eval_entry("let x = 100")
-        assert r1.ok, r1.diagnostics
-        # Import forces program context; ::x must still resolve to x=100, not the param.
-        r2 = s.eval_entry("import dummy\ndef shadow(x: int) -> int = ::x\nshadow(7)")
-        assert r2.ok, r2.diagnostics
-        from agnette.agl.semantics.values import IntValue
-
-        assert r2.value == IntValue(100), f"Expected 100, got {r2.value}"
-
-    def test_graph_entry_type_body_can_reference_prior_repl_type(self, tmp_path: Path) -> None:
-        lib = tmp_path / "dummy.agl"
-        lib.write_text("def noop(n: int) -> int = n\n")
-        s = repl_session_with_root(tmp_path)
-        r1 = s.eval_entry("record R\n  x: int")
-        assert r1.ok, r1.diagnostics
-
-        r2 = s.eval_entry("import dummy\nrecord Box\n  r: R\nBox(r = R(x = 1))")
-
-        assert r2.ok, r2.diagnostics
-
-    def test_graph_entry_function_signature_can_reference_prior_repl_type(
-        self, tmp_path: Path
-    ) -> None:
-        lib = tmp_path / "dummy.agl"
-        lib.write_text("def noop(n: int) -> int = n\n")
-        s = repl_session_with_root(tmp_path)
-        r1 = s.eval_entry("record R\n  x: int")
-        assert r1.ok, r1.diagnostics
-
-        r2 = s.eval_entry("import dummy\ndef get-x(r: R) -> int = r.x\nget-x(R(x = 2))")
-
-        assert r2.ok, r2.diagnostics
-        assert _int(r2.value) == 2
 
     def test_import_error_rollback(self, tmp_path: Path) -> None:
         lib = tmp_path / "goodlib.agl"
         lib.write_text("def val() -> int = 99\n")
-        s = repl_session_with_root(tmp_path)
+        s = repl_session_with_root(tmp_path, default_stdlib=False)
         s.eval_entry("let keep = 1")
         before = _snapshot(s)
         # Entry imports goodlib but has a type error; module should NOT be cached
@@ -9579,7 +7210,7 @@ class TestImports:
         assert _int(s.eval_entry("import goodlib\ngoodlib::val()").value) == 7
 
     def test_import_not_found_error(self, tmp_path: Path) -> None:
-        s = repl_session_with_root(tmp_path)
+        s = repl_session_with_root(tmp_path, default_stdlib=False)
         r = s.eval_entry("import nonexistent\n1")
         assert not r.ok
         assert r.diagnostics
@@ -9587,7 +7218,7 @@ class TestImports:
     def test_reuse_cached_module(self, tmp_path: Path) -> None:
         lib = tmp_path / "cached.agl"
         lib.write_text('def greet() -> text = "hello"\n')
-        s = repl_session_with_root(tmp_path)
+        s = repl_session_with_root(tmp_path, default_stdlib=False)
         r1 = s.eval_entry("import cached::*\ngreet()")
         assert r1.ok, r1.diagnostics
         # The retained module is reused, not re-read, and its bare members stay in scope.
@@ -9598,7 +7229,7 @@ class TestImports:
     def test_reset_clears_imports(self, tmp_path: Path) -> None:
         lib = tmp_path / "temp.agl"
         lib.write_text("def f() -> int = 1\n")
-        s = repl_session_with_root(tmp_path)
+        s = repl_session_with_root(tmp_path, default_stdlib=False)
         r = s.eval_entry("import temp::*\nf()")
         assert r.ok, r.diagnostics
         s.reset()
@@ -9652,7 +7283,7 @@ class TestImports:
         """
         (tmp_path / "broken.agl").write_text("extern def f() -> int\n")
         (tmp_path / "broken.py").write_text("raise RuntimeError('boom')\n")
-        s = repl_session_with_root(tmp_path)
+        s = repl_session_with_root(tmp_path, default_stdlib=False)
 
         failed = s.eval_entry("import broken::*\ndef helper() -> int\n  7\nlet stale = helper()")
 
@@ -9669,7 +7300,7 @@ class TestImports:
         # linked: re-importing reuses it rather than re-reading the file.
         lib = tmp_path / "boom.agl"
         lib.write_text("def f() -> int = 42\n")
-        s = repl_session_with_root(tmp_path)
+        s = repl_session_with_root(tmp_path, default_stdlib=False)
         r1 = s.eval_entry("import boom\nlet z: decimal = 1 / 0")
         assert not r1.ok
         lib.write_text("def f() -> int = 7\n")
@@ -9733,7 +7364,7 @@ class TestImports:
             "def read() -> int = items[0]\n"
         )
         (tmp_path / "other.agl").write_text("let count = 0\n")
-        s = repl_session_with_root(tmp_path)
+        s = repl_session_with_root(tmp_path, default_stdlib=False)
 
         assert s.eval_entry("import settings\nsettings::update()").ok
 
@@ -9748,7 +7379,7 @@ class TestImports:
     def test_scope_error_in_graph_mode(self, tmp_path: Path) -> None:
         lib = tmp_path / "mylib.agl"
         lib.write_text("def add(a: int, b: int) -> int = a + b\n")
-        s = repl_session_with_root(tmp_path)
+        s = repl_session_with_root(tmp_path, default_stdlib=False)
         r = s.eval_entry("import mylib\nmylib::subtract(1, 2)")
         assert [d.line for d in r.diagnostics] == [2]
         assert r.diagnostics[0].source_label != str(lib)
@@ -9757,7 +7388,7 @@ class TestImports:
     def test_graph_mode_rejects_invalid_unreachable_import(self, tmp_path: Path) -> None:
         lib = tmp_path / "invalid.agl"
         lib.write_text("def dormant(x: bool) -> int =\n  case x of\n    | true => 1\n")
-        s = repl_session_with_root(tmp_path)
+        s = repl_session_with_root(tmp_path, default_stdlib=False)
 
         r = s.eval_entry("import invalid\n()")
 
@@ -9778,7 +7409,7 @@ class TestImports:
         # An AglRaise exception during program evaluation aborts the entry.
         lib = tmp_path / "mylib.agl"
         lib.write_text('def boom() -> int = raise Abort(message = "boom")\n')
-        s = repl_session_with_root(tmp_path)
+        s = repl_session_with_root(tmp_path, default_stdlib=False)
         r = s.eval_entry("import mylib::*\nboom()")
         assert not r.ok
         assert r.error is not None
@@ -9789,7 +7420,7 @@ class TestImports:
         lib = tmp_path / "mylib.agl"
         lib.write_text('def boom() -> int = raise Abort(message = "boom")\n')
         trace = tmp_path / "trace.jsonl"
-        s = repl_session_with_root(tmp_path, trace_path=trace)
+        s = repl_session_with_root(tmp_path, trace_path=trace, default_stdlib=False)
 
         r = s.eval_entry("import mylib::*\nboom()")
 
@@ -9800,27 +7431,110 @@ class TestImports:
         assert kinds[-1] == "run_end"
         assert records[-1]["ok"] is False
 
-    def test_wildcard_reimport_replaces_each_matched_module_by_identity(
+    def test_an_entrys_imports_replace_the_retained_ones_of_their_modules(
         self, tmp_path: Path
     ) -> None:
-        (tmp_path / "tools").mkdir()
-        (tmp_path / "tools" / "add.agl").write_text("def add() -> int = 1\n")
-        (tmp_path / "tools" / "mul.agl").write_text("def mul() -> int = 2\n")
-        s = repl_session_with_root(tmp_path)
-
-        assert s.eval_entry("import tools/*::*\nadd() + mul()").ok
-        replacement = s.eval_entry("import tools/add as arithmetic\narithmetic::add()")
-
-        assert replacement.ok, replacement.diagnostics
-        assert not s.eval_entry("add()").ok
-        preserved = s.eval_entry("mul()")
-        assert preserved.ok, preserved.diagnostics
-        assert _int(preserved.value) == 2
+        tools = {"tools/add": "def add() -> int = 1\n", "tools/mul": "def mul() -> int = 2\n"}
+        math = {"math": "def add() -> int = 1\ndef mul() -> int = 2\n"}
+        assert_histories(
+            tmp_path,
+            {
+                "one module of a wildcard": History(
+                    (
+                        "import tools/*::*\nlet before = add() + mul()",
+                        "import tools/add as arithmetic",
+                    ),
+                    {
+                        "before": IntValue(3),
+                        "arithmetic::add()": IntValue(1),
+                        "add()": AglScopeError,
+                        "mul()": IntValue(2),
+                    },
+                    tools,
+                ),
+                "a wildcard over each module": History(
+                    (
+                        "import tools/add::*\nimport tools/mul as old-mul\n"
+                        "let before = add() + old-mul::mul()",
+                        "import tools/* as all-tools",
+                    ),
+                    {
+                        "before": IntValue(3),
+                        "all-tools::add() + all-tools::mul()": IntValue(3),
+                        "add()": AglScopeError,
+                        "old-mul::mul()": UnknownQualifierError,
+                    },
+                    tools,
+                ),
+                "two imports of one entry": History(
+                    ("import math::*", "import math::{add}\nimport math as arithmetic"),
+                    {"add() + arithmetic::mul()": IntValue(3), "mul()": AglScopeError},
+                    math,
+                ),
+                "one import over two": History(
+                    (
+                        "import math::{add}\nimport math as arithmetic\n"
+                        "let before = add() + arithmetic::mul()",
+                        "import math hiding add",
+                    ),
+                    {
+                        "before": IntValue(3),
+                        "math::mul()": IntValue(2),
+                        "math::add()": HiddenMemberError,
+                        "arithmetic::mul()": UnknownQualifierError,
+                        "add()": AglScopeError,
+                    },
+                    math,
+                ),
+                "an alias over every member": History(
+                    ("import math::*", "import math as old-math"),
+                    {
+                        "old-math::add()": IntValue(1),
+                        "add()": AglScopeError,
+                        "mul()": AglScopeError,
+                    },
+                    math,
+                ),
+                "a selection over an alias": History(
+                    ("import math as old-math", "import math::{mul}"),
+                    {"mul()": IntValue(2), "old-math::add()": UnknownQualifierError},
+                    math,
+                ),
+                "a hiding import over a selection": History(
+                    ("import math::{mul}", "import math hiding mul"),
+                    {
+                        "math::add()": IntValue(1),
+                        "mul()": AglScopeError,
+                        "math::mul()": HiddenMemberError,
+                    },
+                    math,
+                ),
+                "one of two modules sharing a name": History(
+                    (
+                        "import left/config",
+                        "import right/config",
+                        Rejected("config::shared()"),
+                        "let left-value = /left/config::shared()",
+                        "import left/config hiding shared",
+                    ),
+                    {
+                        "left-value": IntValue(1),
+                        "config::shared()": IntValue(3),
+                        "/left/config::shared()": HiddenMemberError,
+                        "/right/config::shared()": IntValue(3),
+                    },
+                    {
+                        "left/config": "def shared() -> int = 1\n",
+                        "right/config": "def shared() -> int = 3\n",
+                    },
+                ),
+            },
+        )
 
     def test_an_entry_runs_every_item_after_its_wildcard_import(self, tmp_path: Path) -> None:
         (tmp_path / "tools").mkdir()
         (tmp_path / "tools" / "add.agl").write_text("def add() -> int = 1\n")
-        s = repl_session_with_root(tmp_path)
+        s = repl_session_with_root(tmp_path, default_stdlib=False)
 
         result = s.eval_entry("import tools/*::*\nlet one = add()\nlet two = one + 1\ntwo")
 
@@ -9828,117 +7542,13 @@ class TestImports:
         assert result.value == IntValue(2)
         assert {name for name, _, _ in s.bindings()} == {"one", "two"}
 
-    def test_direct_imports_replaced_by_wildcard_for_each_matched_module(
-        self, tmp_path: Path
-    ) -> None:
-        (tmp_path / "tools").mkdir()
-        (tmp_path / "tools" / "add.agl").write_text("def add() -> int = 1\n")
-        (tmp_path / "tools" / "mul.agl").write_text("def mul() -> int = 2\n")
-        s = repl_session_with_root(tmp_path)
-
-        assert s.eval_entry(
-            "import tools/add::*\nimport tools/mul as old_mul\nadd() + old_mul::mul()"
-        ).ok
-        replacement = s.eval_entry(
-            "import tools/* as all_tools\nall_tools::add() + all_tools::mul()"
-        )
-
-        assert replacement.ok, replacement.diagnostics
-        assert _int(replacement.value) == 3
-        assert not s.eval_entry("add()").ok
-        assert not s.eval_entry("old_mul::mul()").ok
-        assert s.eval_entry("all_tools::add()").ok
-        assert s.eval_entry("all_tools::mul()").ok
-
-    def test_same_entry_imports_union_while_replacing_prior_declarations(
-        self, tmp_path: Path
-    ) -> None:
-        lib = tmp_path / "math.agl"
-        lib.write_text("def add() -> int = 1\ndef mul() -> int = 2\n")
-        s = repl_session_with_root(tmp_path)
-
-        assert s.eval_entry("import math::*\nadd() + mul()").ok
-        result = s.eval_entry(
-            "import math::{add}\nimport math as arithmetic\nadd() + arithmetic::mul()"
-        )
-
-        assert result.ok, result.diagnostics
-        assert _int(result.value) == 3
-        assert s.eval_entry("add()").ok
-        assert s.eval_entry("arithmetic::mul()").ok
-        assert not s.eval_entry("mul()").ok
-
-    def test_replacement_removes_all_prior_declarations_for_one_module(
-        self, tmp_path: Path
-    ) -> None:
-        lib = tmp_path / "math.agl"
-        lib.write_text("def add() -> int = 1\ndef mul() -> int = 2\n")
-        s = repl_session_with_root(tmp_path)
-
-        assert s.eval_entry(
-            "import math::{add}\nimport math as arithmetic\nadd() + arithmetic::mul()"
-        ).ok
-        replacement = s.eval_entry("import math hiding add\nmath::mul()")
-
-        assert replacement.ok, replacement.diagnostics
-        assert not s.eval_entry("add()").ok
-        assert not s.eval_entry("arithmetic::mul()").ok
-        assert not s.eval_entry("math::add()").ok
-        assert s.eval_entry("math::mul()").ok
-
-    def test_replacement_removes_alias_selection_and_hiding_options(self, tmp_path: Path) -> None:
-        lib = tmp_path / "api.agl"
-        lib.write_text("def alpha() -> int = 1\ndef beta() -> int = 2\n")
-        s = repl_session_with_root(tmp_path)
-
-        assert s.eval_entry("import api::*\nalpha() + beta()").ok
-        assert s.eval_entry("import api as old_api\nold_api::alpha()").ok
-        assert not s.eval_entry("alpha()").ok
-        assert not s.eval_entry("beta()").ok
-
-        assert s.eval_entry("import api::{beta}\nbeta()").ok
-        assert not s.eval_entry("old_api::alpha()").ok
-        assert s.eval_entry("beta()").ok
-
-        assert s.eval_entry("import api hiding beta\napi::alpha()").ok
-        assert not s.eval_entry("beta()").ok
-        assert not s.eval_entry("api::beta()").ok
-        assert s.eval_entry("api::alpha()").ok
-
-    def test_replacement_updates_suffix_and_anchored_contributions(self, tmp_path: Path) -> None:
-        (tmp_path / "left").mkdir()
-        (tmp_path / "right").mkdir()
-        (tmp_path / "left" / "config.agl").write_text("def shared() -> int = 1\n")
-        (tmp_path / "right" / "config.agl").write_text("def shared() -> int = 3\n")
-        s = repl_session_with_root(tmp_path)
-
-        assert s.eval_entry("import left/config").ok
-        assert s.eval_entry("import right/config").ok
-        assert not s.eval_entry("config::shared()").ok
-        assert s.eval_entry("/left/config::shared()").ok
-
-        replacement = s.eval_entry("import left/config hiding shared\nconfig::shared()")
-
-        assert replacement.ok, replacement.diagnostics
-        assert _int(replacement.value) == 3
-        assert not s.eval_entry("/left/config::shared()").ok
-        assert s.eval_entry("/right/config::shared()").ok
-
-    def test_import_resolves_from_the_session_directory(self, tmp_path: Path) -> None:
-        lib = tmp_path / "lazylib.agl"
-        lib.write_text("def val() -> int = 42\n")
-        s = open_session(cwd=tmp_path)
-        r = s.eval_entry("import lazylib::*\nval()")
-        assert r.ok, r.diagnostics
-        assert _int(r.value) == 42
-
     def test_parse_error_in_imported_module_has_source_label(self, tmp_path: Path) -> None:
         # Regression: parse error in an imported module must surface
         # with source_label pointing to the module file, not a bare line-1 diagnostic
         # with no location information.
         lib = tmp_path / "badmod.agl"
         lib.write_text("def bad = !!!\n")  # syntax error
-        s = repl_session_with_root(tmp_path)
+        s = repl_session_with_root(tmp_path, default_stdlib=False)
         r = s.eval_entry("import badmod")
         assert not r.ok
         assert len(r.diagnostics) >= 1
@@ -9949,40 +7559,17 @@ class TestImports:
     def test_module_not_found_surfaces_clean_diagnostic(self, tmp_path: Path) -> None:
         # Regression: ModuleNotFound must surface as a proper diagnostic
         # (not a raw exception stringified at line 1 with no module name context).
-        s = repl_session_with_root(tmp_path)
+        s = repl_session_with_root(tmp_path, default_stdlib=False)
         r = s.eval_entry("import nonexistent_module_xyz")
         assert not r.ok
         assert len(r.diagnostics) >= 1
         assert "nonexistent_module_xyz" in r.diagnostics[0].message
         assert "not found" in r.diagnostics[0].message.lower()
 
-    def test_wildcard_and_plain_import_coexist(self, tmp_path: Path) -> None:
-        # Regression: import foo/* in entry1 and import foo in entry2
-        # must BOTH persist. The dedup key must include the wildcard flag so they
-        # don't clobber each other.
-        # Create a submodule foo.a and a top-level module foo.
-        foo_dir = tmp_path / "foo"
-        foo_dir.mkdir()
-        (foo_dir / "a.agl").write_text("def val() -> int = 42\n")
-        (tmp_path / "foo.agl").write_text("def top() -> int = 99\n")
-        s = repl_session_with_root(tmp_path)
-        # Entry 1: wildcard import of foo.* (imports foo.a, brings val into scope)
-        r1 = s.eval_entry("import foo/*::*\nval()")
-        assert r1.ok, r1.diagnostics
-        # Entry 2: plain import of foo (brings top() into scope)
-        r2 = s.eval_entry("import foo::*\ntop()")
-        assert r2.ok, r2.diagnostics
-        # Entry 3: val() from foo.a must still resolve (wildcard import persists)
-        r3 = s.eval_entry("val()")
-        assert r3.ok, r3.diagnostics
-        from agnette.agl.semantics.values import IntValue
-
-        assert r3.value == IntValue(42)
-
     def test_retained_wildcard_picks_up_a_module_added_later(self, tmp_path: Path) -> None:
         (tmp_path / "tools").mkdir()
         (tmp_path / "tools" / "add.agl").write_text("def add() -> int = 1\n")
-        s = repl_session_with_root(tmp_path)
+        s = repl_session_with_root(tmp_path, default_stdlib=False)
 
         assert s.eval_entry("import tools/*::*\nadd()").ok
 
@@ -10005,22 +7592,6 @@ class TestImports:
         (tmp_path / "tools" / "b.agl").unlink()
         assert eval_ok(s, "result()").value == IntValue(1)
 
-    def test_retained_wildcard_does_not_undo_a_later_module_replacement(
-        self, tmp_path: Path
-    ) -> None:
-        """Re-expansion must not resurrect a declaration a later entry replaced."""
-        (tmp_path / "tools").mkdir()
-        (tmp_path / "tools" / "add.agl").write_text("def add() -> int = 1\n")
-        (tmp_path / "tools" / "mul.agl").write_text("def mul() -> int = 2\n")
-        s = repl_session_with_root(tmp_path)
-
-        assert s.eval_entry("import tools/*::*\nadd() + mul()").ok
-        assert s.eval_entry("import tools/add as arithmetic\narithmetic::add()").ok
-
-        assert not s.eval_entry("add()").ok
-        assert s.eval_entry("arithmetic::add()").ok
-        assert s.eval_entry("mul()").ok
-
     @pytest.mark.parametrize("unreadable", ("undecodable", "directory"))
     def test_unreadable_module_file_surfaces_as_diagnostic(
         self, tmp_path: Path, unreadable: str
@@ -10031,7 +7602,7 @@ class TestImports:
             broken.write_bytes(b"\xff\xfe not utf-8 \x80")
         else:
             broken.mkdir()
-        s = repl_session_with_root(tmp_path)
+        s = repl_session_with_root(tmp_path, default_stdlib=False)
 
         r = s.eval_entry("import mylib\n()")
 
@@ -10046,7 +7617,7 @@ class TestImports:
         import agnette.agl.typecheck.program as program_mod
 
         (tmp_path / "mylib.agl").write_text("def noop(n: int) -> int = n\n")
-        s = repl_session_with_root(tmp_path)
+        s = repl_session_with_root(tmp_path, default_stdlib=False)
 
         def fail(*args: object, **kwargs: object) -> object:
             raise RuntimeError("internal")
@@ -10070,150 +7641,64 @@ class TestImports:
         with pytest.raises(RuntimeError):
             s.open()
 
-    def test_region_scoped_import_retains_its_qualifier_route_across_entries(
-        self, tmp_path: Path
-    ) -> None:
-        """A scoped import's module-wide qualifier route persists like the root spelling."""
-        (tmp_path / "mylib.agl").write_text("def add(a: int, b: int) -> int = a + b\n")
-        s = repl_session_with_root(tmp_path)
-
-        assert s.eval_entry(
-            "scope A\n  import mylib::*\n  def go() -> int = add(1, 2)\nend A\n\nA::go()"
-        ).ok
-        r = s.eval_entry("mylib::add(1, 2)")
-        assert r.ok, r.diagnostics
-        assert _int(r.value) == 3
-
-    def test_region_scoped_import_retains_its_bare_narrowing_across_entries(
-        self, tmp_path: Path
-    ) -> None:
-        """A later entry's same-named region still sees the earlier entry's scoped import."""
-        (tmp_path / "mylib.agl").write_text("def add(a: int, b: int) -> int = a + b\n")
-        s = repl_session_with_root(tmp_path)
-
-        assert s.eval_entry(
-            "scope A\n  import mylib::*\n  def go() -> int = add(1, 2)\nend A\n\nA::go()"
-        ).ok
-        r = s.eval_entry("scope A\n  def go2() -> int = add(3, 4)\nend A\n\nA::go2()")
-        assert r.ok, r.diagnostics
-        assert _int(r.value) == 7
-
-    def test_later_region_scoped_import_replaces_the_prior_selection(self, tmp_path: Path) -> None:
-        (tmp_path / "mylib.agl").write_text("def x() -> int = 1\ndef y() -> int = 2\n")
-        s = repl_session_with_root(tmp_path)
-
-        assert s.eval_entry("scope A\n  import mylib::{x}\nend A").ok
-        replacement = s.eval_entry("scope A\n  import mylib::{y}\nend A")
-
-        assert replacement.ok, replacement.diagnostics
-        old_selection = s.eval_entry("scope A\n  def old() -> int = x()\nend A")
-        assert not old_selection.ok
-        new_selection = s.eval_entry("scope A\n  def new() -> int = y()\nend A\n\nA::new()")
-        assert new_selection.ok, new_selection.diagnostics
-        assert new_selection.value == IntValue(2)
-
-    def test_a_root_import_may_follow_a_region_with_its_own_import(self, tmp_path: Path) -> None:
-        (tmp_path / "a.agl").write_text("def f() -> int = 1\n")
-        (tmp_path / "b.agl").write_text("def g() -> int = 2\n")
-
-        *_, first, _, second = loop_output(
-            open_session(cwd=tmp_path),
-            "import a",
-            "scope Region\n  import b::*\n  let k = g()\nend Region",
-            "scope Region\n  let sum = a::f() + g()\nend Region",
-            "Region::sum",
-            "import a::*",
-            "f() + Region::k",
+    def test_an_import_in_a_region_is_kept_for_that_region(self, tmp_path: Path) -> None:
+        lib = {"lib": "def add(a: int, b: int) -> int = a + b\n"}
+        two = {"lib": "def x() -> int = 1\ndef y() -> int = 2\n"}
+        assert_histories(
+            tmp_path,
+            {
+                "every member": History(
+                    (
+                        "scope A\n  import lib::*\n  def go() -> int = add(1, 2)\nend A",
+                        "scope A\n  def again() -> int = add(3, 4)\nend A",
+                    ),
+                    {
+                        "A::go()": IntValue(3),
+                        "A::again()": IntValue(7),
+                        "lib::add(1, 2)": IntValue(3),
+                        "add(1, 2)": AglScopeError,
+                    },
+                    lib,
+                ),
+                "the module's name": History(
+                    (
+                        "scope A\n  import lib\n  def go() -> int = lib::add(1, 2)\nend A",
+                        "scope A\n  def again() -> int = lib::add(3, 4)\nend A",
+                    ),
+                    {"A::go()": IntValue(3), "A::again()": IntValue(7)},
+                    lib,
+                ),
+                "a selection another replaces": History(
+                    (
+                        "scope A\n  import lib::{x}\nend A",
+                        "scope A\n  import lib::{y}\nend A",
+                        Rejected("scope A\n  def old() -> int = x()\nend A"),
+                        "scope A\n  def new() -> int = y()\nend A",
+                    ),
+                    {"A::new()": IntValue(2)},
+                    two,
+                ),
+                "beside a root import of every member": History(
+                    ("import lib::*", "scope A\n  import lib\nend A"),
+                    {"add(1, 2)": IntValue(3)},
+                    lib,
+                ),
+            },
         )
 
-        assert (first, second) == ("3", "3")
-
-    def test_region_scoped_import_still_does_not_leak_bare_names_to_the_root(
-        self, tmp_path: Path
-    ) -> None:
-        """Retention must not widen a scoped import's bare reach beyond its own region."""
-        (tmp_path / "mylib.agl").write_text("def add(a: int, b: int) -> int = a + b\n")
-        s = repl_session_with_root(tmp_path)
-
-        assert s.eval_entry("scope A\n  import mylib::*\nend A").ok
-        r = s.eval_entry("add(1, 2)")
-        assert not r.ok
-
-    def test_plain_region_scoped_import_retains_its_qualifier_route_across_entries(
-        self, tmp_path: Path
-    ) -> None:
-        """A plain region-scoped import also persists across entries.
-
-        A later entry extending the same region must still resolve the
-        qualifier the import established, without redeclaring it.
-        """
-        (tmp_path / "mylib.agl").write_text("def add(a: int, b: int) -> int = a + b\n")
-        s = repl_session_with_root(tmp_path)
-
-        assert s.eval_entry(
-            "scope A\n  import mylib\n  def go() -> int = mylib::add(1, 2)\nend A\n\nA::go()"
-        ).ok
-        r = s.eval_entry("scope A\n  def go2() -> int = mylib::add(3, 4)\nend A\n\nA::go2()")
-
-        assert r.ok, r.diagnostics
-        assert _int(r.value) == 7
-
-    def test_root_import_after_retained_scope_region_is_not_rejected(self, tmp_path: Path) -> None:
-        """A retained region's preamble ordering must not gate a later root import.
-
-        Regression: the preamble used to place retained scope regions before
-        this entry's own root ``import``, which the header rule ("import and
-        export declarations must appear before any other declarations")
-        then rejected -- even though the entry's import is legitimately at
-        its own root.
-        """
-        (tmp_path / "mylib.agl").write_text("def add(a: int, b: int) -> int = a + b\n")
-        (tmp_path / "other.agl").write_text("def mul(a: int, b: int) -> int = a * b\n")
-        s = repl_session_with_root(tmp_path)
-
-        assert s.eval_entry("scope A\n  import mylib::*\nend A").ok
-
-        r = s.eval_entry("import other\nother::mul(2, 3)")
-
-        assert r.ok, r.diagnostics
-        assert _int(r.value) == 6
-
-    def test_root_import_after_retained_purely_local_scope_region_is_not_rejected(
-        self, tmp_path: Path
-    ) -> None:
-        """Same header-ordering regression, but the retained region has no import at all."""
-        (tmp_path / "other.agl").write_text("def val() -> int = 5\n")
-        s = repl_session_with_root(tmp_path)
-
-        assert s.eval_entry(
-            "scope Src\n  def v() -> int = 1\nend Src\n\nscope T\n  use Src::*\nend T"
-        ).ok
-
-        r = s.eval_entry("import other\nother::val()")
-
-        assert r.ok, r.diagnostics
-        assert _int(r.value) == 5
-
-    def test_root_wildcard_import_survives_a_later_region_scoped_import_of_the_same_module(
-        self, tmp_path: Path
-    ) -> None:
-        """A region-scoped import must not revoke an earlier root import's bare names.
-
-        Regression: retention keyed the replacement decision on module identity
-        alone, so a region-scoped ``import mylib`` clobbered the generation
-        recorded for the earlier ROOT ``import mylib::*``, silently removing
-        its bare names from later entries.
-        """
-        (tmp_path / "mylib.agl").write_text("def add(a: int, b: int) -> int = a + b\n")
-        s = repl_session_with_root(tmp_path)
-
-        assert s.eval_entry("import mylib::*\nadd(1, 2)").ok
-        assert s.eval_entry("scope A\n  import mylib\nend A").ok
-
-        r = s.eval_entry("add(1, 2)")
-
-        assert r.ok, r.diagnostics
-        assert _int(r.value) == 3
+    def test_a_root_import_may_follow_a_retained_region(self, tmp_path: Path) -> None:
+        """A root import need not precede the regions of earlier entries."""
+        modules = {"lib": "def add() -> int = 1\n", "other": "def value() -> int = 5\n"}
+        assert_histories(
+            tmp_path,
+            {
+                region: History((region, "import other"), {"other::value()": IntValue(5)}, modules)
+                for region in (
+                    "scope A\n  import lib::*\nend A",
+                    "scope Src\n  def v() -> int = 1\nend Src\n\nscope T\n  use Src::*\nend T",
+                )
+            },
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -10270,95 +7755,66 @@ class TestAmbiguousQualifierClassAgreement:
 
 
 class TestUnpromotedNominalDeclarationEffects:
-    def test_runtime_failure_leaves_the_previous_record_declaration_in_effect(self) -> None:
-        s = open_session()
-        assert s.eval_entry("record R\n  x: int").ok
+    def test_runtime_failure_leaves_the_previous_declaration_in_effect(
+        self, tmp_path: Path
+    ) -> None:
+        def failed(declaration: str) -> Fails:
+            return Fails(f"let crash: decimal = 1 / 0\n{declaration}", "ArithmeticError")
 
-        failed = s.eval_entry("let z: decimal = 1 / 0\nrecord R\n  y: int")
-        assert not failed.ok
-
-        construct = s.eval_entry("let f = R\nlet v = f(1)\nv.x")
-        match = s.eval_entry("case R(x = 2) of\n  | R(x) => x")
-
-        assert construct.ok, construct.diagnostics
-        assert construct.value == IntValue(1)
-        assert match.ok, match.diagnostics
-        assert match.value == IntValue(2)
-
-    def test_runtime_failure_leaves_the_previous_enum_declaration_in_effect(self) -> None:
-        s = open_session()
-        assert s.eval_entry("enum Color\n  | Red\n  | Green").ok
-
-        failed = s.eval_entry("let z: decimal = 1 / 0\nenum Color\n  | Blue")
-        assert not failed.ok
-
-        construct = s.eval_entry("Color::Red")
-        match = s.eval_entry(
-            "let green: Color = Color::Green\ncase green of\n  | Red => 0\n  | Green => 1"
+        assert_histories(
+            tmp_path,
+            {
+                "a record": History(
+                    ("record R\n  x: int", failed("record R\n  y: int"), "let f = R"),
+                    {
+                        "f(1).x": IntValue(1),
+                        "case R(x = 2) of\n  | R(x) => x": IntValue(2),
+                    },
+                ),
+                "an enum": History(
+                    (
+                        "enum Color\n  | Red\n  | Green",
+                        failed("enum Color\n  | Blue"),
+                        "let green: Color = Color::Green",
+                    ),
+                    {
+                        "Color::Red": ACCEPTED,
+                        "case green of\n  | Red => 0\n  | Green => 1": IntValue(1),
+                        "Color::Blue": UnknownMemberError,
+                    },
+                ),
+                "an enum with fields": History(
+                    (
+                        "enum Tree\n  | Leaf(value: int)",
+                        failed("enum Tree\n  | Node(value: int)"),
+                        "def leaf-value(value: Tree::Leaf) -> int = value.value",
+                    ),
+                    {
+                        "leaf-value(Tree::Leaf(value = 1))": IntValue(1),
+                        "Tree::Node(value = 1)": UnknownMemberError,
+                    },
+                ),
+                "an exception": History(
+                    (
+                        "exception E extends Exception\n  code: int",
+                        failed("exception E extends Exception\n  label: text"),
+                    ),
+                    {
+                        'try raise E(message = "boom", code = 1) catch E as e => e.code': (
+                            IntValue(1)
+                        ),
+                        'try raise E(message = "boom", label = "x") catch E as e => 0': (
+                            AglTypeError
+                        ),
+                    },
+                ),
+                "no enum": History(
+                    (failed("enum Tree\n  | Node(value: int)"),),
+                    {"Tree::Node(value = 1)": UnknownQualifierError},
+                ),
+                "no record": History((failed("record R\n  x: int"),), {"R(x = 1)": AglScopeError}),
+            },
         )
-        stale_variant = s.eval_entry("Color::Blue")
-
-        assert construct.ok, construct.diagnostics
-        assert match.ok, match.diagnostics
-        assert match.value == IntValue(1)
-        assert not stale_variant.ok
-
-    def test_failed_enum_with_inline_members_leaves_no_scope_or_member_behind(self) -> None:
-        s = open_session()
-
-        failed = s.eval_entry("let z: decimal = 1 / 0\nenum Tree\n  | Node(value: int)")
-        assert not failed.ok
-
-        member = s.eval_entry("Tree::Node(value = 1)")
-        later = s.eval_entry("42")
-
-        assert not member.ok
-        assert later.ok, later.diagnostics
-        assert later.value == IntValue(42)
-
-    def test_failed_enum_with_inline_members_preserves_same_named_prior_state(self) -> None:
-        s = open_session()
-        assert s.eval_entry("enum Tree\n  | Leaf(value: int)").ok
-
-        failed = s.eval_entry("let z: decimal = 1 / 0\nenum Tree\n  | Node(value: int)")
-        assert not failed.ok
-
-        retained_type = s.eval_entry("def leaf-value(value: Tree::Leaf) -> int = value.value")
-        retained = s.eval_entry("Tree::Leaf(value = 1)")
-        unpromoted = s.eval_entry("Tree::Node(value = 1)")
-
-        assert retained_type.ok, retained_type.diagnostics
-        assert retained.ok, retained.diagnostics
-        assert not unpromoted.ok
-
-    def test_runtime_failure_leaves_the_previous_exception_declaration_in_effect(self) -> None:
-        s = open_session()
-        assert s.eval_entry("exception E extends Exception\n  code: int").ok
-
-        failed = s.eval_entry(
-            "let z: decimal = 1 / 0\nexception E extends Exception\n  label: text"
-        )
-        assert not failed.ok
-
-        caught = s.eval_entry('try raise E(message = "boom", code = 1) catch E as e => e.code')
-        stale_field = s.eval_entry('try raise E(message = "boom", label = "x") catch E as e => 0')
-
-        assert caught.ok, caught.diagnostics
-        assert caught.value == IntValue(1)
-        assert not stale_field.ok
-
-    def test_runtime_failure_leaves_a_first_declaration_entirely_undeclared(self) -> None:
-        """A declaration with no PREVIOUS declaration to fall back to is simply
-        absent -- not resurrected in some intermediate state -- once its own
-        entry fails before promoting it."""
-        s = open_session()
-
-        failed = s.eval_entry("let z: decimal = 1 / 0\nrecord R\n  x: int")
-        assert not failed.ok
-
-        use = s.eval_entry("R(x = 1)")
-
-        assert not use.ok
 
     def test_runtime_failure_leaves_the_canonical_builtin_identity_in_effect(self) -> None:
         """A ``builtin`` declaration is unpromoted the same way as any other
@@ -10455,13 +7911,13 @@ class TestExternRepl:
     # -- Placement: a direct REPL entry has no backing file -----------------
 
     def test_direct_entry_extern_def_rejected(self) -> None:
-        s = open_session()
+        s = open_session(default_stdlib=False)
         r = s.eval_entry("extern def f(x: int) -> int")
         assert not r.ok
         assert r.diagnostics
 
     def test_session_usable_after_rejected_extern_entry(self) -> None:
-        s = open_session()
+        s = open_session(default_stdlib=False)
         s.eval_entry("extern def f(x: int) -> int")
         r = s.eval_entry("let x = 1 + 1")
         assert r.ok
@@ -10476,7 +7932,7 @@ class TestExternRepl:
             "extern def add_one(x: int) -> int\n",
             "def add_one(x):\n    return x + 1\n",
         )
-        s = repl_session_with_root(tmp_path)
+        s = repl_session_with_root(tmp_path, default_stdlib=False)
         r1 = s.eval_entry("import extlib::*")
         assert r1.ok, r1.diagnostics
         r2 = s.eval_entry("add_one(41)")
@@ -10490,7 +7946,7 @@ class TestExternRepl:
             "extern def add_one(x: int) -> int\n",
             "def add_one(x):\n    return x + 1\n",
         )
-        s = repl_session_with_root(tmp_path)
+        s = repl_session_with_root(tmp_path, default_stdlib=False)
         s.eval_entry("import extlib::*")
         r1 = s.eval_entry("let g = add_one")
         assert r1.ok, r1.diagnostics
@@ -10500,7 +7956,7 @@ class TestExternRepl:
 
     def test_missing_companion_uses_loader_diagnostic(self, tmp_path: Path) -> None:
         (tmp_path / "extlib.agl").write_text("extern def add_one(x: int) -> int\n")
-        s = repl_session_with_root(tmp_path)
+        s = repl_session_with_root(tmp_path, default_stdlib=False)
 
         result = s.eval_entry("import extlib")
 
@@ -10522,7 +7978,7 @@ class TestExternRepl:
             "extern def f() -> int\n",
             "raise RuntimeError('boom')\n",
         )
-        session = repl_session_with_root(tmp_path)
+        session = repl_session_with_root(tmp_path, default_stdlib=False)
 
         result = session.eval_entry("import broken::*\nf()")
 
@@ -10548,7 +8004,7 @@ class TestExternRepl:
             "extern def f() -> int\n",
             "raise RuntimeError('boom')\n",
         )
-        session = repl_session_with_root(tmp_path)
+        session = repl_session_with_root(tmp_path, default_stdlib=False)
 
         declared = session.eval_entry("record P\n  x: int = 7")
         assert declared.ok, declared.diagnostics
@@ -10575,7 +8031,7 @@ class TestExternRepl:
             "extern def touch() -> int\n",
             f"open({str(marker)!r}, 'a').write('x')\ndef touch():\n    return 1\n",
         )
-        s = repl_session_with_root(tmp_path)
+        s = repl_session_with_root(tmp_path, default_stdlib=False)
         r1 = s.eval_entry("import counting::*\ntouch()")
         assert r1.ok, r1.diagnostics
         r2 = s.eval_entry("touch()")
@@ -10595,7 +8051,7 @@ class TestExternRepl:
             "extern def touch() -> int\n",
             f"open({str(marker)!r}, 'a').write('x')\ndef touch():\n    return 1\n",
         )
-        s = repl_session_with_root(tmp_path)
+        s = repl_session_with_root(tmp_path, default_stdlib=False)
         assert s.eval_entry("import counting::*\ntouch()").ok
         s.reset()
         r = s.eval_entry("import counting::*\ntouch()")
@@ -10609,7 +8065,7 @@ class TestExternRepl:
             "extern def add_one(x: int) -> int\n",
             "def add_one(x):\n    return x + 1\n",
         )
-        s = repl_session_with_root(tmp_path)
+        s = repl_session_with_root(tmp_path, default_stdlib=False)
         r1 = s.eval_entry("import extlib::*\nadd_one(1)")
         assert r1.ok, r1.diagnostics
         s.reset()
@@ -10628,7 +8084,7 @@ class TestExternRepl:
                 "def load(data):\n    return transfer.loads(bytes.fromhex(data))\n"
             ),
         )
-        s = repl_session_with_root(tmp_path)
+        s = repl_session_with_root(tmp_path, default_stdlib=False)
         assert s.eval_entry("import xfer_reset::*").ok
         dumped = s.eval_entry("dump(5)")
         assert dumped.ok, dumped.diagnostics
@@ -10657,7 +8113,7 @@ class TestExternRepl:
             "extern def boom() -> int\n",
             "def boom():\n    raise ValueError('kaboom')\n",
         )
-        s = repl_session_with_root(tmp_path)
+        s = repl_session_with_root(tmp_path, default_stdlib=False)
         s.eval_entry("import extlib::*")
         r = s.eval_entry("boom()")
         assert not r.ok
@@ -10746,7 +8202,7 @@ class TestFunctionAgentValueEcho:
 
     def test_bare_lambda_echo_does_not_crash(self) -> None:
         """A bare lambda expression echoes its surface form without crashing."""
-        s = open_session()
+        s = open_session(default_stdlib=False)
         r = s.eval_entry("fn(x: int) -> int => x + 1")
         assert r.ok
         assert r.kind == "expression"
@@ -10762,7 +8218,7 @@ class TestFunctionAgentValueEcho:
 
     def test_bare_def_name_echo_does_not_crash(self) -> None:
         """A bare function-name entry after a ``def`` echoes the surface form."""
-        s = open_session()
+        s = open_session(default_stdlib=False)
         s.eval_entry("def dbl(x: int) -> int = x * 2")
         # Evaluating bare ``dbl`` returns the Closure.
         r = s.eval_entry("dbl")
@@ -10779,7 +8235,7 @@ class TestFunctionAgentValueEcho:
 
     def test_bindings_after_def_does_not_crash(self) -> None:
         """:bindings() after a ``def`` must not crash (Closure has a surface form)."""
-        s = open_session()
+        s = open_session(default_stdlib=False)
         s.eval_entry("def dbl(x: int) -> int = x * 2")
         # bindings() returns Closure values; the meta-command renders them.
         binds = s.bindings()
@@ -10808,195 +8264,94 @@ class TestBareTypeEntry:
     Entries that successfully evaluate as values are never intercepted.
     """
 
-    def test_builtin_primitive_type_echoes_as_type(self) -> None:
+    def test_type_entries_echo_and_other_entries_do_not(self) -> None:
         from agnette.agl.repl.render import render_entry_result
+        from agnette.agl.semantics.values import ConstructorValue
 
-        s = open_session()
-        r = s.eval_entry("int")
-        assert r.ok
-        assert r.kind == "type"
-        assert r.value is None
-        assert isinstance(r.value_type, IntType)
-        assert render_entry_result(r, echo=True) == "<type: int>"
+        session = open_session()
+        eval_ok(
+            session,
+            "use S::* hiding Lid\nuse S as Alias\nuse T::{Tub, Pail as Renamed}\n\n"
+            "enum Color = Red | Green | Blue\n"
+            "type Pair[A, B] = array[A]\n"
+            "enum Maybe[T]\n  | none\n  | some(value: T)\n"
+            "record Box[T]\n  value: T\n"
+            "record Point\n  x: int\n"
+            "let x = 5\n\n"
+            "scope S\n\n"
+            "  scope Nested\n    record Cup[T]\n      value: T\n  end Nested\n\n"
+            "  record Crate[T]\n    value: T\n  record Lid[T]\n    value: T\n"
+            "  enum Status | ready\n"
+            "end S\n\n"
+            "scope T\n  record Tub[T]\n    value: T\n  record Pail[T]\n    value: T\nend T",
+        )
+        before = (_snapshot(session), session.type_names())
 
-    def test_builtin_container_types_echo_as_type(self) -> None:
-        from agnette.agl.semantics.types import ArrayType, DictType
+        def generic(name: str) -> str:
+            return f"<type:\nrecord {name}[T]\n  value: T\n>"
 
-        s = open_session()
-        r = s.eval_entry("array[int]")
-        assert r.ok
-        assert r.kind == "type"
-        assert isinstance(r.value_type, ArrayType)
-        assert isinstance(r.value_type.elem, IntType)
+        echoed = {
+            "int": "<type: int>",
+            "array[int]": "<type: array[int]>",
+            "dict[text, int]": "<type: dict[text, int]>",
+            "(int) -> bool": "<type: int -> bool>",
+            "Pair[int, text]": "<type: Pair[int, text]>",
+            "Color": "<type:\nenum Color\n  | Red\n  | Green\n  | Blue\n>",
+            "Maybe": "<type:\nenum Maybe[T]\n  | none\n  | some(value: T)\n>",
+            "Option": "<type:\nenum Option[T]\n  | None\n  | Some(value: T)\n>",
+            "std/prelude::Option": (
+                "<type:\nenum std/prelude::Option[T]\n  | None\n  | Some(value: T)\n>"
+            ),
+            "Alias::Status": "<type:\nenum S::Status\n  | ready\n>",
+            **{
+                name: generic(name)
+                for name in (
+                    "Box",
+                    "Crate",
+                    "Tub",
+                    "Renamed",
+                    "S::Crate",
+                    "Alias::Crate",
+                    "Alias::Nested::Cup",
+                )
+            },
+        }
+        results = {entry: session.eval_entry(entry) for entry in echoed}
+        assert {
+            entry: render_entry_result(result, echo=True) for entry, result in results.items()
+        } == echoed
+        assert {(r.ok, r.kind, r.value) for r in results.values()} == {(True, "type", None)}
+        assert results["Pair[int, text]"].value_type == results["array[int]"].value_type
+        assert render_entry_result(results["int"], echo=False) is None
+        assert (_snapshot(session), session.type_names()) == before
 
-        r2 = s.eval_entry("dict[text, int]")
-        assert r2.ok
-        assert r2.kind == "type"
-        assert isinstance(r2.value_type, DictType)
-
-    def test_function_type_echoes_as_type(self) -> None:
-        from agnette.agl.semantics.types import FunctionType
-
-        s = open_session()
-        r = s.eval_entry("(int) -> bool")
-        assert r.ok
-        assert r.kind == "type"
-        assert isinstance(r.value_type, FunctionType)
-
-    def test_declared_enum_name_echoes_as_type(self) -> None:
-        from agnette.agl.repl.render import render_entry_result
-        from agnette.agl.semantics.types import EnumType
-
-        s = open_session()
-        s.eval_entry("enum Color = Red | Green | Blue")
-        r = s.eval_entry("Color")
-        assert r.ok
-        assert r.kind == "type"
-        assert isinstance(r.value_type, EnumType)
-        assert (
-            render_entry_result(r, echo=True)
-            == "<type:\nenum Color\n  | Red\n  | Green\n  | Blue\n>"
+        # A nested unapplied generic is not echoed as though it were the whole entry.
+        for entry in (
+            "Box[Maybe]",
+            "Maybe[Box]",
+            "array[Maybe]",
+            "dict[text, Box]",
+            "(int) -> Maybe",
+            "Result[int, Maybe]",
+            "Lid",
+            "Other::Crate",
+            "int\nlet y = 1",
+        ):
+            rejected_entry = session.eval_entry(entry)
+            assert not rejected_entry.ok, entry
+            assert rejected_entry.kind != "type", entry
+        undefined = session.eval_entry("nope")
+        assert not undefined.ok
+        assert undefined.kind != "type"
+        assert any(
+            "nope" in d.message and "not defined" in d.message for d in undefined.diagnostics
         )
 
-    def test_generic_type_application_echoes_as_type(self) -> None:
-        from agnette.agl.semantics.types import ArrayType
-
-        s = open_session()
-        s.eval_entry("type Pair[A, B] = array[A]")
-        # The alias resolves transparently to its target: array[int].
-        r = s.eval_entry("Pair[int, text]")
-        assert r.ok
-        assert r.kind == "type"
-        assert isinstance(r.value_type, ArrayType)
-        assert isinstance(r.value_type.elem, IntType)
-
-    def test_multi_statement_entry_is_not_mistaken_for_a_type_entry(self) -> None:
-        """A failed entry spanning more than one statement keeps its own failure.
-
-        The type-entry fallback wraps the whole failed entry as a synthetic
-        alias body; a multi-statement entry parses into more than one item,
-        so the fallback declines and the original failure surfaces.
-        """
-        s = open_session()
-        r = s.eval_entry("int\nlet x = 1")
-        assert not r.ok
-        assert r.kind != "type"
-
-    def test_bare_generic_enum_name_echoes_definition(self) -> None:
-        from agnette.agl.repl.render import render_entry_result
-
-        s = open_session()
-        s.eval_entry("enum Option[T]\n  | none\n  | some(value: T)")
-        r = s.eval_entry("Option")
-        assert r.ok
-        assert r.kind == "type"
-        assert r.value is None
-        assert (
-            render_entry_result(r, echo=True)
-            == "<type:\nenum Option[T]\n  | none\n  | some(value: T)\n>"
-        )
-
-    def test_bare_generic_record_name_echoes_definition(self) -> None:
-        from agnette.agl.repl.render import render_entry_result
-
-        s = open_session()
-        s.eval_entry("record Box[T]\n  value: T")
-        r = s.eval_entry("Box")
-        assert r.ok
-        assert r.kind == "type"
-        assert r.value is None
-        assert render_entry_result(r, echo=True) == "<type:\nrecord Box[T]\n  value: T\n>"
-
-    @pytest.mark.parametrize(
-        "expr",
-        [
-            pytest.param("Box[Option]", id="applied-owner-nested-arg"),
-            pytest.param("Option[Box]", id="applied-owner-nested-arg-swapped"),
-            pytest.param("array[Option]", id="array-elem"),
-            pytest.param("dict[text, Box]", id="dict-value"),
-            pytest.param("(int) -> Option", id="function-result"),
-            pytest.param("Result[int, Option]", id="applied-type-arg"),
-        ],
-    )
-    def test_nested_unapplied_generic_keeps_original_failure(self, expr: str) -> None:
-        """A nested unapplied generic must not be echoed as though it were the whole entry.
-
-        Regression: the whole entry's own span was never compared against the
-        raised ``UnappliedGenericTypeError``'s span, so any unapplied generic
-        reached while resolving a *nested* type argument (not the entry's own
-        top-level spelling) was echoed as if it had been asked for directly.
-        """
-        s = open_session()
-        s.eval_entry("record Box[T]\n  v: T")
-
-        r = s.eval_entry(expr)
-
-        assert not r.ok
-        assert r.kind != "type"
-
-    def test_use_exposed_generic_record_name_echoes_definition(self) -> None:
-        from agnette.agl.repl.render import render_entry_result
-
-        session = open_session()
-        assert session.eval_entry("scope S\n  record Box[T]\n    value: T\nend S").ok
-        assert session.eval_entry("use S::*").ok
-
-        result = session.eval_entry("Box")
-
-        assert result.ok, result.diagnostics
-        assert render_entry_result(result, echo=True) == "<type:\nrecord Box[T]\n  value: T\n>"
-
-    @pytest.mark.parametrize(
-        ("use_decl", "query", "display_name"),
-        (
-            ("use S::{Box}", "Box", "Box"),
-            ("use S::{Box as Renamed}", "Renamed", "Renamed"),
-        ),
-    )
-    def test_selective_use_exposed_generic_record_name_echoes_definition(
-        self, use_decl: str, query: str, display_name: str
-    ) -> None:
-        from agnette.agl.repl.render import render_entry_result
-
-        session = open_session()
-        assert session.eval_entry("scope S\n  record Box[T]\n    value: T\nend S").ok
-        assert session.eval_entry(use_decl).ok
-
-        result = session.eval_entry(query)
-
-        assert result.ok, result.diagnostics
-        assert (
-            render_entry_result(result, echo=True)
-            == f"<type:\nrecord {display_name}[T]\n  value: T\n>"
-        )
-
-    def test_hidden_use_generic_record_name_does_not_echo_definition(self) -> None:
-        session = open_session()
-        assert session.eval_entry("scope S\n  record Box[T]\n    value: T\nend S").ok
-        assert session.eval_entry("use S::* hiding Box").ok
-
-        assert not session.eval_entry("Box").ok
-
-    def test_use_alias_qualified_generic_record_name_echoes_definition(self) -> None:
-        from agnette.agl.repl.render import render_entry_result
-
-        session = open_session()
-        assert session.eval_entry("scope S\n  record Box[T]\n    value: T\nend S").ok
-        assert session.eval_entry("use S as Alias").ok
-
-        result = session.eval_entry("Alias::Box")
-
-        assert result.ok, result.diagnostics
-        assert (
-            render_entry_result(result, echo=True) == "<type:\nrecord Alias::Box[T]\n  value: T\n>"
-        )
-
-    def test_use_alias_does_not_expose_another_qualifier(self) -> None:
-        session = open_session()
-        assert session.eval_entry("scope S\n  record Box[T]\n    value: T\nend S").ok
-        assert session.eval_entry("use S as Alias").ok
-
-        assert not session.eval_entry("Other::Box").ok
+        # A name that is also a value, and an expression, evaluate.
+        values = {entry: session.eval_entry(entry) for entry in ("Point", "x", "1 + 2")}
+        assert {result.kind for result in values.values()} == {"expression"}
+        assert isinstance(values["Point"].value, ConstructorValue)
+        assert (values["x"].value, values["1 + 2"].value) == (IntValue(5), IntValue(3))
 
     def test_qualified_unapplied_generic_rejects_distinct_use_alias_and_import_routes(
         self, tmp_path: Path
@@ -11063,83 +8418,6 @@ class TestBareTypeEntry:
         assert result.ok, result.diagnostics
         assert render_entry_result(result, echo=True) == "<type:\nrecord a::Box[T]\n  value: T\n>"
 
-    def test_use_alias_nested_generic_record_name_echoes_definition(self) -> None:
-        session = open_session()
-        assert session.eval_entry(
-            "scope S\n\n  scope Nested\n    record Box[T]\n      value: T\n  end Nested\nend S"
-        ).ok
-        assert session.eval_entry("use S as Alias").ok
-
-        result = session.eval_entry("Alias::Nested::Box")
-
-        assert result.ok, result.diagnostics
-        assert result.kind == "type"
-
-    def test_use_alias_non_generic_enum_falls_back_to_type_display(self) -> None:
-        session = open_session()
-        assert session.eval_entry("scope S\n  enum Status | ready\nend S").ok
-        assert session.eval_entry("use S as Alias").ok
-
-        result = session.eval_entry("Alias::Status")
-
-        assert result.ok, result.diagnostics
-        assert result.kind == "type"
-
-    def test_bare_scoped_generic_record_name_echoes_definition(self) -> None:
-        """A retained named-scope generic resolves by its qualified local name.
-
-        ``A::Box``'s qualifier names a local ``scope A``, not an import route;
-        the bare qualified name must resolve the same way the unqualified
-        root form does, rather than being treated as an (absent) import.
-        """
-        from agnette.agl.repl.render import render_entry_result
-
-        s = open_session()
-        s.eval_entry("scope A\n  record Box[T]\n    value: T\nend A")
-        r = s.eval_entry("A::Box")
-        assert r.ok
-        assert r.kind == "type"
-        assert r.value is None
-        assert render_entry_result(r, echo=True) == "<type:\nrecord A::Box[T]\n  value: T\n>"
-
-    def test_bare_generic_type_entry_echoes_definition(self) -> None:
-        from agnette.agl.repl.render import render_entry_result
-
-        s = open_session()
-        s.eval_entry("enum Option[T]\n  | none\n  | some(value: T)")
-        r = s.eval_entry("Option")
-        assert r.ok
-        assert r.kind == "type"
-        assert (
-            render_entry_result(r, echo=True)
-            == "<type:\nenum Option[T]\n  | none\n  | some(value: T)\n>"
-        )
-
-    def test_implicit_core_import_bare_generic_type_echoes_definition(self) -> None:
-        from agnette.agl.repl.render import render_entry_result
-
-        s = open_session(stdlib_root=Path(__file__).resolve().parents[1] / "packages" / "stdlib")
-        r = s.eval_entry("Option")
-        assert r.ok
-        assert r.kind == "type"
-        assert r.value is None
-        assert (
-            render_entry_result(r, echo=True)
-            == "<type:\nenum Option[T]\n  | None\n  | Some(value: T)\n>"
-        )
-
-    def test_implicit_core_import_qualified_generic_type_echoes_definition(self) -> None:
-        from agnette.agl.repl.render import render_entry_result
-
-        s = open_session(stdlib_root=Path(__file__).resolve().parents[1] / "packages" / "stdlib")
-        r = s.eval_entry("std/prelude::Option")
-        assert r.ok
-        assert r.kind == "type"
-        assert (
-            render_entry_result(r, echo=True)
-            == "<type:\nenum std/prelude::Option[T]\n  | None\n  | Some(value: T)\n>"
-        )
-
     def test_type_entry_matches_plain_entry_when_graph_env_is_unavailable(
         self, tmp_path: Path
     ) -> None:
@@ -11164,7 +8442,7 @@ class TestBareTypeEntry:
         the annotation does: both are ambiguous among the two ``use``
         contributions.
         """
-        session = open_session()
+        session = open_session(default_stdlib=False)
         assert session.eval_entry("scope s\n  enum G[T] = A(x: T)\nend s").ok
         assert session.eval_entry("scope t\n  enum G[T] = B(x: T)\nend t").ok
         assert session.eval_entry("use s::*").ok
@@ -11181,63 +8459,6 @@ class TestBareTypeEntry:
                 session.type_of(text)
             assert origin_kinds(ambiguous.value) == expected
 
-    def test_record_name_still_evaluates_as_constructor(self) -> None:
-        # A record name doubles as a constructor value, so it must keep
-        # evaluating normally (the type fallback only triggers on failure).
-        from agnette.agl.semantics.values import ConstructorValue
-
-        s = open_session()
-        s.eval_entry("record Point\n  x: int\n  y: int")
-        r = s.eval_entry("Point")
-        assert r.ok
-        assert r.kind == "expression"
-        assert isinstance(r.value, ConstructorValue)
-
-    def test_binding_name_not_intercepted_as_type(self) -> None:
-        # ``x`` parses as a type expression (a NameT), but it is a live value
-        # binding that evaluates successfully, so it must NOT be intercepted.
-        s = open_session()
-        s.eval_entry("let x = 5")
-        r = s.eval_entry("x")
-        assert r.ok
-        assert r.kind == "expression"
-        assert r.value is not None
-        assert _int(r.value) == 5
-
-    def test_expression_not_intercepted_as_type(self) -> None:
-        # ``1 + 2`` does not parse as a type expression; it evaluates normally.
-        s = open_session()
-        r = s.eval_entry("1 + 2")
-        assert r.ok
-        assert r.kind == "expression"
-        assert r.value is not None
-        assert _int(r.value) == 3
-
-    def test_truly_undefined_name_keeps_original_error(self) -> None:
-        # ``nope`` parses as a type expression but does not resolve to a known
-        # type, so the original "is not defined" error is preserved.
-        s = open_session()
-        r = s.eval_entry("nope")
-        assert not r.ok
-        assert r.kind != "type"
-        assert any("nope" in d.message and "not defined" in d.message for d in r.diagnostics)
-
-    def test_type_entry_does_not_mutate_session_state(self) -> None:
-        # Like ``:type``, a bare type entry must not promote anything or
-        # install any binding.
-        s = open_session()
-        s.eval_entry("int")
-        assert s.bindings() == []
-        assert s.type_names() == frozenset()
-
-    def test_type_entry_echo_respects_echo_off(self) -> None:
-        from agnette.agl.repl.render import render_entry_result
-
-        s = open_session()
-        r = s.eval_entry("int")
-        assert r.ok
-        assert render_entry_result(r, echo=False) is None
-
     def test_bare_hidden_member_query_is_rejected_not_echoed_as_a_type(
         self, tmp_path: Path
     ) -> None:
@@ -11245,7 +8466,7 @@ class TestBareTypeEntry:
         rejected with the exact diagnostic class ``fn(x: Owner::member) => 1``
         raises, never silently echoed as a type."""
         (tmp_path / "m.agl").write_text("enum Color = Red | Green\n", encoding="utf-8")
-        s = ReplSession(cwd=tmp_path)
+        s = open_session(cwd=tmp_path, default_stdlib=False)
         assert s.eval_entry("import m::* hiding Color::Red").ok
         assert s.eval_entry("type C = Color").ok
         failed = s.eval_entry("import m::{Color}\nlet boom: int = [1][5]")
@@ -11272,7 +8493,7 @@ class TestBareTypeEntry:
         references (not one of its inline members) must be rejected with the
         exact diagnostic class ``fn(x: Owner::member) => 1`` raises, never
         echoed as a type."""
-        s = open_session()
+        s = open_session(default_stdlib=False)
         assert s.eval_entry(
             "record Saved\n  id: int\nenum Status = ::Saved | Fresh(n: int)\ntype A = Status"
         ).ok
@@ -11307,124 +8528,69 @@ class TestLocalUseNarrowing:
     local scope must supersede an earlier glob ``use``, not merely add to it.
     """
 
-    def test_narrowing_local_use_retracts_a_member_exposed_by_an_earlier_glob_use(self) -> None:
-        session = open_session()
-        assert session.eval_entry(
-            "scope S\n  def foo() -> int = 1\n  def bar() -> int = 2\nend S"
-        ).ok
-        assert session.eval_entry("use S::*").ok
-        assert session.eval_entry("use S::{bar}").ok
-
-        assert session.eval_entry("bar()").ok
-        assert not session.eval_entry("foo()").ok
-
-    def test_narrowing_local_use_in_a_named_scope_retracts_a_type_in_a_later_entry(
-        self,
-    ) -> None:
-        """A tail-selecting (non-glob) local use, retained on a NAMED scope,
-
-        must stop exposing its selected type once a later ``use`` on the same
-        target supersedes it -- even in an entry that declares no ``use`` of
-        its own, and even though type resolution has no live fallback and
-        depends entirely on the retained static bare-contribution table.
-        """
-        session = open_session()
-        assert session.eval_entry("type Source::Meters = int").ok
-        assert session.eval_entry("type Source::Seconds = int").ok
-        assert session.eval_entry("scope Outer\n  use Source::{Meters}\nend Outer").ok
-        assert session.eval_entry("scope Outer\n  use Source::{Seconds}\nend Outer").ok
-
-        result = session.eval_entry("scope Outer\n  let duration: Seconds = 1\nend Outer")
-        assert result.ok, result.diagnostics
-
-        assert not session.eval_entry("scope Outer\n  let distance: Meters = 1\nend Outer").ok
-
-    def test_a_narrower_use_supersedes_a_retained_local_scope_route_within_the_same_entry(
-        self,
-    ) -> None:
-        """A local scope reached only through an earlier bare ``use`` (not
-        declared as a top-level scope of its own) stops being nameable once
-        that earlier ``use`` is narrowed away by a later declaration in the
-        SAME entry -- the earlier declaration is retained from a prior entry,
-        so the narrowing here must see it as superseded mid-entry, not only
-        once the next entry rebuilds the scope from scratch."""
-        session = open_session()
-        assert session.eval_entry(
-            "scope A\n"
-            "\n"
-            "  scope B\n"
-            "    def value() -> int = 1\n"
-            "  end B\n"
-            "\n"
-            "  def direct() -> int = 5\n"
-            "end A"
-        ).ok
-        assert session.eval_entry("use A::*").ok
-
-        narrowed = session.eval_entry("use A::{direct}\nuse B::*")
-
-        assert not narrowed.ok
-
-    def test_narrowing_local_use_retracts_constructors_shared_by_overlapping_glob_uses(
-        self,
-    ) -> None:
-        """Mirrors ``test_narrowing_local_use_retracts_a_member_exposed_by_an_earlier_glob_use``
-        for the record constructors two overlapping local wildcard ``use``s
-        inside a named scope expose, not just their plain bindings: a bare
-        constructor pattern needs the source scopes' own constructor
-        candidates, so it stops matching once every wildcard is narrowed
-        away. Each source is named through both its bare and its
-        current-module-anchored spelling, so retraction sees an atom already
-        cleared by an earlier contribution, one a later contribution still
-        shares, and one a contribution owns outright."""
-        session = open_session()
-        assert session.eval_entry(
-            "scope SourceA\n  record Point\n    x: int\n  def onlyA() -> int = 11\nend SourceA\n"
-            "\n"
-            "scope SourceB\n  record Point\n    y: int\n  def onlyB() -> int = 22\nend SourceB\n"
-        ).ok
-        assert session.eval_entry(
-            "scope Outer\n"
-            "  use SourceA::*\n  use ::SourceA::*\n  use SourceB::*\n  use ::SourceB::*\n"
-            "end Outer"
-        ).ok
-
-        narrowed = session.eval_entry(
-            "scope Outer\n"
-            "  use SourceA::{onlyA}\n  use ::SourceA::{onlyA}\n"
-            "  use SourceB::{onlyB}\n  use ::SourceB::{onlyB}\n"
-            "end Outer"
+    def test_a_narrower_use_replaces_the_retained_one(self, tmp_path: Path) -> None:
+        assert_histories(
+            tmp_path,
+            {
+                "a function": History(
+                    (
+                        "scope S\n  def foo() -> int = 1\n  def bar() -> int = 2\nend S",
+                        "use S::*",
+                        "use S::{bar}",
+                    ),
+                    {"bar()": IntValue(2), "foo()": AglScopeError},
+                ),
+                "a type, in a region": History(
+                    (
+                        "type Source::Meters = int\ntype Source::Seconds = int",
+                        "scope Outer\n  use Source::{Meters}\nend Outer",
+                        "scope Outer\n  use Source::{Seconds}\nend Outer",
+                        "scope Outer\n  let duration: Seconds = 1\nend Outer",
+                        Rejected("scope Outer\n  let distance: Meters = 1\nend Outer"),
+                    ),
+                    {"Outer::duration": IntValue(1)},
+                ),
+                "a scope the same entry reaches through it": History(
+                    (
+                        "scope A\n\n  scope B\n    def value() -> int = 1\n  end B\n\n"
+                        "  def direct() -> int = 5\nend A",
+                        "use A::*",
+                        Rejected("use A::{direct}\nuse B::*"),
+                    ),
+                    {},
+                ),
+                # Each source is used through its bare and its anchored spelling.
+                "constructors of overlapping uses": History(
+                    (
+                        "scope SourceA\n  record Point\n    x: int\n  def only-a() -> int = 11\n"
+                        "end SourceA\n\n"
+                        "scope SourceB\n  record Point\n    y: int\n  def only-b() -> int = 22\n"
+                        "end SourceB",
+                        "scope Outer\n  use SourceA::*\n  use ::SourceA::*\n"
+                        "  use SourceB::*\n  use ::SourceB::*\nend Outer",
+                        "scope Outer\n  use SourceA::{only-a}\n  use ::SourceA::{only-a}\n"
+                        "  use SourceB::{only-b}\n  use ::SourceB::{only-b}\nend Outer",
+                        "scope Outer\n  def check() -> int = only-a() + only-b()\nend Outer",
+                        Rejected(
+                            "scope Outer\n  def mk() -> int =\n"
+                            "    case Point(x = 1) of | Point(x) => x\nend Outer"
+                        ),
+                    ),
+                    {"Outer::check()": IntValue(33)},
+                ),
+                "a use of an enum its entry never reached": History(
+                    (
+                        "scope Outer\nend Outer",
+                        Fails(
+                            "let crash: decimal = 1 / 0\nenum Color\n  | Red\n  | Blue\n\n"
+                            "scope Outer\n  use Color::*\nend Outer",
+                            "ArithmeticError",
+                        ),
+                    ),
+                    {"Color::Red": UnknownQualifierError},
+                ),
+            },
         )
-        assert narrowed.ok, narrowed.diagnostics
-
-        result = session.eval_entry(
-            "scope Outer\n  def check() -> int = onlyA() + onlyB()\nend Outer"
-        )
-        assert result.ok, result.diagnostics
-        assert session.eval_entry("Outer::check()").value == IntValue(33)
-
-        stale = session.eval_entry(
-            "scope Outer\n  def mk() -> int = case Point(x = 1) of | Point(x) => x\nend Outer"
-        )
-        assert not stale.ok
-
-    def test_local_use_of_a_scope_that_never_promotes_is_dropped_on_replay(self) -> None:
-        """A retained local ``use`` whose source scope fails to promote on
-        the SAME entry that declared it (first declaration, runtime failure)
-        must not be replayed on a later entry -- there is no promoted source
-        scope left to resolve it against."""
-        session = open_session()
-        assert session.eval_entry("scope Outer\nend Outer").ok
-
-        failed = session.eval_entry(
-            "let z: decimal = 1 / 0\n"
-            "enum Color\n  | Red\n  | Blue\n"
-            "\n"
-            "scope Outer\n  use Color::*\nend Outer\n"
-        )
-        assert not failed.ok
-
-        assert not session.eval_entry("Color::Red").ok
 
 
 # ---------------------------------------------------------------------------
@@ -11769,7 +8935,7 @@ class TestExceptionRootAcrossEntries:
         # A failed entry rebuilds the session's type environment; a later
         # entry's omitted ``extends`` must still name the standard library's
         # ``Exception``, so a handler for it catches the new exception.
-        session = open_session()
+        session = open_session(default_stdlib=False)
         failed = session.eval_entry('let v: int = raise Abort(message = "stop")')
         assert not failed.ok
 
@@ -11783,7 +8949,9 @@ class TestExceptionRootAcrossEntries:
 
     def test_an_omitted_extends_rejects_redeclaring_the_inherited_message(self) -> None:
         # Regression: the duplicate-field check skipped the implicit base.
-        result = open_session().eval_entry('exception Plain\n  message: text\nPlain(message = "x")')
+        result = open_session(default_stdlib=False).eval_entry(
+            'exception Plain\n  message: text\nPlain(message = "x")'
+        )
 
         assert [d.line for d in result.diagnostics] == [2]
 
@@ -11802,16 +8970,14 @@ class TestTempPathsAcrossEntries:
 
     def _session_with_temp_file(self) -> ReplSession:
         session = open_session()
-        assert session.eval_entry("import std/fs").ok
-        assert session.eval_entry("let t = fs::temp-file()").ok
-        assert session.eval_entry('fs::append(t, "x")').ok
-        assert session.eval_entry("fs::read(t)").ok
+        eval_ok(session, 'import std/fs\nlet t = fs::temp-file()\nfs::append(t, "x")')
         return session
 
     def test_a_temp_path_survives_later_entries_and_is_removed_on_close(
         self, os_temp: Path
     ) -> None:
         session = self._session_with_temp_file()
+        assert eval_ok(session, "fs::read(t)").value == TextValue("x")
         assert len(list(os_temp.iterdir())) == 1
 
         session.close()
@@ -11828,8 +8994,7 @@ class TestTempPathsAcrossEntries:
 
     def test_debug_keeps_temp_paths_on_close(self, os_temp: Path) -> None:
         session = self._session_with_temp_file()
-        assert session.eval_entry("import std/config").ok
-        assert session.eval_entry("std/config::debug := true").ok
+        eval_ok(session, "import std/config\nstd/config::debug := true")
 
         session.close()
 
@@ -11857,7 +9022,7 @@ class TestChdirAcrossEntries:
         start = _isolated_start_directory
         target = tmp_path / "target"
         target.mkdir()
-        session = open_session()
+        session = open_session(default_stdlib=False)
         assert session.eval_entry("import std/env").ok
         assert session.eval_entry("import std/os").ok
 
@@ -11885,7 +9050,7 @@ class TestChdirAcrossEntries:
         start = _isolated_start_directory
         target = tmp_path / "target"
         target.mkdir()
-        session = open_session()
+        session = open_session(default_stdlib=False)
         assert session.eval_entry("import std/os").ok
 
         assert session.eval_entry(f'os::chdir("{target}")').ok
@@ -11900,99 +9065,87 @@ class TestInfoOpensTheLibraryImage:
     """``info_of`` answers from the library image however the session got there."""
 
     @staticmethod
-    def _stdlib_with(
-        tmp_path: Path, copy_stdlib: Callable[[Path], Path], filename: str, extra: str
-    ) -> Path:
-        stdlib = copy_stdlib(tmp_path / "stdlib")
-        module = stdlib / MODULE_TREE_DIRNAME / filename
-        module.write_text(module.read_text(encoding="utf-8") + extra, encoding="utf-8")
-        return stdlib
+    def _stdlib(tmp_path: Path, fault: str = "") -> tuple[Path, Callable[[], object]]:
+        """A minimal library whose ``std/extra`` ends in *fault*, and what removes the fault."""
+        root = _tiny_stdlib(tmp_path / "stdlib")
+        extra = root / MODULE_TREE_DIRNAME / "extra.agl"
+        clean = f"{extra.read_text(encoding='utf-8')}def shown() -> int = 1\n"
+        (root / MODULE_TREE_DIRNAME / "prelude.agl").write_text(
+            "export std/extra::{shown}\n", encoding="utf-8"
+        )
+        extra.write_text(clean + fault, encoding="utf-8")
+        return root, lambda: extra.write_text(clean, encoding="utf-8")
 
-    @pytest.mark.parametrize("name", ["Some", "Option", "print"])
-    def test_info_after_reset_answers_as_before(self, name: str) -> None:
-        session = ReplSession()
-        session.open()
-        before = session.info_of(name)
-        assert before is not None
+    def test_info_after_reset_answers_as_before(self) -> None:
+        names = ("Some", "Option", "print")
+        session = open_session()
+        before = [session.info_of(name) for name in names]
+        assert None not in before
 
         session.reset()
 
-        assert session.info_of(name) == before
+        assert [session.info_of(name) for name in names] == before
 
-    @pytest.mark.parametrize("name", ["Some", "print"])
-    def test_info_after_a_check_only_entry_answers(self, name: str) -> None:
+    def test_info_after_a_check_only_entry_answers(self) -> None:
+        names = ("Some", "print")
         session = ReplSession()
         assert session.eval_entry("let x = 1", check_only=True).ok
 
-        assert session.info_of(name) == _clean_info_of(name)
+        clean = open_session()
+        assert [session.info_of(name) for name in names] == [clean.info_of(name) for name in names]
 
     @pytest.mark.parametrize("recovery", ["type", "check-only"])
     def test_info_answers_once_a_fixed_image_serves_another_command(
-        self, tmp_path: Path, copy_stdlib: Callable[[Path], Path], recovery: str
+        self, tmp_path: Path, recovery: str
     ) -> None:
-        stdlib = self._stdlib_with(
-            tmp_path, copy_stdlib, "prelude.agl", '\nlet broken: int = "x"\n'
-        )
+        stdlib, repair = self._stdlib(tmp_path, 'let broken: int = "x"\n')
         session = ReplSession(stdlib_root=stdlib)
         with pytest.raises(SessionOpenError):
-            session.info_of("print")
-        module = stdlib / MODULE_TREE_DIRNAME / "prelude.agl"
-        module.write_text(
-            (REPO_STDLIB_ROOT / MODULE_TREE_DIRNAME / "prelude.agl").read_text(encoding="utf-8"),
-            encoding="utf-8",
-        )
+            session.info_of("shown")
+        repair()
 
         if recovery == "type":
             session.type_of("1")
         else:
             assert session.eval_entry("1", check_only=True).ok
 
-        assert session.info_of("print") == _clean_info_of("print")
+        answer = session.info_of("shown")
+        assert answer is not None
+        assert answer == ReplSession(stdlib_root=stdlib).info_of("shown")
 
     def test_info_does_not_answer_from_an_image_the_warning_policy_denies(
-        self, tmp_path: Path, copy_stdlib: Callable[[Path], Path]
+        self, tmp_path: Path
     ) -> None:
         from agnette.agl.warning_policy import WarningPolicy
 
-        stdlib = self._stdlib_with(
-            tmp_path, copy_stdlib, "prelude.agl", "\ndef tabbed() -> int =\n\t1\n"
-        )
+        stdlib, _ = self._stdlib(tmp_path, "def tabbed() -> int =\n\t1\n")
         policy = WarningPolicy({"tab-indentation": "deny"})
+        assert ReplSession(stdlib_root=stdlib).info_of("shown") is not None
         assert ReplSession(stdlib_root=stdlib, warning_policy=policy).open()
 
         with pytest.raises(AglError) as raised:
-            ReplSession(stdlib_root=stdlib, warning_policy=policy).info_of("print")
+            ReplSession(stdlib_root=stdlib, warning_policy=policy).info_of("shown")
 
         assert raised.value.to_diagnostic().severity == "error"
 
-    def test_info_remembers_a_failed_load_until_reset(
-        self, tmp_path: Path, copy_stdlib: Callable[[Path], Path]
-    ) -> None:
-        stdlib = self._stdlib_with(
-            tmp_path, copy_stdlib, "config.agl", '\nlet broken: int = "text"\n'
-        )
+    def test_info_remembers_a_failed_load_until_reset(self, tmp_path: Path) -> None:
+        stdlib, repair = self._stdlib(tmp_path, 'let broken: int = "text"\n')
         session = ReplSession(stdlib_root=stdlib)
         with pytest.raises(AglError) as first:
-            session.info_of("print")
+            session.info_of("shown")
         # Repairing the source does not reload the graph: the failure is remembered.
-        copy_stdlib(stdlib)
+        repair()
 
         with pytest.raises(AglError) as second:
-            session.info_of("print")
+            session.info_of("shown")
 
         assert type(second.value) is type(first.value)
         session.reset()
-        assert session.info_of("print") == _clean_info_of("print")
-
-
-def _clean_info_of(name: str) -> str | None:
-    """``info_of`` *name* in a fresh session over the shipped standard library."""
-    return ReplSession().info_of(name)
+        assert session.info_of("shown") is not None
 
 
 def test_a_tab_indented_first_line_reports_the_columns_a_later_line_does() -> None:
-    session = ReplSession()
-    session.open()
+    session = open_session(default_stdlib=False)
 
     first = session.eval_entry("\tmissing")
     later = session.eval_entry("def f() -> int =\n\tmissing")
@@ -12004,8 +9157,7 @@ def test_a_tab_indented_first_line_reports_the_columns_a_later_line_does() -> No
 
 @pytest.mark.parametrize("indent", ["  ", "\t"], ids=("spaces", "tab"))
 def test_an_entry_indented_throughout_is_read_at_its_own_base_level(indent: str) -> None:
-    session = ReplSession()
-    session.open()
+    session = open_session(default_stdlib=False)
 
     result = session.eval_entry(f"# note\n{indent}let q = 1\n{indent}q + 1\n")
 
@@ -12014,8 +9166,7 @@ def test_an_entry_indented_throughout_is_read_at_its_own_base_level(indent: str)
 
 
 def test_an_entry_indented_throughout_may_hold_blocks() -> None:
-    session = ReplSession()
-    session.open()
+    session = open_session(default_stdlib=False)
 
     result = session.eval_entry("  def f() -> int =\n    1\n  f()")
 
@@ -12052,33 +9203,28 @@ def _meaning(result: EntryResult) -> tuple[object, ...]:
     return (result.ok, result.value, notes)
 
 
-@pytest.mark.parametrize("source", BASE_SOURCES)
-@pytest.mark.parametrize("indent", ["  ", "    ", "\t"], ids=("two", "four", "tab"))
-def test_a_source_indented_by_its_base_means_what_the_source_without_it_means(
-    source: str, indent: str
-) -> None:
-    plain, shifted = ReplSession(), ReplSession()
-    plain.open()
-    shifted.open()
+def test_a_source_indented_by_its_base_means_what_the_source_without_it_means() -> None:
+    def meanings(indent: str) -> dict[str, tuple[object, ...]]:
+        session = open_session()
+        return {
+            source: _meaning(session.eval_entry(_indented(source, indent)))
+            for source in BASE_SOURCES
+        }
 
-    assert _meaning(shifted.eval_entry(_indented(source, indent))) == _meaning(
-        plain.eval_entry(source)
+    plain = meanings("")
+    assert {indent: meanings(indent) for indent in ("  ", "    ", "\t")} == dict.fromkeys(
+        ("  ", "    ", "\t"), plain
     )
 
 
-@pytest.mark.parametrize(
-    "source",
-    [
+def test_a_line_less_indented_than_the_base_of_the_source_is_rejected() -> None:
+    session = open_session(default_stdlib=False)
+    for source in (
         "    def f() -> int =\n  1\n",
         "    let a = 1\n  let b = 2\n",
         "    def f() -> int =\n        1\n  let b = 2\n",
         "    let a = 1\nlet b = 2\n    let c = 3\n",
         "  let a = 1\ndef f() -> int =\n  a\nf()\n",
         "    def f(x: int) -> int =\n        case x of\n  | 1 => 1\n",
-    ],
-)
-def test_a_line_less_indented_than_the_base_of_the_source_is_rejected(source: str) -> None:
-    session = ReplSession()
-    session.open()
-
-    assert not session.eval_entry(source).ok
+    ):
+        assert not session.eval_entry(source).ok, source

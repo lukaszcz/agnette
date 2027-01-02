@@ -1334,9 +1334,19 @@ class TestBuiltinNominalsTable:
         exc = evaluate_ir_raises(source)
         assert exc.type_name == "MaxIterationsExceeded"
 
-    @pytest.mark.parametrize(
-        ("source", "default_stdlib"),
-        [
+    def test_every_host_minted_identity_has_a_matching_descriptor(self) -> None:
+        """Whatever a program declares, every host-minted identity is describable.
+
+        The host stamps ``builtin_nominals.resolve(name)`` on the values it
+        mints and spells them with ``builtin_nominals.resolve(name)``.
+        Both must agree with the linked program's own descriptor table, or a
+        host-minted value would carry an identity the evaluator, the extern
+        boundary, and rendering cannot resolve. Covers the four arrangements
+        that mint identities by different routes: the shipped standard
+        library's declarations, no declarations at all, a program's own root
+        ``builtin`` declaration, and a scoped one.
+        """
+        for source, default_stdlib in [
             ("()\n", True),
             ("()\n", False),
             ("builtin exception RangeError extends Exception\n()\n", False),
@@ -1352,31 +1362,15 @@ class TestBuiltinNominalsTable:
                 "()\n",
                 False,
             ),
-        ],
-        ids=["stdlib", "no-stdlib", "root-builtin", "scoped-builtin", "scoped-builtin-record"],
-    )
-    def test_every_host_minted_identity_has_a_matching_descriptor(
-        self, source: str, default_stdlib: bool
-    ) -> None:
-        """Whatever a program declares, every host-minted identity is describable.
+        ]:
+            from agnette.agl.semantics.types import BUILTIN_EXCEPTIONS, BUILTIN_PRELUDE_TYPES
+            from tests.agl.ir_harness import lower_inline_ir
 
-        The host stamps ``builtin_nominals.resolve(name)`` on the values it
-        mints and spells them with ``builtin_nominals.resolve(name)``.
-        Both must agree with the linked program's own descriptor table, or a
-        host-minted value would carry an identity the evaluator, the extern
-        boundary, and rendering cannot resolve. Covers the four arrangements
-        that mint identities by different routes: the shipped standard
-        library's declarations, no declarations at all, a program's own root
-        ``builtin`` declaration, and a scoped one.
-        """
-        from agnette.agl.semantics.types import BUILTIN_EXCEPTIONS, BUILTIN_PRELUDE_TYPES
-        from tests.agl.ir_harness import lower_inline_ir
-
-        program = lower_inline_ir(source, default_stdlib=default_stdlib)
-        for name in (*BUILTIN_PRELUDE_TYPES, *BUILTIN_EXCEPTIONS):
-            descriptor = program.nominals.get(program.builtin_nominals.resolve(name))
-            assert descriptor is not None, f"no descriptor for host-minted {name!r}"
-            assert descriptor.declared_name == name
+            program = lower_inline_ir(source, default_stdlib=default_stdlib)
+            for name in (*BUILTIN_PRELUDE_TYPES, *BUILTIN_EXCEPTIONS):
+                descriptor = program.nominals.get(program.builtin_nominals.resolve(name))
+                assert descriptor is not None, f"no descriptor for host-minted {name!r}"
+                assert descriptor.declared_name == name, source
 
 
 # ---------------------------------------------------------------------------
@@ -1817,9 +1811,8 @@ program def main() -> unit =
             if isinstance(node, IrDirectCall) and program.functions[node.function_id].is_dispatcher
         ]
 
-    @pytest.mark.parametrize(
-        ("generic", "main"),
-        [
+    def test_full_argument_call_has_no_dispatcher_hop(self) -> None:
+        for generic, main in [
             ("x.pad(8)", "print(t.pad(2, 8))"),
             ("x.pad(8)", "print(2.pad(8))"),
             ("x.pad(8)", "print(pad(2, 8))"),
@@ -1827,24 +1820,17 @@ program def main() -> unit =
             ("x.pad(8)", "print(t.pad(2, ?)(8))"),
             ("x.pad(8)", "let b = t.pad\n  print(b(2, 8))"),
             ("x.pad(8)", "let f = pad::[int]\n  print(f(2, 8))"),
-        ],
-    )
-    def test_full_argument_call_has_no_dispatcher_hop(self, generic: str, main: str) -> None:
-        assert self._dispatcher_calls(generic, main) == []
+        ]:
+            assert self._dispatcher_calls(generic, main) == [], (generic, main)
 
-    @pytest.mark.parametrize(
-        ("generic", "main"),
-        [
+    def test_call_needing_a_default_goes_through_the_dispatcher(self) -> None:
+        for generic, main in [
             ("x.pad()", "print(t.pad(2, 8))"),
             ("x.pad(8)", "print(t.pad(2))"),
             ("x.pad(8)", "print(2.pad())"),
             ("x.pad(8)", "print(pad(2))"),
-        ],
-    )
-    def test_call_needing_a_default_goes_through_the_dispatcher(
-        self, generic: str, main: str
-    ) -> None:
-        assert len(self._dispatcher_calls(generic, main)) == 1
+        ]:
+            assert len(self._dispatcher_calls(generic, main)) == 1, (generic, main)
 
 
 class TestInstanceEvidenceLowering:
@@ -2038,20 +2024,16 @@ def f(a: int, b: int) -> int = a + b
             else []
         )
 
-    @pytest.mark.parametrize(
-        "statements",
-        [
+    def test_pure_and_ordered_calls_have_no_temporaries(self) -> None:
+        for statements in [
             "let k = 3\nlet r = f(1, b = k)",
             "let r = f(b = 2, a = 1)",
             "let r = f(g(), h())",
             "let r = f(a = g(), b = h())",
             "let r = f(g(), b = 2)",
-        ],
-        ids=["pure-operands", "pure-reordered", "impure-positional", "impure-named", "one-impure"],
-    )
-    def test_pure_and_ordered_calls_have_no_temporaries(self, statements: str) -> None:
-        value = self._call_value(statements)
-        assert isinstance(value, IrDirectCall)
+        ]:
+            value = self._call_value(statements)
+            assert isinstance(value, IrDirectCall)
 
     def test_reordered_impure_arguments_bind_only_the_first_written(self) -> None:
         value = self._call_value("let r = f(b = g(), a = h())")

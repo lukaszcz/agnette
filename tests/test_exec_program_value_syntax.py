@@ -184,32 +184,29 @@ class TestValueSyntaxOnHostSurfaces:
 
         assert capsys.readouterr().out == "claude opus <>\n"
 
-    @pytest.mark.parametrize(
-        ("token", "expected"),
-        [
-            ("claude", 'Agent::AgentClaude(model = "", thinking = "")'),
-            ("Codex@high", 'Agent::AgentCodex(model = "", thinking = "high")'),
-            ("pi/anthropic", 'Agent::AgentPi(provider = "anthropic", model = "", thinking = "")'),
-            ("claude -p", 'Agent::AgentCommand(command = "claude -p")'),
-        ],
-    )
     def test_agent_flag_reads_a_bare_native_agent_name(
-        self, tmp_path: Path, capsys: pytest.CaptureFixture[str], token: str, expected: str
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str], subtests: pytest.Subtests
     ) -> None:
         agl_file = tmp_path / "prog.agl"
         write_file_program(
             agl_file,
             "program def main(@arg-named review-agent: Agent) -> unit =\n  print review-agent\n",
         )
+        for token, expected in (
+            ("claude", 'Agent::AgentClaude(model = "", thinking = "")'),
+            ("Codex@high", 'Agent::AgentCodex(model = "", thinking = "high")'),
+            ("pi/anthropic", 'Agent::AgentPi(provider = "anthropic", model = "", thinking = "")'),
+            ("claude -p", 'Agent::AgentCommand(command = "claude -p")'),
+        ):
+            with subtests.test(token=token):
+                assert (
+                    exec_command.run(
+                        exec_args_no_trace(agl_file, argument_tokens=["--review-agent", token])
+                    )
+                    is None
+                )
 
-        assert (
-            exec_command.run(
-                exec_args_no_trace(agl_file, argument_tokens=["--review-agent", token])
-            )
-            is None
-        )
-
-        assert capsys.readouterr().out == f"{expected}\n"
+                assert capsys.readouterr().out == f"{expected}\n"
 
     def test_agent_flag_malformed_native_shorthand_fails(self, tmp_path: Path) -> None:
         agl_file = _review_agent_program(tmp_path)
@@ -452,39 +449,36 @@ class TestConfigStringsReadAlikeAtEveryDepth:
         assert exec_command.run(args) is None
         return capsys.readouterr().out.splitlines()
 
-    @pytest.mark.parametrize(
-        ("spelling", "member"),
-        [
+    def test_fieldless_member_spellings_agree_across_surfaces(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+        subtests: pytest.Subtests,
+    ) -> None:
+        agl_file = _nested_values_program(tmp_path)
+        config_file = write_home_config(tmp_path, monkeypatch, "") / ".agm" / "config.toml"
+        for spelling, member in (
             ("Debug", "Level::Debug"),
             ("debug", "Level::Debug"),
             ("Level::Debug", "Level::Debug"),
             ("Info", "Level::Info"),
             ("Unknown", "Level::Unknown"),
             ("n/a", "Level::Unknown"),
-        ],
-        ids=("declared", "alias", "qualified", "plain", "declared-beside-json-name", "json-name"),
-    )
-    def test_fieldless_member_spellings_agree_across_surfaces(
-        self,
-        tmp_path: Path,
-        monkeypatch: pytest.MonkeyPatch,
-        capsys: pytest.CaptureFixture[str],
-        spelling: str,
-        member: str,
-    ) -> None:
-        nested = self._run(
-            tmp_path,
-            monkeypatch,
-            capsys,
-            f'[prog.main]\nlevel = "{spelling}"\nlevels = ["{spelling}", "Info"]\n',
-        )
-        assert nested[:2] == [member, f"[{member}, Level::Info]"]
+        ):
+            with subtests.test(spelling=spelling, member=member):
+                config_file.write_text(
+                    f'[prog.main]\nlevel = "{spelling}"\nlevels = ["{spelling}", "Info"]\n'
+                )
+                assert exec_command.run(exec_args_no_trace(agl_file)) is None
+                nested = capsys.readouterr().out.splitlines()
+                assert nested[:2] == [member, f"[{member}, Level::Info]"]
 
-        flag = exec_command.run(
-            exec_args_no_trace(tmp_path / "prog.agl", argument_tokens=["--level", spelling])
-        )
-        assert flag is None
-        assert capsys.readouterr().out.splitlines()[0] == member
+                flag = exec_command.run(
+                    exec_args_no_trace(agl_file, argument_tokens=["--level", spelling])
+                )
+                assert flag is None
+                assert capsys.readouterr().out.splitlines()[0] == member
 
     def test_nested_strings_read_value_syntax_for_their_slot(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
@@ -528,9 +522,16 @@ class TestConfigStringsReadAlikeAtEveryDepth:
         )
         assert out[6] == '["Debug", "3", {"a": "Info"}]'
 
-    @pytest.mark.parametrize(
-        ("config", "parameter"),
-        [
+    def test_malformed_nested_value_is_a_host_error_naming_the_parameter(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+        subtests: pytest.Subtests,
+    ) -> None:
+        agl_file = _nested_values_program(tmp_path)
+        config_file = write_home_config(tmp_path, monkeypatch, "") / ".agm" / "config.toml"
+        for config, parameter in (
             ('levels = ["Info", "Nope"]', "levels"),
             ('limits = { low = "one" }', "limits"),
             ('settings = [{ level = "Info", origin = "Point(1)", label = "x" }]', "settings"),
@@ -542,34 +543,15 @@ class TestConfigStringsReadAlikeAtEveryDepth:
                 'settings = [{ level = "Info", origin = "Point(1, 2)", label = "x", extra = "y" }]',
                 "settings",
             ),
-        ],
-        ids=(
-            "unknown-member",
-            "not-an-int",
-            "malformed-constructor",
-            "unknown-tag",
-            "tag-object",
-            "table-for-an-array",
-            "array-for-a-member",
-            "unknown-field",
-        ),
-    )
-    def test_malformed_nested_value_is_a_host_error_naming_the_parameter(
-        self,
-        tmp_path: Path,
-        monkeypatch: pytest.MonkeyPatch,
-        capsys: pytest.CaptureFixture[str],
-        config: str,
-        parameter: str,
-    ) -> None:
-        write_home_config(tmp_path, monkeypatch, f"[prog.main]\n{config}\n")
-        agl_file = _nested_values_program(tmp_path)
+        ):
+            with subtests.test(config=config, parameter=parameter):
+                config_file.write_text(f"[prog.main]\n{config}\n")
 
-        with pytest.raises(SystemExit) as exc_info:
-            exec_command.run(exec_args_no_trace(agl_file))
+                with pytest.raises(SystemExit) as exc_info:
+                    exec_command.run(exec_args_no_trace(agl_file))
 
-        assert exc_info.value.code == 1
-        assert parameter in capsys.readouterr().err
+                assert exc_info.value.code == 1
+                assert parameter in capsys.readouterr().err
 
     def test_json_name_wins_over_another_members_declared_name(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
@@ -635,9 +617,15 @@ class TestDictParametersFromHostInputs:
         write_file_program(agl_file, source)
         return agl_file
 
-    @pytest.mark.parametrize(
-        ("config", "expected"),
-        [
+    def test_toml_config_decodes_every_key_form(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+        subtests: pytest.Subtests,
+    ) -> None:
+        config_file = write_home_config(tmp_path, monkeypatch, "") / ".agm" / "config.toml"
+        for config, expected in (
             ('by-int = { "1" = "one", "-2" = "minus" }', '{1: "one", -2: "minus"}'),
             ("by-plain = { A = 1 }", "{Plain::A: 1}"),
             (
@@ -661,50 +649,39 @@ class TestDictParametersFromHostInputs:
             ('by-int = { "2.0" = "a" }', '{2: "a"}'),
             ("by-tag = { Blue = 1 }", "{Tagged::Blue: 1}"),
             ("by-tag = { bleu = 1 }", "{Tagged::Blue: 1}"),
-        ],
-    )
-    def test_toml_config_decodes_every_key_form(
-        self,
-        tmp_path: Path,
-        monkeypatch: pytest.MonkeyPatch,
-        capsys: pytest.CaptureFixture[str],
-        config: str,
-        expected: str,
-    ) -> None:
-        write_home_config(tmp_path, monkeypatch, f"[prog.main]\n{config}\n")
-        exec_command.run(exec_args_no_trace(self._program(tmp_path, _DICT_PROGRAM)))
-        assert expected in capsys.readouterr().out.splitlines()
+        ):
+            with subtests.test(config=config):
+                config_file.write_text(f"[prog.main]\n{config}\n")
+                exec_command.run(exec_args_no_trace(self._program(tmp_path, _DICT_PROGRAM)))
+                assert expected in capsys.readouterr().out.splitlines()
 
-    @pytest.mark.parametrize(
-        "config",
-        [
+    def test_bad_toml_config_fails_cleanly(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, subtests: pytest.Subtests
+    ) -> None:
+        config_file = write_home_config(tmp_path, monkeypatch, "") / ".agm" / "config.toml"
+        for config in (
             'by-point = [{ key = { x = 1, y = 2 }, value = "a" }, '
             '{ key = { x = 1, y = 2 }, value = "b" }]',
             'by-int = { "1" = "a", "1.0" = "b" }',
             'by-int = { "x" = "a" }',
-        ],
-    )
-    def test_bad_toml_config_fails_cleanly(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, config: str
-    ) -> None:
-        write_home_config(tmp_path, monkeypatch, f"[prog.main]\n{config}\n")
-        with pytest.raises(SystemExit) as exc_info:
-            exec_command.run(exec_args_no_trace(self._program(tmp_path, _DICT_PROGRAM)))
-        assert exc_info.value.code not in (0, None)
+        ):
+            with subtests.test(config=config):
+                config_file.write_text(f"[prog.main]\n{config}\n")
+                with pytest.raises(SystemExit) as exc_info:
+                    exec_command.run(exec_args_no_trace(self._program(tmp_path, _DICT_PROGRAM)))
+                assert exc_info.value.code not in (0, None)
 
-    @pytest.mark.parametrize(
-        ("token", "expected"),
-        [
-            ("{Point(x = 1, y = 2): 3}", "{Point(x = 1, y = 2): 3}"),
-            ("{}", "{}"),
-        ],
-    )
     def test_param_dict_from_cli_value_syntax(
-        self, tmp_path: Path, capsys: pytest.CaptureFixture[str], token: str, expected: str
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str], subtests: pytest.Subtests
     ) -> None:
         agl_file = self._program(tmp_path, _DICT_PARAM_PROGRAM)
-        exec_command.run(exec_args_no_trace(agl_file, argument_tokens=["--table", token]))
-        assert capsys.readouterr().out == f"{expected}\n"
+        for token, expected in (
+            ("{Point(x = 1, y = 2): 3}", "{Point(x = 1, y = 2): 3}"),
+            ("{}", "{}"),
+        ):
+            with subtests.test(token=token):
+                exec_command.run(exec_args_no_trace(agl_file, argument_tokens=["--table", token]))
+                assert capsys.readouterr().out == f"{expected}\n"
 
     def test_param_dict_from_toml_config(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]

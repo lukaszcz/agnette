@@ -42,7 +42,6 @@ from pathlib import Path
 
 import semver
 from click.testing import CliRunner
-from typer.main import get_command
 
 from agnette.agm.cli_support.exec_args import ExecArgs
 from agnette.packages.activation import (
@@ -58,6 +57,7 @@ from agnette.packages.model import PackageInfo
 from agnette.packages.record import verify_record, write_record
 from agnette.packages.store import StoreLayers, global_store
 from agnette.version import AGM_VERSION
+from tests._cli_command import agm_command
 
 
 def older_incompatible_std_requirement() -> str:
@@ -276,7 +276,6 @@ class InstalledPackageSnapshot:
 
     def assert_restored(self) -> None:
         """Verify rollback integrity, cleanup, and the original CLI behavior."""
-        import agnette.agm.cli as cli
 
         assert _file_snapshot(self.root) == self.files
         assert verify_record(self.root)
@@ -285,7 +284,7 @@ class InstalledPackageSnapshot:
         assert not tuple(self.root.parent.glob(".agm-previous-*"))
         assert not tuple(self.root.parent.glob(".agm-package-*"))
         result = CliRunner().invoke(
-            get_command(cli.app), ["original"], env={"HOME": str(self.home)}, catch_exceptions=False
+            agm_command(), ["original"], env={"HOME": str(self.home)}, catch_exceptions=False
         )
         assert result.exit_code == 0
         assert result.stdout.splitlines() == ["original behavior", "original resource"]

@@ -23,7 +23,7 @@ import decimal
 import importlib.resources
 import logging
 import logging.handlers
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from unittest.mock import patch
 
 import pytest
@@ -467,20 +467,30 @@ class TestBinders:
         assert isinstance(s.target, IndexTarget)
         assert isinstance(s.target.obj, Call)
 
-    @pytest.mark.parametrize("target", ("r.a.b", "xs[0].field", "make().field"))
-    @pytest.mark.parametrize("inline", (False, True), ids=("item", "inline-branch"))
-    def test_assign_field_target_accepts_postfix_root(self, target: str, inline: bool) -> None:
-        source = f"{target} := 1"
-        assignment = first(parse(f"if true => {source} else => ()" if inline else source))
-        if inline:
-            assert isinstance(assignment, If)
-            assert isinstance(assignment.branches[0].body, Block)
-            (assignment,) = assignment.branches[0].body.items
-        assert isinstance(assignment, AssignStmt)
-        assert isinstance(assignment.target, FieldTarget)
-        read = first(parse(target))
-        assert isinstance(read, FieldAccess)
-        assert (assignment.target.obj, assignment.target.field) == (read.obj, read.field)
+    def test_assign_field_target_accepts_postfix_root(self) -> None:
+        for inline in [
+            False,
+            True,
+        ]:
+            for target in [
+                "r.a.b",
+                "xs[0].field",
+                "make().field",
+            ]:
+                source = f"{target} := 1"
+                assignment = first(parse(f"if true => {source} else => ()" if inline else source))
+                if inline:
+                    assert isinstance(assignment, If)
+                    assert isinstance(assignment.branches[0].body, Block)
+                    (assignment,) = assignment.branches[0].body.items
+                assert isinstance(assignment, AssignStmt)
+                assert isinstance(assignment.target, FieldTarget)
+                read = first(parse(target))
+                assert isinstance(read, FieldAccess)
+                assert (assignment.target.obj, assignment.target.field) == (read.obj, read.field), (
+                    target,
+                    inline,
+                )
 
     @pytest.mark.parametrize(
         "target",
@@ -758,9 +768,8 @@ class TestDeclarations:
         assert rec.name == "Point"
         assert [field.name for field in rec.fields] == ["x", "y"]
 
-    @pytest.mark.parametrize(
-        ("source", "expected_mutability"),
-        (
+    def test_record_fields_accept_mutable_marker(self) -> None:
+        for source, expected_mutability in [
             (
                 "record Paren(@arg-pos var x: int, y: int, @arg-named var z: int)",
                 (True, False, True),
@@ -768,15 +777,10 @@ class TestDeclarations:
             ("record Indent\n  var x: int\n  y: int", (True, False)),
             ("record Inline var x: int, y: int", (True, False)),
             ("builtin record Builtin(var value: int)", (True,)),
-        ),
-        ids=("parenthesized", "indented", "inline", "builtin"),
-    )
-    def test_record_fields_accept_mutable_marker(
-        self, source: str, expected_mutability: tuple[bool, ...]
-    ) -> None:
-        rec = first(parse(source))
-        assert isinstance(rec, RecordDef)
-        assert tuple(field.mutable for field in rec.fields) == expected_mutability
+        ]:
+            rec = first(parse(source))
+            assert isinstance(rec, RecordDef)
+            assert tuple(field.mutable for field in rec.fields) == expected_mutability, source
 
     def test_mutable_record_fields_keep_their_attribute_prefix(self) -> None:
         rec = first(parse('record R(@doc("a") var x: int, y: int, @doc("c") var z: int)'))
@@ -890,27 +894,23 @@ class TestDeclarations:
         assert rect.fields[0].default is None
         assert rect.fields[1].default is not None
 
-    @pytest.mark.parametrize(
-        "source",
-        [
+    def test_enum_member_field_block_matches_the_parenthesized_form(self) -> None:
+        for source in [
             "enum E =\n  A\n    x: int\n  | B\n    y: text",
             "enum E\n  | A\n      x: int\n  | B\n      y: text\n",
             "enum E | A\n  x: int\n| B\n  y: text",
             "scope S\n  enum E\n    | A\n        x: int\n    | B\n        y: text\nend S",
-        ],
-        ids=("indented-body", "flat", "inline-first-member", "scope-region"),
-    )
-    def test_enum_member_field_block_matches_the_parenthesized_form(self, source: str) -> None:
-        en = first(parse(source))
-        if isinstance(en, ScopeRegion):
-            en = en.items[0]
-        assert isinstance(en, EnumDef)
-        assert [
-            (member.name, [field.name for field in member.fields]) for member in en.members
-        ] == [
-            ("A", ["x"]),
-            ("B", ["y"]),
-        ]
+        ]:
+            en = first(parse(source))
+            if isinstance(en, ScopeRegion):
+                en = en.items[0]
+            assert isinstance(en, EnumDef)
+            assert [
+                (member.name, [field.name for field in member.fields]) for member in en.members
+            ] == [
+                ("A", ["x"]),
+                ("B", ["y"]),
+            ], source
 
     def test_enum_member_field_block_attributes(self) -> None:
         en = first(
@@ -1107,9 +1107,8 @@ class TestDeclarations:
 class TestBodylessTypeDeclarations:
     """A record or exception written without a body declares no fields."""
 
-    @pytest.mark.parametrize(
-        ("bare", "parenthesized"),
-        [
+    def test_bare_declaration_matches_the_empty_parenthesized_form(self) -> None:
+        for bare, parenthesized in [
             ("record Token", "record Token()"),
             ("record Phantom[T]", "record Phantom[T]()"),
             ("exception Oops", "exception Oops()"),
@@ -1124,31 +1123,24 @@ class TestBodylessTypeDeclarations:
                 '@doc("Failed.") exception Oops extends Base()',
             ),
             ('@doc("A token.")\nbuiltin record Token', '@doc("A token.") builtin record Token()'),
-        ],
-    )
-    def test_bare_declaration_matches_the_empty_parenthesized_form(
-        self, bare: str, parenthesized: str
-    ) -> None:
-        bare_decl = first(parse(bare))
-        assert isinstance(bare_decl, (RecordDef, ExceptionDef))
-        assert bare_decl.fields == ()
-        assert bare_decl == first(parse(parenthesized))
+        ]:
+            bare_decl = first(parse(bare))
+            assert isinstance(bare_decl, (RecordDef, ExceptionDef))
+            assert bare_decl.fields == (), (bare, parenthesized)
+            assert bare_decl == first(parse(parenthesized)), (bare, parenthesized)
 
-    @pytest.mark.parametrize(
-        "source",
-        [
+    def test_bare_declaration_leaves_the_next_line_alone(self) -> None:
+        for source in [
             "record Token\nlet x = 1",
             "exception Oops\nlet x = 1",
             "exception Oops extends Base\nlet x = 1",
             "record Token; let x = 1",
             "record Phantom[T]\n# comment\n\nlet x = 1",
-        ],
-    )
-    def test_bare_declaration_leaves_the_next_line_alone(self, source: str) -> None:
-        decl, binder = items(parse(source))
-        assert isinstance(decl, (RecordDef, ExceptionDef))
-        assert decl.fields == ()
-        assert isinstance(binder, LetDecl)
+        ]:
+            decl, binder = items(parse(source))
+            assert isinstance(decl, (RecordDef, ExceptionDef))
+            assert decl.fields == (), source
+            assert isinstance(binder, LetDecl)
 
     def test_bare_declarations_inside_a_scope_region(self) -> None:
         region = first(parse("scope Api\n  record Token\n  exception Oops\nend Api"))
@@ -1268,41 +1260,28 @@ class TestScopeRegions:
         assert isinstance(funcdef, FuncDef)
         assert isinstance(funcdef.body, Block)
 
-    @pytest.mark.parametrize(
-        "item",
-        (
+    def test_region_rejects_non_declaration_items(self) -> None:
+        for item in [
             "1",
             "1 + 2",
             "value := 1",
             "infixl %%",
-        ),
-        ids=(
-            "expression",
-            "infix-expression",
-            "assignment",
-            "infix",
-        ),
-    )
-    def test_region_rejects_non_declaration_items(self, item: str) -> None:
-        assert rejected_at(f"scope Point\n{item}\nend Point") == item
+        ]:
+            assert rejected_at(f"scope Point\n{item}\nend Point") == item, item
 
-    @pytest.mark.parametrize(
-        "item",
-        (
+    def test_region_admits_builtin_forms(self) -> None:
+        for item in [
             "builtin def native() -> int",
             "builtin\nrecord Payload\n  x: int",
             "builtin\nenum Status\n  | ok",
             "builtin\nexception Failure(message: text)",
             "builtin var setting: int",
-        ),
-        ids=("def", "record", "enum", "exception", "var"),
-    )
-    def test_region_admits_builtin_forms(self, item: str) -> None:
-        region = first(parse(f"scope Point\n{item}\nend Point"))
+        ]:
+            region = first(parse(f"scope Point\n{item}\nend Point"))
 
-        assert isinstance(region, ScopeRegion)
-        (member,) = region.items
-        assert [segment.name for segment in member.scope_path] == ["Point"]
+            assert isinstance(region, ScopeRegion)
+            (member,) = region.items
+            assert [segment.name for segment in member.scope_path] == ["Point"], item
 
     @pytest.mark.parametrize("item", ("import package", "use Scope::*", "export package"))
     def test_region_admits_import_and_export(self, item: str) -> None:
@@ -1353,9 +1332,8 @@ def _type_expr(text: str, *, start_id: int = 0) -> TypeExpr:
 class TestParseTypeExpr:
     """_type_expr(text) parses a single AgL type expression."""
 
-    @pytest.mark.parametrize(
-        "text",
-        (
+    def test_an_entry_reads_a_type_as_an_annotation_does(self) -> None:
+        for text in [
             "int",
             "text",
             "bool",
@@ -1370,12 +1348,10 @@ class TestParseTypeExpr:
             "int -> text -> bool",
             "(int, text) -> bool",
             "() -> int",
-        ),
-    )
-    def test_an_entry_reads_a_type_as_an_annotation_does(self, text: str) -> None:
-        let = first(parse(f"let x: {text} = y"))
-        assert isinstance(let, LetDecl)
-        assert _type_expr(text) == let.type_ann
+        ]:
+            let = first(parse(f"let x: {text} = y"))
+            assert isinstance(let, LetDecl)
+            assert _type_expr(text) == let.type_ann, text
 
     def test_invalid_raises_syntax_error(self) -> None:
         with pytest.raises(AglSyntaxError):
@@ -1587,31 +1563,33 @@ class TestAttributes:
         assert attribute_names(en) == ["doc"]
         assert [attribute_names(member) for member in en.members] == [["doc"], []]
 
-    @pytest.mark.parametrize(
-        "prefix",
-        (
-            '  | @doc("m")\n    ',
-            '  | @doc("""\n      m\n    """)\n    ',
-            '  | @doc("m")\n    @json-name("named")\n    ',
-            '  | @doc("m") @arg-named\n    ',
-        ),
-    )
-    @pytest.mark.parametrize("payload", ("", "(value: int)", "\n      value: int"))
-    def test_enum_member_attributes_can_precede_the_constructor_line(
-        self, prefix: str, payload: str
-    ) -> None:
-        en = first(parse(f"enum E\n{prefix}Member{payload}\n  | Other\n"))
-        assert isinstance(en, EnumDef)
-        member, other = en.members
-        assert member.name == "Member"
-        assert other.name == "Other"
-        expected = ["doc"]
-        if "@json-name" in prefix:
-            expected.append("json-name")
-        if "@arg-named" in prefix:
-            expected.append("arg-named")
-        assert attribute_names(member) == expected
-        assert [field.name for field in member.fields] == (["value"] if payload else [])
+    def test_enum_member_attributes_can_precede_the_constructor_line(self) -> None:
+        for payload in [
+            "",
+            "(value: int)",
+            "\n      value: int",
+        ]:
+            for prefix in [
+                '  | @doc("m")\n    ',
+                '  | @doc("""\n      m\n    """)\n    ',
+                '  | @doc("m")\n    @json-name("named")\n    ',
+                '  | @doc("m") @arg-named\n    ',
+            ]:
+                en = first(parse(f"enum E\n{prefix}Member{payload}\n  | Other\n"))
+                assert isinstance(en, EnumDef)
+                member, other = en.members
+                assert member.name == "Member", (prefix, payload)
+                assert other.name == "Other", (prefix, payload)
+                expected = ["doc"]
+                if "@json-name" in prefix:
+                    expected.append("json-name")
+                if "@arg-named" in prefix:
+                    expected.append("arg-named")
+                assert attribute_names(member) == expected, (prefix, payload)
+                assert [field.name for field in member.fields] == (["value"] if payload else []), (
+                    prefix,
+                    payload,
+                )
 
     @pytest.mark.parametrize(
         "source",
@@ -1697,9 +1675,8 @@ class TestAttributes:
         assert isinstance(bound, node_type)
         assert attribute_names(bound) == ["doc"]
 
-    @pytest.mark.parametrize(
-        "source",
-        (
+    def test_attribute_on_a_builtin_extern_or_program_declaration(self) -> None:
+        for source in [
             '@doc("b")\nbuiltin\ndef f(x: int) -> int',
             '@doc("b")\nbuiltin var x: int = 1',
             '@doc("b")\nbuiltin\nrecord R(a: int)',
@@ -1707,38 +1684,24 @@ class TestAttributes:
             '@doc("b")\nbuiltin\nexception E(a: int)',
             '@doc("b")\nextern def f(x: int) -> int',
             '@doc("b")\nprogram def main() -> unit = ()',
-        ),
-        ids=(
-            "builtin-def",
-            "builtin-var",
-            "builtin-record",
-            "builtin-enum",
-            "builtin-exception",
-            "extern-def",
-            "program-def",
-        ),
-    )
-    def test_attribute_on_a_builtin_extern_or_program_declaration(self, source: str) -> None:
-        assert attribute_names(first(parse(source))) == ["doc"]
+        ]:
+            assert attribute_names(first(parse(source))) == ["doc"], source
 
-    @pytest.mark.parametrize(
-        "source",
-        (
+    def test_an_attribute_cannot_follow_the_builtin_modifier(self) -> None:
+        """A declaration takes its attribute prefix at one position only: in
+        front of the whole declaration, ahead of the ``builtin`` modifier."""
+        for source in [
             '@doc("a") builtin @doc("b") record R(x: int)',
             '@doc("a") builtin @doc("b") enum E\n  | A',
             '@doc("a") builtin @doc("b") exception X(x: int)',
             'builtin @doc("b") record R(x: int)',
-        ),
-        ids=("record", "enum", "exception", "record-single"),
-    )
-    def test_an_attribute_cannot_follow_the_builtin_modifier(self, source: str) -> None:
-        """A declaration takes its attribute prefix at one position only: in
-        front of the whole declaration, ahead of the ``builtin`` modifier."""
-        assert rejected_at(source) == "@"
+        ]:
+            assert rejected_at(source) == "@", source
 
-    @pytest.mark.parametrize(
-        "target",
-        (
+    def test_user_operator_inside_an_attribute_argument_stays_a_raw_chain(self) -> None:
+        """An attribute argument is an ordinary expression: a chain applying a
+        user operator there is grouped by scope, like any other."""
+        for target in [
             "def f(x: int) -> int = x",
             "record R(a: int)",
             "enum E\n  | A",
@@ -1746,19 +1709,15 @@ class TestAttributes:
             "type C = int",
             "let y = 1",
             "var y = 1",
-        ),
-        ids=("def", "record", "enum", "exception", "type-alias", "let", "var"),
-    )
-    def test_user_operator_inside_an_attribute_argument_stays_a_raw_chain(
-        self, target: str
-    ) -> None:
-        """An attribute argument is an ordinary expression: a chain applying a
-        user operator there is grouped by scope, like any other."""
-        program = parse(f"@doc(1 <+> 2)\n{target}")
+        ]:
+            program = parse(f"@doc(1 <+> 2)\n{target}")
 
-        chains: list[object] = []
-        walk(program, lambda node: chains.append(node) if isinstance(node, RawInfixChain) else None)
-        assert len(chains) == 1
+            chains: list[object] = []
+            walk(
+                program,
+                lambda node: chains.append(node) if isinstance(node, RawInfixChain) else None,
+            )
+            assert len(chains) == 1, target
 
     @pytest.mark.parametrize(
         "source",
@@ -1809,20 +1768,16 @@ class TestFuncDef:
         assert isinstance(fd, FuncDef)
         assert isinstance(fd.params[0].type_expr, NameT)
 
-    @pytest.mark.parametrize(
-        ("source", "expected"),
-        (
+    def test_leading_self_marks_a_method(self) -> None:
+        for source, expected in [
             ("def Point::x(self) -> int = 1", True),
             ("def Point::x(self: Point) -> int = 1", True),
             ("def add(x: int, y: int) -> int = x", False),
             ("def greet() -> int = 1", False),
-        ),
-        ids=("bare-self", "annotated-self", "plain-params", "no-params"),
-    )
-    def test_leading_self_marks_a_method(self, source: str, expected: bool) -> None:
-        fd = first(parse(source))
-        assert isinstance(fd, FuncDef)
-        assert fd.is_method is expected
+        ]:
+            fd = first(parse(source))
+            assert isinstance(fd, FuncDef)
+            assert fd.is_method is expected, source
 
     def test_bare_self_has_the_same_ast_in_declaration_and_region_forms(self) -> None:
         direct = first(parse("def Point::x(self) -> int = 1"))
@@ -2367,12 +2322,17 @@ class TestTypedCalls:
         assert len(arg.type_args) == type_arg_count
         assert call == first(parse(f"f({argument})"))
 
-    @pytest.mark.parametrize("argument", ["g::{d}", "g::[int]", "g::[int]::{d}", "g::{d}.show(1)"])
-    def test_applied_value_allowed_as_juxt_argument(self, argument: str) -> None:
-        call = first(parse(f"f {argument}"))
-        assert isinstance(call, Call)
-        assert not isinstance(call.args[0], VarRef)
-        assert call == first(parse(f"f({argument})"))
+    def test_applied_value_allowed_as_juxt_argument(self) -> None:
+        for argument in [
+            "g::{d}",
+            "g::[int]",
+            "g::[int]::{d}",
+            "g::{d}.show(1)",
+        ]:
+            call = first(parse(f"f {argument}"))
+            assert isinstance(call, Call)
+            assert not isinstance(call.args[0], VarRef)
+            assert call == first(parse(f"f({argument})")), argument
 
     @pytest.mark.parametrize("argument", ["a.b[0].c(1)", "g::[int].x::{d}(1).y", "a"])
     def test_juxt_argument_nodes_span_what_the_parenthesized_ones_do(self, argument: str) -> None:
@@ -2454,9 +2414,8 @@ class TestFieldAccessAndConstructors:
         assert section.body.args == ()
         assert section.body.named_args == ()
 
-    @pytest.mark.parametrize(
-        ("source", "explicit"),
-        (
+    def test_leading_dot_chain_matches_an_explicit_receiver(self) -> None:
+        for source, explicit in [
             (".reason", "receiver.reason"),
             (".add", "receiver.add"),
             (".pair::[text]", "receiver.pair::[text]"),
@@ -2465,33 +2424,31 @@ class TestFieldAccessAndConstructors:
             (".pair::[text](label = x)[1]", "receiver.pair::[text](label = x)[1]"),
             (".add(?)", "receiver.add(?)"),
             (".map(.reason)", "receiver.map(.reason)"),
-        ),
-    )
-    def test_leading_dot_chain_matches_an_explicit_receiver(
-        self, source: str, explicit: str
-    ) -> None:
-        section = first(parse(source))
-        assert isinstance(section, Lambda)
-        assert section.implicit_self
-        expected = first(parse(explicit))
-        assert isinstance(expected, syntax.Expr)
-        actual_nodes: list[object] = []
-        expected_nodes: list[object] = []
-        walk(section.body, actual_nodes.append)
-        walk(expected, expected_nodes.append)
-        assert [type(node) for node in actual_nodes] == [type(node) for node in expected_nodes]
-        assert [node.field for node in actual_nodes if isinstance(node, FieldAccess)] == [
-            node.field for node in expected_nodes if isinstance(node, FieldAccess)
-        ]
-        assert [
-            "receiver" if node.name == section.params[0].name else node.name
-            for node in actual_nodes
-            if isinstance(node, VarRef)
-        ] == [
-            "receiver" if node.name == section.params[0].name else node.name
-            for node in expected_nodes
-            if isinstance(node, VarRef)
-        ]
+        ]:
+            section = first(parse(source))
+            assert isinstance(section, Lambda)
+            assert section.implicit_self, source
+            expected = first(parse(explicit))
+            assert isinstance(expected, syntax.Expr)
+            actual_nodes: list[object] = []
+            expected_nodes: list[object] = []
+            walk(section.body, actual_nodes.append)
+            walk(expected, expected_nodes.append)
+            assert [type(node) for node in actual_nodes] == [
+                type(node) for node in expected_nodes
+            ], source
+            assert [node.field for node in actual_nodes if isinstance(node, FieldAccess)] == [
+                node.field for node in expected_nodes if isinstance(node, FieldAccess)
+            ]
+            assert [
+                "receiver" if node.name == section.params[0].name else node.name
+                for node in actual_nodes
+                if isinstance(node, VarRef)
+            ] == [
+                "receiver" if node.name == section.params[0].name else node.name
+                for node in expected_nodes
+                if isinstance(node, VarRef)
+            ]
 
     def test_parentheses_end_a_leading_dot_chain(self) -> None:
         call = first(parse("(.add)(meter)"))
@@ -2645,9 +2602,8 @@ class TestBinaryOperators:
         assert isinstance(expression, BinaryOp)
         assert expression.op is BinOp.EQ
 
-    @pytest.mark.parametrize(
-        ("source", "grouped"),
-        (
+    def test_operators_group_by_precedence_and_to_the_left(self) -> None:
+        for source, grouped in [
             ("a + b * c", "a + (b * c)"),
             ("a * b + c", "(a * b) + c"),
             ("a - b - c", "(a - b) - c"),
@@ -2660,26 +2616,27 @@ class TestBinaryOperators:
             ("not a and b", "(not a) and b"),
             ("-a * b", "(-a) * b"),
             ("a in b or c", "(a in b) or c"),
-        ),
-    )
-    def test_operators_group_by_precedence_and_to_the_left(self, source: str, grouped: str) -> None:
-        assert first(parse(source)) == first(parse(grouped))
+        ]:
+            assert first(parse(source)) == first(parse(grouped)), source
 
     def test_not(self) -> None:
         e = first(parse("not x"))
         assert isinstance(e, UnaryNot)
         assert isinstance(e.operand, VarRef) and e.operand.name == "x"
 
-    @pytest.mark.parametrize(
-        "source",
-        ["not x", "not not (x)", "x or not y", "not x in y or z", "(x) + 1", "x * (y + z)"],
-    )
-    def test_an_operator_expression_spans_its_operands_as_written(self, source: str) -> None:
-        assert span_text(source, first(parse(source)).span) == source
+    def test_an_operator_expression_spans_its_operands_as_written(self) -> None:
+        for source in [
+            "not x",
+            "not not (x)",
+            "x or not y",
+            "not x in y or z",
+            "(x) + 1",
+            "x * (y + z)",
+        ]:
+            assert span_text(source, first(parse(source)).span) == source, source
 
-    @pytest.mark.parametrize(
-        ("source", "spans"),
-        [
+    def test_each_operand_of_a_negation_is_spanned_with_its_parentheses(self) -> None:
+        for source, spans in [
             ("not (x) == (y)", ["not (x) == (y)", "(x) == (y)"]),
             ("not ((x)) == ((y))", ["not ((x)) == ((y))", "((x)) == ((y))"]),
             (
@@ -2711,25 +2668,21 @@ class TestBinaryOperators:
                     "x <+> y",
                 ],
             ),
-        ],
-    )
-    def test_each_operand_of_a_negation_is_spanned_with_its_parentheses(
-        self, source: str, spans: list[str]
-    ) -> None:
-        program = (
-            "infixl <+> at 45\ndef <+>(a: int, b: int) -> int = a\n"
-            f"def f(x: int, y: int, z: int) -> int = {source}"
-        )
-        resolved = resolve_inline_entry(program).program
+        ]:
+            program = (
+                "infixl <+> at 45\ndef <+>(a: int, b: int) -> int = a\n"
+                f"def f(x: int, y: int, z: int) -> int = {source}"
+            )
+            resolved = resolve_inline_entry(program).program
 
-        operations: list[str | None] = []
+            operations: list[str | None] = []
 
-        def collect(node: object) -> None:
-            if isinstance(node, (BinaryOp, UnaryNeg, UnaryNot, Call)):
-                operations.append(span_text(program, node.span))
+            def collect(node: object) -> None:
+                if isinstance(node, (BinaryOp, UnaryNeg, UnaryNot, Call)):
+                    operations.append(span_text(program, node.span))
 
-        walk(resolved, collect)
-        assert sorted(operations) == sorted(spans)
+            walk(resolved, collect)
+            assert sorted(operations) == sorted(spans), source
 
     def test_not_binds_looser_than_in_but_tighter_than_or(self) -> None:
         e = first(parse("not k in numbers or k > 0"))
@@ -2771,9 +2724,8 @@ class TestBinaryOperators:
         assert e.variant == "Pass"
         assert e.negated
 
-    @pytest.mark.parametrize(
-        ("operator", "op"),
-        [
+    def test_operator_spelling_selects_its_binop(self) -> None:
+        for operator, op in [
             ("+", BinOp.ADD),
             ("-", BinOp.SUB),
             ("*", BinOp.MUL),
@@ -2787,14 +2739,12 @@ class TestBinaryOperators:
             ("in", BinOp.IN),
             ("and", BinOp.AND),
             ("or", BinOp.OR),
-        ],
-    )
-    def test_operator_spelling_selects_its_binop(self, operator: str, op: BinOp) -> None:
-        e = first(parse(f"x {operator} y"))
-        assert isinstance(e, BinaryOp)
-        assert e.op is op
-        assert isinstance(e.left, VarRef) and e.left.name == "x"
-        assert isinstance(e.right, VarRef) and e.right.name == "y"
+        ]:
+            e = first(parse(f"x {operator} y"))
+            assert isinstance(e, BinaryOp)
+            assert e.op is op, (operator, op)
+            assert isinstance(e.left, VarRef) and e.left.name == "x"
+            assert isinstance(e.right, VarRef) and e.right.name == "y"
 
     def test_bare_eq_is_not_equality(self) -> None:
         """`=` binds and names; equality is spelled `==`."""
@@ -2819,9 +2769,8 @@ class TestBinaryOperators:
 
 
 class TestOperatorRefs:
-    @pytest.mark.parametrize(
-        ("src", "op"),
-        [
+    def test_parenthesized_builtin_operator_is_a_value(self) -> None:
+        for src, op in [
             ("(+)", BinOp.ADD),
             ("(-)", BinOp.SUB),
             ("(*)", BinOp.MUL),
@@ -2833,12 +2782,10 @@ class TestOperatorRefs:
             ("(>)", BinOp.GT),
             ("(>=)", BinOp.GE),
             ("( + )", BinOp.ADD),
-        ],
-    )
-    def test_parenthesized_builtin_operator_is_a_value(self, src: str, op: BinOp) -> None:
-        expr = first(parse(src))
-        assert isinstance(expr, OperatorRef)
-        assert expr.op is op
+        ]:
+            expr = first(parse(src))
+            assert isinstance(expr, OperatorRef)
+            assert expr.op is op, (src, op)
 
     def test_operator_value_as_call_argument(self) -> None:
         call = first(parse("array::fold(xs, 0, (+))"))
@@ -2883,9 +2830,8 @@ class TestIfExpr:
         assert isinstance(branch.cond, VarRef) and branch.cond.name == "x"
         assert isinstance(branch.body, IntLit) and branch.body.value == 1
 
-    @pytest.mark.parametrize(
-        ("source", "conditions", "bodies"),
-        (
+    def test_branches_keep_their_conditions_and_bodies_in_order(self) -> None:
+        for source, conditions, bodies in [
             ("if a => p | else => z", ["a", ELSE], ["p", "z"]),
             ("if a => p else => z", ["a", ELSE], ["p", "z"]),
             ("if | a => p | else => z", ["a", ELSE], ["p", "z"]),
@@ -2895,17 +2841,13 @@ class TestIfExpr:
             ("if a => p | b => n else => z", ["a", "b", ELSE], ["p", "n", "z"]),
             ("if a => p\n| b => n\n| else => z", ["a", "b", ELSE], ["p", "n", "z"]),
             ("if\n  | a => p\n  else => z", ["a", ELSE], ["p", "z"]),
-        ),
-    )
-    def test_branches_keep_their_conditions_and_bodies_in_order(
-        self, source: str, conditions: list[object], bodies: list[str]
-    ) -> None:
-        e = first(parse(source))
-        assert isinstance(e, If)
-        assert [
-            b.cond.name if isinstance(b.cond, VarRef) else b.cond for b in e.branches
-        ] == conditions
-        assert [b.body.name for b in e.branches if isinstance(b.body, VarRef)] == bodies
+        ]:
+            e = first(parse(source))
+            assert isinstance(e, If)
+            assert [
+                b.cond.name if isinstance(b.cond, VarRef) else b.cond for b in e.branches
+            ] == conditions
+            assert [b.body.name for b in e.branches if isinstance(b.body, VarRef)] == bodies
 
     def test_if_cannot_have_branch_after_else(self) -> None:
         assert rejected_at("if n > 0 => y else => x | n < 0 => z") == "|"
@@ -2939,25 +2881,23 @@ class TestIfExpr:
 
 
 class TestCaseExpr:
-    @pytest.mark.parametrize(
-        "source",
-        (
+    def test_branches_keep_their_patterns_and_bodies_in_order(self) -> None:
+        for source in [
             "case x of | Pass() => ok | Fail() => err",
             "case x of Pass() => ok | Fail() => err",
             "case x of\n  Pass() => ok\n  | Fail() => err",
             "case x of\n| Pass() => ok\n| Fail() => err",
-        ),
-    )
-    def test_branches_keep_their_patterns_and_bodies_in_order(self, source: str) -> None:
-        e = first(parse(source))
-        assert isinstance(e, Case)
-        assert isinstance(e.subject, VarRef) and e.subject.name == "x"
-        assert all(isinstance(branch, CaseBranch) for branch in e.branches)
-        assert [
-            (branch.pattern.name, branch.body.name)
-            for branch in e.branches
-            if isinstance(branch.pattern, ConstructorPattern) and isinstance(branch.body, VarRef)
-        ] == [("Pass", "ok"), ("Fail", "err")]
+        ]:
+            e = first(parse(source))
+            assert isinstance(e, Case)
+            assert isinstance(e.subject, VarRef) and e.subject.name == "x"
+            assert all(isinstance(branch, CaseBranch) for branch in e.branches)
+            assert [
+                (branch.pattern.name, branch.body.name)
+                for branch in e.branches
+                if isinstance(branch.pattern, ConstructorPattern)
+                and isinstance(branch.body, VarRef)
+            ] == [("Pass", "ok"), ("Fail", "err")]
 
     def test_case_suite_branch_body(self) -> None:
         src = "case x of | Pass =>\n  let r = 1\n  r\n| Fail => err"
@@ -2973,9 +2913,8 @@ class TestCaseExpr:
 
 
 class TestDoExpr:
-    @pytest.mark.parametrize(
-        "header",
-        (
+    def test_an_indented_loop_body_needs_no_done(self) -> None:
+        for header in [
             "do",
             "do[3]",
             "do[limits[0]]",
@@ -2983,12 +2922,10 @@ class TestDoExpr:
             "for x in xs do[n]",
             "while c do",
             "for x in xs do",
-        ),
-    )
-    def test_an_indented_loop_body_needs_no_done(self, header: str) -> None:
-        implicit = parse(f"{header}\n  f(x)\n  g(x)\nafter")
-        assert isinstance(first(implicit), Loop)
-        assert items(implicit) == items(parse(f"{header}\n  f(x)\n  g(x)\ndone\nafter"))
+        ]:
+            implicit = parse(f"{header}\n  f(x)\n  g(x)\nafter")
+            assert isinstance(first(implicit), Loop)
+            assert items(implicit) == items(parse(f"{header}\n  f(x)\n  g(x)\ndone\nafter")), header
 
     def test_do_simple(self) -> None:
         e = first(parse("do x := 1 until x > 5"))
@@ -3224,9 +3161,8 @@ class TestTryExpr:
         assert "finally" in message
         assert "nested" not in message
 
-    @pytest.mark.parametrize(
-        "source",
-        (
+    def test_nested_try_ending_a_try_body_is_diagnosed(self) -> None:
+        for source in [
             "try try x finally => 1",
             "try try x catch _ => 1 finally => 2",
             "try try x finally => 1 finally => 2",
@@ -3234,25 +3170,20 @@ class TestTryExpr:
             "try a; try x finally => 1 finally => 2",
             "try let z = try y finally => 1 finally => 2",
             "try fn() => try y finally => 1 finally => 2",
-        ),
-    )
-    def test_nested_try_ending_a_try_body_is_diagnosed(self, source: str) -> None:
-        assert "nested" in self._message(source)
+        ]:
+            assert "nested" in self._message(source), source
 
-    @pytest.mark.parametrize(
-        "source",
-        (
+    def test_unfinished_finally_body_is_not_a_clause_order_error(self) -> None:
+        for source in [
             "try x finally => - catch _ => 1",
             "try x finally => a and finally => 1",
             "try x catch _ => 1 finally",
             "try x finally",
             "catch _ => 1",
-        ),
-    )
-    def test_unfinished_finally_body_is_not_a_clause_order_error(self, source: str) -> None:
-        message = self._message(source)
-        assert "Unexpected" in message
-        assert "nested" not in message
+        ]:
+            message = self._message(source)
+            assert "Unexpected" in message, source
+            assert "nested" not in message, source
 
     @pytest.mark.parametrize(
         "source",
@@ -3326,27 +3257,22 @@ class TestReturnExpr:
 
 
 class TestPatterns:
-    @pytest.mark.parametrize(
-        ("literal", "literal_type", "value"),
-        [
+    def test_every_literal_form_is_a_pattern(self) -> None:
+        for literal, literal_type, value in [
             ("1", IntLit, 1),
             ("3.14", DecimalLit, decimal.Decimal("3.14")),
             ("true", BoolLit, True),
             ("false", BoolLit, False),
             ("null", NullLit, None),
             ('"hello"', StringLit, "hello"),
-        ],
-    )
-    def test_every_literal_form_is_a_pattern(
-        self, literal: str, literal_type: type[object], value: object
-    ) -> None:
-        e = first(parse(f"case x of | {literal} => a"))
-        assert isinstance(e, Case)
-        pat = e.branches[0].pattern
-        assert isinstance(pat, LiteralPattern)
-        assert isinstance(pat.literal, literal_type)
-        if not isinstance(pat.literal, NullLit):
-            assert pat.literal.value == value
+        ]:
+            e = first(parse(f"case x of | {literal} => a"))
+            assert isinstance(e, Case)
+            pat = e.branches[0].pattern
+            assert isinstance(pat, LiteralPattern)
+            assert isinstance(pat.literal, literal_type)
+            if not isinstance(pat.literal, NullLit):
+                assert pat.literal.value == value, (literal, literal_type, value)
 
     def test_decimal_pattern_literal_out_of_range_is_a_compile_time_error(self) -> None:
         with pytest.raises(AglSyntaxError):
@@ -3528,48 +3454,47 @@ class TestTemplates:
             )
         } == {hole}
 
-    @pytest.mark.parametrize(
-        "source, inner",
-        [
+    def test_quoted_interpolation_desugars_to_shell_quote(self) -> None:
+        for source, inner in [
             ('"%!{x}"', "x"),
             ("'''%!{x}'''", "x"),
             ("$ %!{x}", "x"),
             ('"%!${HOME}"', "HOME"),
             ("'''%!${HOME}'''", "HOME"),
             ("$ %!${HOME}", "HOME"),
-        ],
-    )
-    def test_quoted_interpolation_desugars_to_shell_quote(self, source: str, inner: str) -> None:
-        template = first(parse(source))
+        ]:
+            template = first(parse(source))
 
-        assert isinstance(template, Template)
-        interpolation = template.segments[0]
-        assert isinstance(interpolation, InterpSegment)
-        quote = interpolation.expr
-        assert isinstance(quote, Call)
-        assert isinstance(quote.callee, VarRef)
-        assert quote.callee.name == "shell-quote"
-        assert quote.callee.qualifier is not None
-        assert tuple(s.name for s in quote.callee.qualifier.segments) == ("std/prelude",)
-        # The argument renders the inner hole: a one-hole template.
-        (argument,) = quote.args
-        assert isinstance(argument, Template)
-        (rendered,) = argument.segments
-        assert isinstance(rendered, InterpSegment)
-        if inner == "x":
-            assert isinstance(rendered.expr, VarRef)
-            assert rendered.expr.name == "x"
-        else:
-            assert isinstance(rendered.expr, Call)
-            assert isinstance(rendered.expr.callee, VarRef)
-            assert rendered.expr.callee.name == "getenv"
-            name = rendered.expr.args[0]
-            assert isinstance(name, StringLit)
-            assert name.value == inner
-        # Every synthesized node spans the hole the author wrote.
-        hole = (source.index("%!"), source.rindex("}") + 1)
-        nodes = [interpolation, quote, quote.callee, quote.callee.qualifier, argument, rendered]
-        assert {(n.span.start_offset, n.span.end_offset) for n in nodes} == {hole}
+            assert isinstance(template, Template)
+            interpolation = template.segments[0]
+            assert isinstance(interpolation, InterpSegment)
+            quote = interpolation.expr
+            assert isinstance(quote, Call)
+            assert isinstance(quote.callee, VarRef)
+            assert quote.callee.name == "shell-quote", source
+            assert quote.callee.qualifier is not None, source
+            assert tuple(s.name for s in quote.callee.qualifier.segments) == ("std/prelude",), (
+                source
+            )
+            # The argument renders the inner hole: a one-hole template.
+            (argument,) = quote.args
+            assert isinstance(argument, Template)
+            (rendered,) = argument.segments
+            assert isinstance(rendered, InterpSegment)
+            if inner == "x":
+                assert isinstance(rendered.expr, VarRef)
+                assert rendered.expr.name == "x", source
+            else:
+                assert isinstance(rendered.expr, Call)
+                assert isinstance(rendered.expr.callee, VarRef)
+                assert rendered.expr.callee.name == "getenv", source
+                name = rendered.expr.args[0]
+                assert isinstance(name, StringLit)
+                assert name.value == inner, source
+            # Every synthesized node spans the hole the author wrote.
+            hole = (source.index("%!"), source.rindex("}") + 1)
+            nodes = [interpolation, quote, quote.callee, quote.callee.qualifier, argument, rendered]
+            assert {(n.span.start_offset, n.span.end_offset) for n in nodes} == {hole}, source
 
     @pytest.mark.parametrize("source", ['"\\%!{x}"', r"$ \%!{x}"])
     def test_escaped_quoted_interpolation_is_literal(self, source: str) -> None:
@@ -3578,12 +3503,17 @@ class TestTemplates:
         assert isinstance(text, StringLit)
         assert text.value == "%!{x}"
 
-    @pytest.mark.parametrize("source", ['"%!${}"', '"%!x"', '"%!"', '"%! {x}"'])
-    def test_malformed_quoted_interpolation_is_literal(self, source: str) -> None:
-        text = first(parse(source))
+    def test_malformed_quoted_interpolation_is_literal(self) -> None:
+        for source in [
+            '"%!${}"',
+            '"%!x"',
+            '"%!"',
+            '"%! {x}"',
+        ]:
+            text = first(parse(source))
 
-        assert isinstance(text, StringLit)
-        assert text.value == source[1:-1]
+            assert isinstance(text, StringLit)
+            assert text.value == source[1:-1], source
 
     @pytest.mark.parametrize("hole", ["%!{y}", "%!${HOME}"])
     def test_pattern_quoted_hole_raises(self, hole: str) -> None:
@@ -3603,12 +3533,17 @@ class TestTemplates:
         assert isinstance(text, StringLit)
         assert text.value == "${HOME}"
 
-    @pytest.mark.parametrize("source", ['"%${}"', '"%${HOME"', '"%$HOME"', '"%$"'])
-    def test_malformed_environment_interpolation_is_literal(self, source: str) -> None:
-        text = first(parse(source))
+    def test_malformed_environment_interpolation_is_literal(self) -> None:
+        for source in [
+            '"%${}"',
+            '"%${HOME"',
+            '"%$HOME"',
+            '"%$"',
+        ]:
+            text = first(parse(source))
 
-        assert isinstance(text, StringLit)
-        assert text.value == source[1:-1]
+            assert isinstance(text, StringLit)
+            assert text.value == source[1:-1], source
 
     def test_pattern_interpolated_string_raises(self) -> None:
         assert rejected_at('case x of | "%{y}" => ok') == '"%{y}"'
@@ -3645,18 +3580,14 @@ class TestMultiLineBranches:
 class TestSignatureContinuation:
     """``->``, ``=>``, and ``=`` may open a line, continuing the one before it."""
 
-    @pytest.mark.parametrize(
-        "wrapped",
-        (
+    def test_wrapped_signature_matches_the_inline_spelling(self) -> None:
+        for wrapped in [
             'def f()\n    -> unit = print "hi"',
             'def f()\n-> unit = print "hi"',
             'def f()\n        -> unit\n        = print "hi"',
             'def f() -> unit\n    = print "hi"',
-        ),
-        ids=("indented", "aligned", "both-wrapped", "equals-only"),
-    )
-    def test_wrapped_signature_matches_the_inline_spelling(self, wrapped: str) -> None:
-        assert first(parse(wrapped)) == first(parse('def f() -> unit = print "hi"'))
+        ]:
+            assert first(parse(wrapped)) == first(parse('def f() -> unit = print "hi"')), wrapped
 
     def test_wrapped_return_type_keeps_a_suite_body(self) -> None:
         wrapped = 'def f()\n    -> unit\n    print "hi"'
@@ -3717,21 +3648,25 @@ class TestReplSeam:
         # enum header without members
         assert is_incomplete_source("enum E")
 
-    @pytest.mark.parametrize(
-        "source",
-        ["record R", "record R[T]", "exception E extends B", '@doc("d")\nbuiltin exception E'],
-    )
-    def test_is_incomplete_source_trailing_bare_declaration(self, source: str) -> None:
-        # Complete, but it can still take an indented field block.
-        parse_program(source)
-        assert is_incomplete_source(source)
+    def test_is_incomplete_source_trailing_bare_declaration(self) -> None:
+        for source in [
+            "record R",
+            "record R[T]",
+            "exception E extends B",
+            '@doc("d")\nbuiltin exception E',
+        ]:
+            # Complete, but it can still take an indented field block.
+            parse_program(source)
+            assert is_incomplete_source(source), source
 
-    @pytest.mark.parametrize(
-        "source",
-        ["record R()", "record R\nlet x = 1", "scope S\n  record R\nend S", "record R x: int"],
-    )
-    def test_is_incomplete_source_closed_declaration(self, source: str) -> None:
-        assert not is_incomplete_source(source)
+    def test_is_incomplete_source_closed_declaration(self) -> None:
+        for source in [
+            "record R()",
+            "record R\nlet x = 1",
+            "scope S\n  record R\nend S",
+            "record R x: int",
+        ]:
+            assert not is_incomplete_source(source), source
 
     @pytest.mark.parametrize("source", ["", "   ", "# just a comment"])
     def test_is_incomplete_source_items_free_entry(self, source: str) -> None:
@@ -4706,9 +4641,8 @@ class TestImportDecl:
         with pytest.raises(AglSyntaxError):
             parse("import foo/bar as >>")
 
-    @pytest.mark.parametrize(
-        ("source", "tail"),
-        (
+    def test_import_tails(self) -> None:
+        for source, tail in [
             ("import foo", None),
             ("import foo::*", []),
             ("import foo::item", [("", "item", None)]),
@@ -4718,14 +4652,10 @@ class TestImportDecl:
                 [("", "first", None), ("Scope", "second", "renamed")],
             ),
             ("import foo/*::{item}", [("", "item", None)]),
-        ),
-    )
-    def test_import_tails(
-        self, source: str, tail: list[tuple[str, str, str | None]] | None
-    ) -> None:
-        (decl,) = items(parse(source))
-        assert isinstance(decl, syntax.ImportDecl)
-        assert _selected(decl.tail) == tail
+        ]:
+            (decl,) = items(parse(source))
+            assert isinstance(decl, syntax.ImportDecl)
+            assert _selected(decl.tail) == tail, source
 
     @pytest.mark.parametrize(
         "source",
@@ -4765,9 +4695,8 @@ class TestImportDecl:
         assert "use" in names
         assert items(program) == items(parse(f"({expression})"))
 
-    @pytest.mark.parametrize(
-        ("source", "target", "alias", "tail"),
-        (
+    def test_use_forms(self) -> None:
+        for source, target, alias, tail in [
             ("use Scope::*", ("Scope",), None, []),
             ("use Scope::{a as b}", ("Scope",), None, [("", "a", "b")]),
             ("use Scope::{A::B::c}", ("Scope",), None, [("A::B", "c", None)]),
@@ -4775,20 +4704,12 @@ class TestImportDecl:
             ("use m/n as S", ("m/n",), "S", None),
             ("use m/n::Scope as S", ("m/n", "Scope"), "S", None),
             ("use /m/n::Scope::*", ("m/n", "Scope"), None, []),
-        ),
-    )
-    def test_use_forms(
-        self,
-        source: str,
-        target: tuple[str, ...],
-        alias: str | None,
-        tail: list[tuple[str, str, str | None]] | None,
-    ) -> None:
-        (decl,) = items(parse(source))
-        assert isinstance(decl, syntax.UseDecl)
-        assert tuple(segment.name for segment in decl.target) == target
-        assert decl.alias == alias
-        assert _selected(decl.tail) == tail
+        ]:
+            (decl,) = items(parse(source))
+            assert isinstance(decl, syntax.UseDecl)
+            assert tuple(segment.name for segment in decl.target) == target, source
+            assert decl.alias == alias, source
+            assert _selected(decl.tail) == tail, source
 
     @pytest.mark.parametrize(
         "source",
@@ -4808,9 +4729,8 @@ class TestImportDecl:
         assert isinstance(decl, syntax.UseDecl)
         assert tuple(item.name for item in decl.hidden) == ("x",)
 
-    @pytest.mark.parametrize(
-        ("source", "same_shape"),
-        (
+    def test_hiding_remains_available_as_a_header_path_atom(self) -> None:
+        for source, same_shape in [
             ("use hiding::*", "use member::*"),
             ("use S::{hiding}", "use S::{member}"),
             ("use S::* hiding hiding", "use S::* hiding member"),
@@ -4819,14 +4739,10 @@ class TestImportDecl:
             ("import foo hiding hiding", "import foo hiding member"),
             ("export hiding", "export member"),
             ("export foo::{hiding}", "export foo::{member}"),
-        ),
-    )
-    def test_hiding_remains_available_as_a_header_path_atom(
-        self, source: str, same_shape: str
-    ) -> None:
-        (decl,) = items(parse(source))
-        (expected,) = items(parse(same_shape))
-        assert repr(decl) == repr(expected).replace("member", "hiding")
+        ]:
+            (decl,) = items(parse(source))
+            (expected,) = items(parse(same_shape))
+            assert repr(decl) == repr(expected).replace("member", "hiding"), source
 
     @pytest.mark.parametrize(
         "source",
@@ -4842,24 +4758,19 @@ class TestImportDecl:
         with pytest.raises(AglSyntaxError):
             parse(source)
 
-    @pytest.mark.parametrize(
-        ("source", "target", "alias", "tail"),
-        (
+    def test_use_current_module_anchor(self) -> None:
+        for source, target, alias, tail in [
             ("use ::Scope::*", ("Scope",), None, ()),
             ("use ::Scope as S", ("Scope",), "S", None),
             ("use ::A::B::C as Alias", ("A", "B", "C"), "Alias", None),
             ("use ::A::B::C::D as Alias", ("A", "B", "C", "D"), "Alias", None),
-        ),
-    )
-    def test_use_current_module_anchor(
-        self, source: str, target: tuple[str, ...], alias: str | None, tail: object
-    ) -> None:
-        (decl,) = items(parse(source))
-        assert isinstance(decl, syntax.UseDecl)
-        assert decl.anchored is True
-        assert tuple(segment.name for segment in decl.target) == target
-        assert decl.alias == alias
-        assert decl.tail == tail
+        ]:
+            (decl,) = items(parse(source))
+            assert isinstance(decl, syntax.UseDecl)
+            assert decl.anchored is True, source
+            assert tuple(segment.name for segment in decl.target) == target, source
+            assert decl.alias == alias, source
+            assert decl.tail == tail, source
 
     def test_use_current_module_anchor_rejects_module_route(self) -> None:
         with pytest.raises(AglSyntaxError):
@@ -4888,18 +4799,14 @@ class TestImportDecl:
         assert isinstance(decl, syntax.UseDecl)
         assert tuple(segment.name for segment in decl.target) == ("C",)
 
-    @pytest.mark.parametrize(
-        "source",
-        (
+    def test_a_use_after_an_item_other_than_a_header_is_rejected(self) -> None:
+        for source in [
             "1\nuse a::*",
             "import b\nlet x = 1\nuse a::*",
             "scope S\n  def f() -> int = 1\n  use a::*\nend S",
             "if c =>\n  x := 1\n  use a::*",
-        ),
-        ids=("expression", "binding", "region", "block"),
-    )
-    def test_a_use_after_an_item_other_than_a_header_is_rejected(self, source: str) -> None:
-        assert rejected_at(source) == "use a::*"
+        ]:
+            assert rejected_at(source) == "use a::*", source
 
     def test_import_alias_tail_with_whitespace_is_rejected_by_the_transformer(self) -> None:
         assert rejected_at("import module as Alias ::*") == "import module as Alias ::*"
@@ -5376,58 +5283,99 @@ class TestModifierDecoratorNewline:
 class TestVerbatimTextLiteral:
     """`$ ...` builds the same AST as the equivalent quoted template."""
 
-    @pytest.mark.parametrize(
-        ("verbatim_source", "quoted_source"),
-        (
-            pytest.param("$ hello", '"hello"', id="block_item"),
-            pytest.param("let x = $ hello", 'let x = "hello"', id="let_rhs"),
-            pytest.param("var x = $ hello", 'var x = "hello"', id="var_rhs"),
-            pytest.param("var x = 0\nx := $ hello", 'var x = 0\nx := "hello"', id="assign_rhs"),
-            pytest.param("def f() = $ hello", 'def f() = "hello"', id="inline_def_body"),
-            pytest.param("return $ hello", 'return "hello"', id="return_expr"),
-            pytest.param("ask $ hello", 'ask "hello"', id="juxt_ask"),
-            pytest.param("exec $ hello", 'exec "hello"', id="juxt_exec"),
-            pytest.param("r.ask $ hello", 'r.ask "hello"', id="juxt_dotted_ask"),
-            pytest.param("ask::[Review] $ hello", 'ask::[Review] "hello"', id="juxt_typed_ask"),
-            pytest.param("session.ask $ hello", 'session.ask "hello"', id="juxt_session_ask"),
-            pytest.param("a ++ $ b", 'a ++ "b"', id="infix_right_operand"),
-            pytest.param(
+    def test_matches_the_equivalent_quoted_template(self) -> None:
+        for verbatim_source, quoted_source in [
+            (
+                "$ hello",
+                '"hello"',
+            ),
+            (
+                "let x = $ hello",
+                'let x = "hello"',
+            ),
+            (
+                "var x = $ hello",
+                'var x = "hello"',
+            ),
+            (
+                "var x = 0\nx := $ hello",
+                'var x = 0\nx := "hello"',
+            ),
+            (
+                "def f() = $ hello",
+                'def f() = "hello"',
+            ),
+            (
+                "return $ hello",
+                'return "hello"',
+            ),
+            (
+                "ask $ hello",
+                'ask "hello"',
+            ),
+            (
+                "exec $ hello",
+                'exec "hello"',
+            ),
+            (
+                "r.ask $ hello",
+                'r.ask "hello"',
+            ),
+            (
+                "ask::[Review] $ hello",
+                'ask::[Review] "hello"',
+            ),
+            (
+                "session.ask $ hello",
+                'session.ask "hello"',
+            ),
+            (
+                "a ++ $ b",
+                'a ++ "b"',
+            ),
+            (
                 "if true =>\n  $ a\n| else =>\n  $ b",
                 'if true =>\n  "a"\n| else =>\n  "b"',
-                id="multiline_branch_bodies",
             ),
-            pytest.param("r with x = $ hello", 'r with x = "hello"', id="with_value"),
-            pytest.param(
+            (
+                "r with x = $ hello",
+                'r with x = "hello"',
+            ),
+            (
                 "let f = fn(x) => $ hello",
                 'let f = fn(x) => "hello"',
-                id="lambda_body",
             ),
-            pytest.param(
+            (
                 "case x of\n| $\n  hello\n=> a",
                 'case x of | "hello" => a',
-                id="block_form_literal_pattern",
             ),
-            pytest.param("ask $ hi %{x}", 'ask "hi %{x}"', id="interpolated_hole"),
-            pytest.param("ask $\n  a\n  b", 'ask "a\\nb"', id="block_form_juxt_arg"),
-            pytest.param(
+            (
+                "ask $ hi %{x}",
+                'ask "hi %{x}"',
+            ),
+            (
+                "ask $\n  a\n  b",
+                'ask "a\\nb"',
+            ),
+            (
                 "let x = ask $\n  a\n  b\nx",
                 'let x = ask "a\\nb"\nx',
-                id="block_form_followed_by_an_item",
             ),
-            pytest.param("1 + 1; $ true", '1 + 1; "true"', id="statement_semicolon"),
-            pytest.param(
+            (
+                "1 + 1; $ true",
+                '1 + 1; "true"',
+            ),
+            (
                 "def f() = return $ x",
                 'def f() = return "x"',
-                id="return_body",
             ),
-        ),
-    )
-    def test_matches_the_equivalent_quoted_template(
-        self, verbatim_source: str, quoted_source: str
-    ) -> None:
-        verbatim_program = parse_program(verbatim_source)
-        quoted_program = parse_program(quoted_source)
-        assert items(verbatim_program)[-1] == items(quoted_program)[-1]
+        ]:
+            verbatim_program = parse_program(verbatim_source)
+            quoted_program = parse_program(quoted_source)
+            assert items(verbatim_program)[-1] == items(quoted_program)[-1], (
+                verbatim_source,
+                quoted_source,
+            )
 
     @pytest.mark.parametrize(
         "source",
@@ -5470,40 +5418,33 @@ class TestVerbatimTextLiteral:
         assert isinstance(body, StringLit)
         assert body.value == "a | else => $ b"
 
-    @pytest.mark.parametrize(
-        ("verbatim_source", "call_source"),
-        (
-            pytest.param(
+    def test_dotted_member_matches_the_equivalent_call(self) -> None:
+        for verbatim_source, call_source in [
+            (
                 "agents[0].ask $ Continue %{subject}",
                 'agents[0].ask("Continue %{subject}")',
-                id="indexed_receiver",
             ),
-            pytest.param(
+            (
                 "make_agent().ask $ Continue %{subject}",
                 'make_agent().ask("Continue %{subject}")',
-                id="call_receiver",
             ),
-            pytest.param(
+            (
                 "fleet.current[0].ask $ Continue %{subject}",
                 'fleet.current[0].ask("Continue %{subject}")',
-                id="chained_dotted_index_receiver",
             ),
-            pytest.param(
+            (
                 "ag.ask::[Review] $ Review %{subject} carefully",
                 'ag.ask::[Review]("Review %{subject} carefully")',
-                id="dotted_typed",
             ),
-            pytest.param(
+            (
                 "ag.ask::[Review] $\n  Review %{subject} carefully",
                 'ag.ask::[Review]("""Review %{subject} carefully""")',
-                id="dotted_typed_block_form",
             ),
-        ),
-    )
-    def test_dotted_member_matches_the_equivalent_call(
-        self, verbatim_source: str, call_source: str
-    ) -> None:
-        assert first(parse(verbatim_source)) == first(parse(call_source))
+        ]:
+            assert first(parse(verbatim_source)) == first(parse(call_source)), (
+                verbatim_source,
+                call_source,
+            )
 
     @pytest.mark.parametrize(
         "source",
@@ -5690,63 +5631,67 @@ class TestDollarSuffixedNamesAreOrdinaryNames:
     exactly as written, the same as any other identifier ending in `$`.
     """
 
-    @pytest.mark.parametrize(
-        ("source", "check"),
-        (
-            pytest.param("let exec$ = 1", _check_dollar_let_binding, id="let_binding"),
-            pytest.param(
-                "record R(exec$: int)", _check_dollar_record_paren_field, id="record_paren_field"
+    def test_parses_with_dollar_suffixed_name(self) -> None:
+        for source, check in [
+            (
+                "let exec$ = 1",
+                _check_dollar_let_binding,
             ),
-            pytest.param(
+            (
+                "record R(exec$: int)",
+                _check_dollar_record_paren_field,
+            ),
+            (
                 "record R\n  exec$: int",
                 _check_dollar_record_block_field,
-                id="record_block_field",
             ),
-            pytest.param(
+            (
                 "def f(exec$: int) -> int = exec$",
                 _check_dollar_func_param_and_body,
-                id="func_param_and_body",
             ),
-            pytest.param("enum E\n  | ask$", _check_dollar_enum_variant, id="enum_variant"),
-            pytest.param("type exec$ = int", _check_dollar_type_alias, id="type_alias"),
-            pytest.param(
+            (
+                "enum E\n  | ask$",
+                _check_dollar_enum_variant,
+            ),
+            (
+                "type exec$ = int",
+                _check_dollar_type_alias,
+            ),
+            (
                 "for exec$ in [] do 1 done",
                 _check_dollar_for_loop_variable,
-                id="for_loop_variable",
             ),
-            pytest.param(
+            (
                 "case r of | _ as ask$ => ask$",
                 _check_dollar_case_as_binder,
-                id="case_as_binder",
             ),
-            pytest.param("target.exec$", _check_dollar_field_access, id="field_access"),
-            pytest.param("m::ask$", _check_dollar_qualified_reference, id="qualified_reference"),
-        ),
-    )
-    def test_parses_with_dollar_suffixed_name(
-        self, source: str, check: Callable[[Program], None]
-    ) -> None:
-        check(parse(source))
+            (
+                "target.exec$",
+                _check_dollar_field_access,
+            ),
+            (
+                "m::ask$",
+                _check_dollar_qualified_reference,
+            ),
+        ]:
+            check(parse(source))
 
 
 class TestEmptyModule:
     """A module with no items is a legal, empty module."""
 
-    @pytest.mark.parametrize(
-        "source",
-        [
+    def test_source_without_items_parses_to_an_empty_program(self) -> None:
+        for source in [
             "",
             "\n",
             "\n\n\n",
             "# only a comment\n",
             "\n# a comment after a blank line\n\n",
             "   \n\t\n",
-        ],
-    )
-    def test_source_without_items_parses_to_an_empty_program(self, source: str) -> None:
-        program = parse_program(source)
+        ]:
+            program = parse_program(source)
 
-        assert program.body.items == ()
+            assert program.body.items == (), source
 
     def test_empty_program_body_has_a_span(self) -> None:
         program = parse_program("")
@@ -5881,10 +5826,15 @@ class TestInstanceDeclarations:
         assert len(instance.constraints) == 1
         assert isinstance(instance.head, AppliedT)
 
-    @pytest.mark.parametrize("name", ["pair", "int", "array", "dict"])
-    def test_named_instance_with_parameters_and_no_context(self, name: str) -> None:
-        instance = self.instance(f"instance {name}[A, B]: Show[Pair[A, B]]")
-        assert (instance.name, instance.type_params) == (name, ("A", "B"))
+    def test_named_instance_with_parameters_and_no_context(self) -> None:
+        for name in [
+            "pair",
+            "int",
+            "array",
+            "dict",
+        ]:
+            instance = self.instance(f"instance {name}[A, B]: Show[Pair[A, B]]")
+            assert (instance.name, instance.type_params) == (name, ("A", "B")), name
 
     def test_members_are_defs_with_optional_annotations(self) -> None:
         instance = self.instance(

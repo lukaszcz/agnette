@@ -23,19 +23,18 @@ from pathlib import Path
 
 import pytest
 from click.testing import CliRunner, Result
-from typer.main import get_command
 
-import agnette.agm.cli as cli
 import agnette.agm.commands.check as check_command
 from agnette.agm.cli_support.args import CheckArgs
 from agnette.core.path import display_path
 from agnette.packages.store import global_store
 from tests._agl_helpers import count_typechecks
+from tests._cli_command import agm_command
 
 # Building the Typer app's Click command tree costs more than the assertions in
 # the parser-contract tests below; it is derived from module-level definitions
 # only, so it is built once here instead of on every invocation.
-_AGM_COMMAND = get_command(cli.app)
+_AGM_COMMAND = agm_command()
 
 
 @pytest.fixture()

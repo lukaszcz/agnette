@@ -15,15 +15,21 @@ own, since every child inherits the zygote's. :envvar:`AGM_TEST_NO_ZYGOTE`
 turns the whole mechanism off and returns every invocation to a plain
 ``subprocess.run``, which is how the suite is run to settle either question.
 
+:func:`serving` also writes an ``agm`` executable for whatever runs one by itself -- a shell,
+or AgM -- which hands each invocation to the zygote, signals included.
+
 The zygote never runs a command itself, so a child inherits only its imports,
 immutable compiler caches, hash seed and interpreter-start environment.
 """
 
 from __future__ import annotations
 
+import contextlib
 import importlib
 import locale
 import os
+import shlex
+import signal
 import subprocess
 import sys
 import tempfile
@@ -34,7 +40,7 @@ from tests import _command_coverage, _zygote
 from tests._timeouts import DEADLOCK_TIMEOUT
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Iterator, Sequence
 
 # An invocation as it crosses the socket: argv, environment, working directory.
 type Invocation = tuple[list[str], dict[str, str], str]
@@ -42,8 +48,13 @@ type Invocation = tuple[list[str], dict[str, str], str]
 # Set to "1" to run every e2e invocation as its own cold process.
 DISABLE_ENV = _zygote.DISABLE_ENV
 
+# Names the function, as ``module:name``, that an invocation calls in place of the CLI.
+ENTRY_ENV = "AGM_TEST_ENTRY"
+
 # How long a client waits for a newly spawned zygote to start listening.
 _STARTUP_TIMEOUT = DEADLOCK_TIMEOUT
+
+_REPO_ROOT = Path(__file__).resolve().parents[1]
 
 # Standard descriptors, in the order the client hands them over.
 _STREAM_COUNT = 3
@@ -88,20 +99,30 @@ def _preload() -> None:
     for name in _PRELOADED:
         importlib.import_module(name)
     _zygote.preload_stdlib()
+    _share_command_tree()
 
 
-def _run_command(request: Invocation, dispatch_fd: int | None = None) -> int:
-    """Become the invocation described by *request* and run the CLI.
+def _share_command_tree() -> None:
+    """Have every child use one whole command tree, which Typer builds slower than a run ends."""
+    import typer.main
 
-    Returns what the staged entry point would hand to ``sys.exit``.
-    """
-    argv, env, cwd = request
-    _zygote.adopt(env, cwd)
-    sys.argv = list(argv)
+    from agnette.agm.cli import app
+    from tests._cli_command import agm_command
+
+    command, build = agm_command(), typer.main.get_command
+    setattr(typer.main, "get_command", lambda of: command if of is app else build(of))
+
+
+def run_cli(dispatch_fd: int | None = None) -> int:
+    """Run the CLI on ``sys.argv``; return what the entry point hands to ``sys.exit``."""
     _command_coverage.install_dispatch_observer(dispatch_fd)
-    from agnette.agm.cli import main
+    if "_AGM_COMPLETE" in os.environ:
+        from agnette.agl import completion
 
-    return _zygote.exit_status(main())
+        # Completions must not depend on the machine's speed.
+        setattr(completion, "TIME_LIMIT", DEADLOCK_TIMEOUT)
+    module, _, name = os.environ.get(ENTRY_ENV, "agnette.agm.cli:main").partition(":")
+    return _zygote.exit_status(getattr(importlib.import_module(module), name)())
 
 
 def _child(request: Invocation, fds: list[int]) -> NoReturn:
@@ -109,14 +130,17 @@ def _child(request: Invocation, fds: list[int]) -> NoReturn:
 
     def body() -> int:
         os.setsid()
+        # A launcher of the suite may have set SIGINT to ignored.
+        signal.signal(signal.SIGINT, signal.default_int_handler)
         streams = fds[:_STREAM_COUNT]
         for target, fd in enumerate(streams):
             os.dup2(fd, target)
         for fd in streams:
             if fd >= _STREAM_COUNT:
                 os.close(fd)
-        dispatch_fd = fds[_STREAM_COUNT] if len(fds) > _STREAM_COUNT else None
-        return _run_command(request, dispatch_fd)
+        sys.argv, env, cwd = request
+        _zygote.adopt(env, cwd)
+        return run_cli(fds[_STREAM_COUNT] if len(fds) > _STREAM_COUNT else None)
 
     _zygote.run_child(body)
 
@@ -181,22 +205,76 @@ _agm_zygote.main(name)
 """
 
 
-def start(source_root: Path, log: Path) -> Zygote:
-    """Spawn a zygote and wait until it accepts connections.
+# An ``agm`` that has the zygote at *address* run its invocation, and ends as that did.
+_CLIENT = """\
+import os, pickle, signal, socket, sys
+def receive():
+    return pickle.loads(replies.read(int.from_bytes(replies.read(4), "big")))
+request = pickle.dumps((sys.argv, dict(os.environ), os.getcwd()))
+with socket.socket(socket.AF_UNIX) as zygote:
+    zygote.connect({address!r})
+    socket.send_fds(zygote, [len(request).to_bytes(4, "big") + request], [0, 1, 2])
+    with zygote.makefile("rb") as replies:
+        pid = receive()
+        for number in (signal.SIGINT, signal.SIGTERM):
+            signal.signal(number, lambda number, frame: os.kill(pid, number))
+        code = os.waitstatus_to_exitcode(receive()[0])
+os._exit(code if code >= 0 else 128 - code)
+"""
 
-    *source_root* is prepended to the child's import path, which is what makes the
-    zygote serve this checkout -- the same selection the staged ``agm`` entry point
-    makes for itself. The zygote's stderr goes to the file *log*.
+# An ``agm`` that starts an interpreter of its own.
+_COLD = """\
+import sys
+sys.path[:0] = [{source!r}, {repo!r}]
+from tests._agm_zygote import run_cli
+sys.path.remove({repo!r})
+sys.exit(run_cli())
+"""
+
+
+def _write_executable(path: Path, flags: str, body: str) -> None:
+    """Write *body* as the executable *path*, run by this interpreter wherever that is."""
+    header = f"#!/bin/sh\n'''exec' {shlex.quote(sys.executable)} {flags} \"$0\" \"$@\"\n' '''\n"
+    path.write_text(header + body, encoding="utf-8")
+    path.chmod(0o755)
+
+
+def write_cold(path: Path) -> None:
+    """Write an ``agm`` executable *path* that runs this checkout in a cold interpreter.
+
+    Python's isolated mode excludes ambient ``PYTHONPATH`` and user packages; the explicit
+    source path selects the checkout, while dependencies come from the test environment.
     """
-    repo_root = Path(__file__).resolve().parents[1]
-    return _zygote.start(
+    _write_executable(
+        path, "-I", _COLD.format(source=str(_REPO_ROOT / "src"), repo=str(_REPO_ROOT))
+    )
+
+
+@contextlib.contextmanager
+def serving(agm: Path, log: Path) -> Iterator[Zygote | None]:
+    """Write the executable *agm* and run a zygote for it in the block, which is yielded.
+
+    Under :data:`DISABLE_ENV` there is none, and *agm* is a cold one. The zygote serves this
+    checkout -- the same selection :func:`write_cold` makes. Its stderr goes to the file *log*.
+    """
+    if os.environ.get(DISABLE_ENV):
+        write_cold(agm)
+        yield None
+        return
+    name = _zygote.unique_name("agm-zygote")
+    zygote = _zygote.start(
         Zygote,
-        [sys.executable, "-I", "-c", _BOOTSTRAP, str(repo_root), str(source_root)],
-        name=_zygote.unique_name("agm-zygote"),
+        [sys.executable, "-I", "-c", _BOOTSTRAP, str(_REPO_ROOT), str(_REPO_ROOT / "src")],
+        name=name,
         env=os.environ,
         log=log,
         startup_timeout=_STARTUP_TIMEOUT,
     )
+    try:
+        _write_executable(agm, "-IS", _CLIENT.format(address=f"\0{name}"))
+        yield zygote
+    finally:
+        zygote.close()
 
 
 def main(name: str) -> None:

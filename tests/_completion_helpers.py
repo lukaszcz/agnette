@@ -235,10 +235,10 @@ def lay_out(
     return {"HOME": str(home), **environment}
 
 
-def values_here(args: list[str], incomplete: str) -> list[str]:
-    """Complete as :func:`answers` does, from the working directory and environment as set."""
+def values_here(*queries: tuple[list[str], str]) -> list[list[str]]:
+    """Complete each of *queries* from the working directory and environment as set."""
     arguments = {
-        "queries": [(args, incomplete)],
+        "queries": list(queries),
         "limit": AMPLE_LIMIT,
         "environment": dict(os.environ),
         "handshake": None,
@@ -247,7 +247,7 @@ def values_here(args: list[str], incomplete: str) -> list[str]:
     }
     result = run_callable(_complete_in_process, Path.cwd(), arguments).value
     assert (result["output"], result["status"]) == ("", None)
-    return cast("list[str]", result["values"][0])
+    return cast("list[list[str]]", result["values"])
 
 
 def complete_branch(tmp_path: Path, source: str, incomplete: str = "", **options: Any) -> list[str]:

@@ -20,15 +20,14 @@ from unittest.mock import patch
 
 import pytest
 from click.testing import CliRunner
-from typer.main import get_command
 
-import agnette.agm.cli as cli
 import agnette.agm.commands.exec as exec_command
 import agnette.agm.commands.repl as repl_command
 from agnette.agl.semantics.values import BoolValue
 from agnette.agm.cli_support.engine_seeds import trace_decision
 from agnette.agm.cli_support.exec_args import ExecArgs
 from agnette.core.log import LiveTracePathResolver, TraceDecision
+from tests._cli_command import agm_command
 from tests._engine_flags import engine_flag_tokens
 from tests._engine_settings import programless_seeds, resolve_programless
 
@@ -38,7 +37,7 @@ from tests._engine_settings import programless_seeds, resolve_programless
 
 
 def invoke(runner: CliRunner, argv: list[str]) -> object:
-    return runner.invoke(get_command(cli.app), argv, prog_name="agm", catch_exceptions=False)
+    return runner.invoke(agm_command(), argv, prog_name="agm", catch_exceptions=False)
 
 
 def _assert_trace(path: Path) -> None:

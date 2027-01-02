@@ -12,14 +12,13 @@ from pathlib import Path
 
 import pytest
 from click.testing import CliRunner, Result
-from typer.main import get_command
 
-import agnette.agm.cli as cli
 from agnette.packages.activation import load_activation_index
 from agnette.packages.archive import write_archive
 from agnette.packages.layout import MODULE_TREE_DIRNAME
 from agnette.packages.record import verify_record
 from agnette.packages.store import global_store
+from tests._cli_command import agm_command
 from tests._package_helpers import install_directory
 
 
@@ -30,7 +29,7 @@ def isolate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def _invoke(argv: list[str]) -> Result:
-    return CliRunner().invoke(get_command(cli.app), argv, prog_name="agm", catch_exceptions=False)
+    return CliRunner().invoke(agm_command(), argv, prog_name="agm", catch_exceptions=False)
 
 
 def _source(tmp_path: Path, name: str) -> Path:

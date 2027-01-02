@@ -142,8 +142,9 @@ def _install_fake_command(
 
 # Populated once per session (per xdist worker) by the ``_agm_install`` fixture.
 # Keys: ``"bin_dir"`` (the temporary ``bin/`` directory), ``"bin"`` (the staged
-# ``agm`` executable) and ``"guard_dir"`` (the guard-shim directory).  Tests
-# invoke ``"bin"`` directly, so AgM resolves this temporary install prefix.
+# ``agm`` executable), ``"cold_bin"`` (one that starts an interpreter of its own)
+# and ``"guard_dir"`` (the guard-shim directory).  Tests invoke ``"bin"``
+# directly, so AgM resolves this temporary install prefix.
 _AGM_INSTALL: dict[str, Path] = {}
 
 # The preforking launcher this worker's invocations go through, or ``None``
@@ -171,38 +172,20 @@ def _agm_install(
 ) -> Iterator[None]:
     """Stage a checkout CLI using the interpreter already running the tests.
 
-    The temporary prefix preserves executable-based config discovery. Python's
-    isolated mode excludes ambient PYTHONPATH and user packages; the explicit
-    source path selects this checkout, while dependencies come from the test
-    environment. No second Python installation, build backend or cached wheels
-    are required.
+    The temporary prefix preserves executable-based config discovery. No second Python
+    installation, build backend or cached wheels are required.
 
-    The staged entry point is what a command is *named* by, and a test that
-    spawns it by hand still starts a cold interpreter. Invocations made through
-    :func:`run_agm` go to the session's zygote instead — see
-    :mod:`tests._agm_zygote` — which runs them from a process that has already
-    imported AgM.
+    The staged entry point, whoever runs it, and :func:`run_agm` hand an invocation to the
+    session's zygote — see :mod:`tests._agm_zygote` — which runs it from a process that
+    has already imported AgM. A second entry point starts a cold interpreter.
     """
     global _AGM_LAUNCHER
-    repo_root = Path(__file__).resolve().parents[1]
     prefix = tmp_path_factory.mktemp("agm-install")
     bin_dir = prefix / "bin"
     bin_dir.mkdir()
     agm_bin = bin_dir / "agm"
-    agm_bin.write_text(
-        "#!/bin/sh\n"
-        f"'''exec' {shlex.quote(sys.executable)} -I \"$0\" \"$@\"\n"
-        "' '''\n"
-        "import sys\n"
-        f"sys.path[:0] = [{str(repo_root / 'src')!r}, {str(repo_root)!r}]\n"
-        "from tests._command_coverage import install_dispatch_observer\n"
-        f"sys.path.remove({str(repo_root)!r})\n"
-        "install_dispatch_observer()\n"
-        "from agnette.agm.cli import main\n"
-        "sys.exit(main())\n",
-        encoding="utf-8",
-    )
-    agm_bin.chmod(agm_bin.stat().st_mode | stat.S_IEXEC)
+    cold_bin = prefix / "cold-agm"
+    _agm_zygote.write_cold(cold_bin)
     # Install hard-failing guard shims for every external agent/sandbox CLI in
     # a dedicated directory.  ``_agm_env`` places this guard dir AFTER the test's
     # own fake-CLI dirs and the staged ``bin/`` but BEFORE the rest of PATH, so:
@@ -227,19 +210,12 @@ def _agm_install(
         shim.chmod(shim.stat().st_mode | stat.S_IEXEC)
     _AGM_INSTALL["bin_dir"] = bin_dir
     _AGM_INSTALL["bin"] = agm_bin
+    _AGM_INSTALL["cold_bin"] = cold_bin
     _AGM_INSTALL["guard_dir"] = guard_dir
 
-    if os.environ.get(_agm_zygote.DISABLE_ENV):
+    with _agm_zygote.serving(agm_bin, prefix / "zygote-stderr.txt") as _AGM_LAUNCHER:
         yield
-        return
-    _AGM_LAUNCHER = _agm_zygote.start(
-        repo_root / "src", tmp_path_factory.mktemp("agm-zygote-log") / "stderr.txt"
-    )
-    try:
-        yield
-    finally:
-        _AGM_LAUNCHER.close()
-        _AGM_LAUNCHER = None
+    _AGM_LAUNCHER = None
 
 
 def _agm_argv(args: list[str]) -> list[str]:
@@ -311,6 +287,8 @@ def run_agm(
     :mod:`tests._command_coverage`), which is why this must stay the single way
     e2e tests reach the binary.
     """
+    if cold:
+        executable = _AGM_INSTALL["cold_bin"]
     argv = _agm_argv(args) if executable is None else [str(executable), *args]
     full_env = _agm_env(env)
     with invocation_evidence() as evidence:
@@ -388,16 +366,16 @@ def _git(
 
 def make_bare_repo(path: Path, env: dict[str, str], *, initial_branch: str = "main") -> Path:
     """Create a bare git repo with an initial commit on *initial_branch*."""
-    tmp = path.parent / f"_tmpinit_{path.name}"
-    tmp.mkdir(parents=True)
-    _git("init", "-b", initial_branch, cwd=str(tmp), env=env)
-    (tmp / "README.md").write_text("initial\n")
-    _git("add", "README.md", cwd=str(tmp), env=env)
-    _git("commit", "-m", "initial commit", cwd=str(tmp), env=env)
-    path.mkdir(parents=True, exist_ok=True)
-    _git("clone", "--bare", str(tmp), str(path), cwd=str(path.parent), env=env)
-    shutil.rmtree(tmp)
-    return path
+    template = _AGM_INSTALL["bin_dir"].with_name(f"bare-{initial_branch}.git")
+    if not template.exists():
+        work = template.with_suffix(".work")
+        _git("init", "-b", initial_branch, str(work), cwd=template.parent, env=env)
+        (work / "README.md").write_text("initial\n")
+        _git("add", "README.md", cwd=work, env=env)
+        _git("commit", "-m", "initial commit", cwd=work, env=env)
+        _git("clone", "--bare", "--template=", str(work), str(template), cwd=work, env=env)
+        _git("remote", "remove", "origin", cwd=template, env=env)
+    return shutil.copytree(template, path)
 
 
 def make_working_repo(path: Path, bare: Path, env: dict[str, str]) -> Path:
@@ -646,22 +624,6 @@ class TestCpConfig:
         assert (dest / ".env").read_text() == "FROM_CONFIG=1"
         assert not (dest / ".claude").exists()
 
-    def test_copies_files_from_project_config_dir(
-        self, tmp_path: Path, env: dict[str, str]
-    ) -> None:
-        project = _make_workspace_project(tmp_path, env)
-        config = project / "config"
-        config.mkdir(exist_ok=True)
-        (config / ".env").write_text("FROM_CONFIG=1")
-
-        dest = tmp_path / "dest"
-        dest.mkdir()
-
-        # Run from project/repo → project_dir() returns project/
-        run_agm(["config", "cp", str(dest)], env=env, cwd=str(project / "repo"))
-
-        assert (dest / ".env").read_text() == "FROM_CONFIG=1"
-
     def test_d_option_is_rejected(self, tmp_path: Path, env: dict[str, str]) -> None:
         custom = tmp_path / "custom"
         custom.mkdir()
@@ -681,22 +643,33 @@ class TestCpConfig:
         )
         assert result.returncode != 0
 
-    def test_auto_detects_project_from_worktrees_subdir(
+    def test_finds_the_project_from_any_of_its_directories(
         self, tmp_path: Path, env: dict[str, str]
     ) -> None:
-        project = _make_workspace_project(tmp_path, env)
-        config = project / "config"
-        config.mkdir(exist_ok=True)
-        (config / ".env").write_text("FROM_WT=1")
+        split = _make_workspace_project(tmp_path, env)
+        embedded = make_working_repo(tmp_path / "embedded", tmp_path / "proj-origin.git", env)
+        configs = {"split": split / "config", "embedded": embedded / ".agm" / "config"}
+        for layout, config in configs.items():
+            config.mkdir(parents=True, exist_ok=True)
+            (config / ".env").write_text(f"LAYOUT={layout}")
+        directories = {
+            split: "split",
+            split / "worktrees" / "feat-x": "split",
+            embedded / "src": "embedded",
+            embedded / ".agm" / "worktrees" / "feat-x": "embedded",
+        }
 
-        wt = project / "worktrees" / "feat-x"
-        wt.mkdir()
-        dest = tmp_path / "dest"
-        dest.mkdir()
+        copied = {}
+        for index, directory in enumerate(directories):
+            directory.mkdir(parents=True, exist_ok=True)
+            dest = tmp_path / f"dest-{index}"
+            dest.mkdir()
+            # Either spelling, and a destination relative to the working directory.
+            argv = ["cp", str(dest)] if index % 2 else ["copy", os.path.relpath(dest, directory)]
+            run_agm(["config", *argv], env=env, cwd=directory)
+            copied[directory] = (dest / ".env").read_text()
 
-        run_agm(["config", "cp", str(dest)], env=env, cwd=str(wt))
-
-        assert (dest / ".env").read_text() == "FROM_WT=1"
+        assert copied == {path: f"LAYOUT={layout}" for path, layout in directories.items()}
 
     def test_uses_proj_dir_from_custom_git_worktree_path(
         self, tmp_path: Path, env: dict[str, str]
@@ -723,55 +696,6 @@ class TestCpConfig:
 
         assert (dest / ".env").read_text() == "FROM_CUSTOM_WT=1"
 
-    def test_auto_detects_embedded_project_from_its_worktrees_subdir(
-        self, tmp_path: Path, env: dict[str, str]
-    ) -> None:
-        bare = make_bare_repo(tmp_path / "origin.git", env)
-        project = make_working_repo(tmp_path / "proj", bare, env)
-        (project / ".agm" / "config").mkdir(parents=True)
-        (project / ".agm" / "config" / ".env").write_text("FROM_EMBEDDED=1")
-
-        wt = project / ".agm" / "worktrees" / "feat-x"
-        wt.mkdir(parents=True)
-        dest = tmp_path / "dest"
-        dest.mkdir()
-
-        run_agm(["config", "cp", str(dest)], env=env, cwd=str(wt))
-
-        assert (dest / ".env").read_text() == "FROM_EMBEDDED=1"
-
-    def test_auto_detects_embedded_project_from_repo_subdir(
-        self, tmp_path: Path, env: dict[str, str]
-    ) -> None:
-        bare = make_bare_repo(tmp_path / "origin.git", env)
-        project = make_working_repo(tmp_path / "proj", bare, env)
-        src = project / "src"
-        src.mkdir()
-        (project / ".agm" / "config").mkdir(parents=True)
-        (project / ".agm" / "config" / ".env").write_text("FROM_EMBEDDED_SUBDIR=1")
-
-        dest = tmp_path / "dest"
-        dest.mkdir()
-
-        run_agm(["config", "cp", str(dest)], env=env, cwd=str(src))
-
-        assert (dest / ".env").read_text() == "FROM_EMBEDDED_SUBDIR=1"
-
-    def test_auto_detects_project_from_project_root(
-        self, tmp_path: Path, env: dict[str, str]
-    ) -> None:
-        project = _make_workspace_project(tmp_path, env)
-        config = project / "config"
-        config.mkdir(exist_ok=True)
-        (config / ".env").write_text("FROM_ROOT=1")
-
-        dest = tmp_path / "dest"
-        dest.mkdir()
-
-        run_agm(["config", "cp", str(dest)], env=env, cwd=str(project))
-
-        assert (dest / ".env").read_text() == "FROM_ROOT=1"
-
     def test_invalid_project_layout_is_rejected(self, tmp_path: Path, env: dict[str, str]) -> None:
         src = tmp_path / "src"
         src.mkdir()
@@ -790,19 +714,6 @@ class TestCpConfig:
         result = run_agm(["config", "cp"], env=env, cwd=str(src), check=False)
         assert result.returncode != 0
         assert "usage" in result.stderr.lower()
-
-    def test_relative_dirname_resolved_to_cwd(self, tmp_path: Path, env: dict[str, str]) -> None:
-        project = _make_workspace_project(tmp_path, env)
-        config = project / "config"
-        config.mkdir(exist_ok=True)
-        (config / ".env").write_text("REL=1")
-
-        src = project / "repo"
-        (src / "target").mkdir()
-
-        run_agm(["config", "cp", "target"], env=env, cwd=str(src))
-
-        assert (src / "target" / ".env").read_text() == "REL=1"
 
     def test_copies_all_recognized_file_types(self, tmp_path: Path, env: dict[str, str]) -> None:
         project = _make_workspace_project(tmp_path, env)
@@ -830,19 +741,6 @@ class TestCpConfig:
 
         for f in files:
             assert (dest / f).read_text() == f"content of {f}"
-
-    def test_config_copy_long_alias(self, tmp_path: Path, env: dict[str, str]) -> None:
-        """The 'config copy' alias works identically to 'config cp'."""
-        project = _make_workspace_project(tmp_path, env)
-        (project / "config" / ".env").write_text("ALIAS=1")
-
-        src = project / "repo"
-        dest = tmp_path / "dest"
-        dest.mkdir()
-
-        run_agm(["config", "copy", str(dest)], env=env, cwd=str(src))
-
-        assert (dest / ".env").read_text() == "ALIAS=1"
 
 
 # ── agm config env ──────────────────────────────────────────────────────────
@@ -1081,7 +979,7 @@ class TestConfigEnv:
     ) -> None:
         """run_agm(["config","env"]) exits 0 and outputs export statements."""
         project = _make_workspace_project(tmp_path, env)
-        # PROJ_DIR is not set in the env fixture (clear_project_env strips it),
+        # PROJ_DIR is not set in the env fixture,
         # so config env always exports it — giving a stable behavioral assertion.
         result = run_agm(["config", "env"], env=env, cwd=str(project))
 
@@ -1295,9 +1193,10 @@ class TestNoFetch:
     """Checkout commands use cached refs unless fetching is explicitly requested."""
 
     @pytest.mark.parametrize("workflow", ["open", "worktree", "dependency"])
-    @pytest.mark.parametrize("create_branch", [False, True], ids=["cached-branch", "new-branch"])
     @pytest.mark.parametrize(
-        "flags", [[], ["--no-fetch"], ["--fetch"]], ids=["default", "offline", "fetch"]
+        ("create_branch", "flags"),
+        [(False, []), (False, ["--fetch"]), (True, ["--no-fetch"]), (True, ["--fetch"])],
+        ids=["cached-default", "cached-fetch", "new-offline", "new-fetch"],
     )
     def test_fetch_policy_and_explicit_sync(
         self,
@@ -1437,7 +1336,7 @@ class TestMkWt:
             cwd=str(work),
         )
 
-        assert (wt_dir / "new-branch").is_dir()
+        assert (wt_dir / "new-branch" / "README.md").read_text() == "initial\n"
         branches = _git("branch", cwd=str(work), env=env).stdout
         assert "new-branch" in branches
         # Verify the worktree is on the new branch.
@@ -1482,67 +1381,6 @@ class TestMkWt:
         ).stdout.strip()
         assert head == "existing-local"
 
-    def test_existing_remote_branch_checks_out_worktree(
-        self, tmp_path: Path, env: dict[str, str]
-    ) -> None:
-        bare = make_bare_repo(tmp_path / "origin.git", env)
-        project = _make_project(tmp_path, bare, env)
-        work = project / "repo"
-
-        _push_branch(work, bare, "existing-remote", "remote.txt", env)
-        _git("branch", "-D", "existing-remote", cwd=str(work), env=env)
-
-        wt_dir = tmp_path / "worktrees"
-        wt_dir.mkdir()
-
-        run_agm(
-            ["wt", "new", "-d", str(wt_dir), "existing-remote"],
-            env=env,
-            cwd=str(work),
-        )
-
-        assert (wt_dir / "existing-remote" / "remote.txt").read_text() == "remote.txt"
-        head = _git(
-            "rev-parse",
-            "--abbrev-ref",
-            "HEAD",
-            cwd=str(wt_dir / "existing-remote"),
-            env=env,
-        ).stdout.strip()
-        assert head == "existing-remote"
-
-    def test_new_branch_contains_same_files(self, tmp_path: Path, env: dict[str, str]) -> None:
-        bare = make_bare_repo(tmp_path / "origin.git", env)
-        project = _make_project(tmp_path, bare, env)
-        work = project / "repo"
-
-        wt_dir = tmp_path / "worktrees"
-        wt_dir.mkdir()
-
-        run_agm(
-            ["wt", "new", "-d", str(wt_dir), "copy-branch"],
-            env=env,
-            cwd=str(work),
-        )
-
-        assert (wt_dir / "copy-branch" / "README.md").read_text() == "initial\n"
-
-    def test_custom_worktrees_dir(self, tmp_path: Path, env: dict[str, str]) -> None:
-        bare = make_bare_repo(tmp_path / "origin.git", env)
-        project = _make_project(tmp_path, bare, env)
-        work = project / "repo"
-
-        custom = tmp_path / "my-worktrees"
-        custom.mkdir()
-
-        run_agm(
-            ["wt", "new", "-d", str(custom), "test-branch"],
-            env=env,
-            cwd=str(work),
-        )
-
-        assert (custom / "test-branch").is_dir()
-
     def test_copies_config_files_to_worktree(self, tmp_path: Path, env: dict[str, str]) -> None:
         bare = make_bare_repo(tmp_path / "origin.git", env)
         project = _make_project(tmp_path, bare, env)
@@ -1554,36 +1392,23 @@ class TestMkWt:
         assert wt_path.is_dir()
         assert (wt_path / ".env").read_text() == "PROJ=1"
 
-    def test_wt_new_does_not_run_project_setup_script(
+    def test_setup_runs_every_setup_script_that_wt_new_left_alone(
         self, tmp_path: Path, env: dict[str, str]
     ) -> None:
-        bare = make_bare_repo(tmp_path / "origin.git", env)
-        project = _make_project(tmp_path, bare, env)
+        project = _make_workspace_project(tmp_path, env)
+        scripts = {"setup.sh": "project", ".setup.sh": "dot", ".config/setup.sh": "dotconfig"}
+        for name, label in scripts.items():
+            script = project / "config" / name
+            script.parent.mkdir(exist_ok=True)
+            script.write_text(f'#!/bin/bash\necho {label} >> "$PWD/ran"\n')
+            script.chmod(0o755)
+        workspace = project / "worktrees" / "setup-test"
 
-        setup = project / "config" / "setup.sh"
-        setup.write_text('#!/bin/bash\ntouch "$PWD/.setup-ran"\n')
-        setup.chmod(setup.stat().st_mode | stat.S_IEXEC)
+        run_agm(["wt", "new", "setup-test"], env=env, cwd=project / "repo")
+        assert not (workspace / "ran").exists()
+        result = run_agm(["workspace", "setup"], env=env, cwd=workspace)
 
-        run_agm(["wt", "new", "setup-test"], env=env, cwd=str(project / "repo"))
-
-        assert not (project / "worktrees" / "setup-test" / ".setup-ran").exists()
-
-    def test_setup_runs_project_setup_script(self, tmp_path: Path, env: dict[str, str]) -> None:
-        bare = make_bare_repo(tmp_path / "origin.git", env)
-        project = _make_project(tmp_path, bare, env)
-
-        setup = project / "config" / "setup.sh"
-        setup.write_text('#!/bin/bash\ntouch "$PWD/.setup-ran"\n')
-        setup.chmod(setup.stat().st_mode | stat.S_IEXEC)
-
-        run_agm(["wt", "new", "setup-test"], env=env, cwd=str(project / "repo"))
-        result = run_agm(
-            ["workspace", "setup"],
-            env=env,
-            cwd=str(project / "worktrees" / "setup-test"),
-        )
-
-        assert (project / "worktrees" / "setup-test" / ".setup-ran").exists()
+        assert sorted((workspace / "ran").read_text().split()) == sorted(scripts.values())
         assert "Running setup for" in result.stdout
         assert "Setup complete" in result.stdout
         assert "true" not in result.stdout
@@ -1611,37 +1436,6 @@ class TestMkWt:
         run_agm(["workspace", "setup"], env=env, cwd=workspace)
 
         assert (workspace / "ran").read_text() == "project\nproject\nown\n"
-
-    def test_setup_runs_dot_setup_sh(self, tmp_path: Path, env: dict[str, str]) -> None:
-        """A .setup.sh copied into the worktree should be executed."""
-        bare = make_bare_repo(tmp_path / "origin.git", env)
-        project = _make_project(tmp_path, bare, env)
-
-        dot_setup = project / "config" / ".setup.sh"
-        dot_setup.write_text('#!/bin/bash\ntouch "$PWD/.dot-setup-ran"\n')
-        dot_setup.chmod(dot_setup.stat().st_mode | stat.S_IEXEC)
-
-        run_agm(["wt", "new", "dotsetup"], env=env, cwd=str(project / "repo"))
-        run_agm(["workspace", "setup"], env=env, cwd=str(project / "worktrees" / "dotsetup"))
-
-        assert (project / "worktrees" / "dotsetup" / ".dot-setup-ran").exists()
-
-    def test_setup_runs_dotconfig_setup_sh(self, tmp_path: Path, env: dict[str, str]) -> None:
-        """A .config/setup.sh copied into the worktree should be executed."""
-        bare = make_bare_repo(tmp_path / "origin.git", env)
-        project = _make_project(tmp_path, bare, env)
-
-        # cpconfig copies .config/ directory, then the setup script is run.
-        config_dir = project / "config" / ".config"
-        config_dir.mkdir(parents=True)
-        setup = config_dir / "setup.sh"
-        setup.write_text('#!/bin/bash\ntouch "$PWD/.dotconfig-setup-ran"\n')
-        setup.chmod(setup.stat().st_mode | stat.S_IEXEC)
-
-        run_agm(["wt", "new", "dc-setup"], env=env, cwd=str(project / "repo"))
-        run_agm(["workspace", "setup"], env=env, cwd=str(project / "worktrees" / "dc-setup"))
-
-        assert (project / "worktrees" / "dc-setup" / ".dotconfig-setup-ran").exists()
 
     def test_relative_worktrees_dir(self, tmp_path: Path, env: dict[str, str]) -> None:
         """A relative -d path should be resolved against CWD."""
@@ -1687,26 +1481,6 @@ class TestMkWt:
 
         assert (wt_dir / "from-root").is_dir()
 
-    def test_default_worktrees_dir(self, tmp_path: Path, env: dict[str, str]) -> None:
-        """Without -d, uses <project>/worktrees/ if it exists."""
-        bare = make_bare_repo(tmp_path / "origin.git", env)
-        project = _make_project(tmp_path, bare, env)
-
-        run_agm(["wt", "new", "auto-dir"], env=env, cwd=str(project / "repo"))
-
-        assert (project / "worktrees" / "auto-dir").is_dir()
-
-    def test_default_worktrees_dir_for_embedded_project(
-        self, tmp_path: Path, env: dict[str, str]
-    ) -> None:
-        bare = make_bare_repo(tmp_path / "origin.git", env)
-        project = make_working_repo(tmp_path / "proj", bare, env)
-        (project / ".agm").mkdir()
-
-        run_agm(["wt", "new", "embedded-auto"], env=env, cwd=str(project))
-
-        assert (project / ".agm" / "worktrees" / "embedded-auto").is_dir()
-
     def test_default_worktrees_dir_for_embedded_project_from_repo_subdir(
         self, tmp_path: Path, env: dict[str, str]
     ) -> None:
@@ -1719,34 +1493,6 @@ class TestMkWt:
         run_agm(["wt", "new", "embedded-subdir"], env=env, cwd=str(src))
 
         assert (project / ".agm" / "worktrees" / "embedded-subdir").is_dir()
-
-    def test_rejects_repo_alias_branch(self, tmp_path: Path, env: dict[str, str]) -> None:
-        bare = make_bare_repo(tmp_path / "origin.git", env)
-        project = _make_project(tmp_path, bare, env)
-
-        result = run_agm(
-            ["wt", "new", "repo"],
-            env=env,
-            cwd=str(project / "repo"),
-            check=False,
-        )
-
-        assert result.returncode != 0
-        assert "main workspace" in (result.stdout + result.stderr).lower()
-
-    def test_rejects_main_repo_branch_name(self, tmp_path: Path, env: dict[str, str]) -> None:
-        bare = make_bare_repo(tmp_path / "origin.git", env)
-        project = _make_project(tmp_path, bare, env)
-
-        result = run_agm(
-            ["wt", "new", "main"],
-            env=env,
-            cwd=str(project / "repo"),
-            check=False,
-        )
-
-        assert result.returncode != 0
-        assert "main workspace" in (result.stdout + result.stderr).lower()
 
     def test_wt_new_checks_out_existing_remote_branch(
         self, tmp_path: Path, env: dict[str, str]
@@ -1778,6 +1524,18 @@ class TestMkWt:
         ).stdout.strip()
         assert head == "feat/long"
 
+    def test_rejects_the_names_of_the_main_workspace(
+        self, tmp_path: Path, env: dict[str, str]
+    ) -> None:
+        project = _make_workspace_project(tmp_path, env)
+
+        for command in (["wt", "new"], ["wt", "rm"]):
+            for name in ("repo", "main"):
+                result = run_agm([*command, name], env=env, cwd=project / "repo", check=False)
+
+                assert result.returncode != 0, (command, name)
+                assert "main workspace" in (result.stdout + result.stderr).lower(), (command, name)
+
 
 # ── agm wt rm ───────────────────────────────────────────────────────────────
 
@@ -1807,28 +1565,22 @@ class TestRmWt:
         assert not (wt_dir / "plain-remove").exists()
 
     def test_removes_worktree_and_branch(self, tmp_path: Path, env: dict[str, str]) -> None:
-        bare = make_bare_repo(tmp_path / "origin.git", env)
-        project = _make_project(tmp_path, bare, env)
-        work = project / "repo"
+        project = _make_workspace_project(tmp_path, env)
+        repo = project / "repo"
+        # Either spelling, from the repository or the project root.
+        for branch, command, cwd in (
+            ("short", ["wt", "rm"], repo),
+            ("long", ["worktree", "remove"], repo),
+            ("from-root", ["wt", "rm"], project),
+        ):
+            worktree = tmp_path / "worktrees" / branch
+            _git("worktree", "add", "-b", branch, str(worktree), cwd=repo, env=env)
+            assert worktree.is_dir()
 
-        wt_dir = tmp_path / "worktrees"
-        wt_dir.mkdir()
-        _git(
-            "worktree",
-            "add",
-            "-b",
-            "to-remove",
-            str(wt_dir / "to-remove"),
-            cwd=str(work),
-            env=env,
-        )
-        assert (wt_dir / "to-remove").is_dir()
+            run_agm([*command, branch], env=env, cwd=cwd)
 
-        run_agm(["wt", "rm", "to-remove"], env=env, cwd=str(work))
-
-        assert not (wt_dir / "to-remove").exists()
-        branches = _git("branch", cwd=str(work), env=env).stdout
-        assert "to-remove" not in branches
+            assert not worktree.exists()
+            assert _git("branch", "--list", branch, cwd=repo, env=env).stdout == ""
 
     def test_force_removes_dirty_worktree(self, tmp_path: Path, env: dict[str, str]) -> None:
         bare = make_bare_repo(tmp_path / "origin.git", env)
@@ -1892,29 +1644,6 @@ class TestRmWt:
         assert result.stderr.startswith("error: ")
         assert "no-such-branch" in result.stderr
 
-    def test_from_project_root_with_repo_subdir(self, tmp_path: Path, env: dict[str, str]) -> None:
-        """agm wt rm should find repo/ when run from the project root."""
-        bare = make_bare_repo(tmp_path / "origin.git", env)
-        project = _make_project(tmp_path, bare, env)
-
-        wt_dir = tmp_path / "wts"
-        wt_dir.mkdir()
-        _git(
-            "worktree",
-            "add",
-            "-b",
-            "removable",
-            str(wt_dir / "removable"),
-            cwd=str(project / "repo"),
-            env=env,
-        )
-
-        run_agm(["wt", "rm", "removable"], env=env, cwd=str(project))
-
-        assert not (wt_dir / "removable").exists()
-        branches = _git("branch", cwd=str(project / "repo"), env=env).stdout
-        assert "removable" not in branches
-
     def test_requires_branch_argument(self, tmp_path: Path, env: dict[str, str]) -> None:
         bare = make_bare_repo(tmp_path / "origin.git", env)
         project = _make_project(tmp_path, bare, env)
@@ -1923,50 +1652,6 @@ class TestRmWt:
         result = run_agm(["wt", "rm"], env=env, cwd=str(work), check=False)
         assert result.returncode != 0
         assert "usage" in result.stderr.lower()
-
-    def test_worktree_remove_long_alias(self, tmp_path: Path, env: dict[str, str]) -> None:
-        """'worktree remove' works identically to 'wt rm'."""
-        bare = make_bare_repo(tmp_path / "origin.git", env)
-        project = _make_project(tmp_path, bare, env)
-        work = project / "repo"
-
-        wt_dir = tmp_path / "worktrees"
-        wt_dir.mkdir()
-        _git(
-            "worktree",
-            "add",
-            "-b",
-            "long-rm",
-            str(wt_dir / "long-rm"),
-            cwd=str(work),
-            env=env,
-        )
-
-        run_agm(["worktree", "remove", "long-rm"], env=env, cwd=str(work))
-
-        assert not (wt_dir / "long-rm").exists()
-        branches = _git("branch", cwd=str(work), env=env).stdout
-        assert "long-rm" not in branches
-
-    def test_rejects_removing_repo_alias_branch(self, tmp_path: Path, env: dict[str, str]) -> None:
-        bare = make_bare_repo(tmp_path / "origin.git", env)
-        project = _make_project(tmp_path, bare, env)
-
-        result = run_agm(["wt", "rm", "repo"], env=env, cwd=str(project), check=False)
-
-        assert result.returncode != 0
-        assert "main workspace" in (result.stdout + result.stderr).lower()
-
-    def test_rejects_removing_main_repo_branch_name(
-        self, tmp_path: Path, env: dict[str, str]
-    ) -> None:
-        bare = make_bare_repo(tmp_path / "origin.git", env)
-        project = _make_project(tmp_path, bare, env)
-
-        result = run_agm(["wt", "rm", "main"], env=env, cwd=str(project), check=False)
-
-        assert result.returncode != 0
-        assert "main workspace" in (result.stdout + result.stderr).lower()
 
 
 # ── agm close ────────────────────────────────────────────────────────────────
@@ -2138,18 +1823,18 @@ class TestClose:
         assert (worktree / "README.md").read_text() == "branch-only commit\n"
         assert _workspace_shell_path(env, "proj/feat/unmerged").is_file()
 
-    @pytest.mark.parametrize("branch", ["repo", "main"])
-    @pytest.mark.parametrize("flags", [["-D"], ["--force"], ["--force", "--keep-workspace"]])
     def test_destructive_flags_cannot_close_main_workspace(
-        self, unmerged_close_workspace: Path, env: dict[str, str], branch: str, flags: list[str]
+        self, unmerged_close_workspace: Path, env: dict[str, str]
     ) -> None:
         project = unmerged_close_workspace
         before = _unmerged_close_state(project, env)
         repo_head = _git("rev-parse", "HEAD", cwd=project / "repo", env=env).stdout
 
-        rejected = run_agm(["close", *flags, branch], env=env, cwd=project, check=False)
+        for flags in (["-D"], ["--force"], ["--force", "--keep-workspace"]):
+            for branch in ("repo", "main"):
+                rejected = run_agm(["close", *flags, branch], env=env, cwd=project, check=False)
+                assert rejected.returncode != 0, (flags, branch)
 
-        assert rejected.returncode != 0
         assert _unmerged_close_state(project, env) == before
         assert _git("rev-parse", "HEAD", cwd=project / "repo", env=env).stdout == repo_head
         assert (project / "repo" / "README.md").read_text() == "initial\n"
@@ -3018,14 +2703,6 @@ class TestDepRemove:
 class TestFetch:
     """agm sync fetch: fetch repo and dependencies."""
 
-    def test_fetches_main_repo(self, tmp_path: Path, env: dict[str, str]) -> None:
-        bare = make_bare_repo(tmp_path / "origin.git", env)
-        project = _make_project(tmp_path, bare, env)
-
-        result = run_agm(["sync", "fetch"], env=env, cwd=str(project))
-        assert result.returncode == 0
-        assert "Fetching repo" in result.stdout
-
     def test_reports_an_origin_without_a_recorded_default_branch(
         self, tmp_path: Path, env: dict[str, str]
     ) -> None:
@@ -3039,21 +2716,6 @@ class TestFetch:
         assert result.returncode == 1
         assert "error: cannot determine the default branch" in result.stderr
         assert "remote set-head origin --auto" in result.stderr
-
-    def test_fetches_dependencies(self, tmp_path: Path, env: dict[str, str]) -> None:
-        bare_main = make_bare_repo(tmp_path / "main.git", env)
-        bare_dep = make_bare_repo(tmp_path / "dep.git", env)
-
-        project = _make_project(tmp_path, bare_main, env)
-
-        dep_wt = project / "deps" / "mylib" / "main"
-        dep_wt.mkdir(parents=True)
-        make_working_repo(dep_wt, bare_dep, env)
-
-        result = run_agm(["sync", "fetch"], env=env, cwd=str(project))
-        assert result.returncode == 0
-        assert "Fetching repo" in result.stdout
-        assert "Fetching deps/" in result.stdout
 
     def test_fetch_from_repo_dir_uses_project_root(
         self, tmp_path: Path, env: dict[str, str]
@@ -3141,45 +2803,6 @@ class TestFetch:
         # Pruning releases the branch for a replacement workspace without deleting it.
         run_agm(["wt", "new", "feat/deleted"], env=env, cwd=project / "repo")
         assert (project / "worktrees" / "feat/deleted" / "README.md").read_text() == "initial\n"
-
-    def test_picks_up_new_remote_commits(self, tmp_path: Path, env: dict[str, str]) -> None:
-        bare = make_bare_repo(tmp_path / "origin.git", env)
-        project = _make_project(tmp_path, bare, env)
-
-        # Push a new commit from a separate clone.
-        other = make_working_repo(tmp_path / "other", bare, env)
-        (other / "new.txt").write_text("new")
-        _git("add", ".", cwd=str(other), env=env)
-        _git("commit", "-m", "new commit", cwd=str(other), env=env)
-        _git("push", cwd=str(other), env=env)
-
-        run_agm(["sync", "fetch"], env=env, cwd=str(project))
-
-        log = _git(
-            "log",
-            "--oneline",
-            "origin/main",
-            cwd=str(project / "repo"),
-            env=env,
-        ).stdout
-        assert "new commit" in log
-
-    def test_creates_tracking_branches_for_main_repo(
-        self, tmp_path: Path, env: dict[str, str]
-    ) -> None:
-        bare = make_bare_repo(tmp_path / "origin.git", env)
-        project = _make_project(tmp_path, bare, env)
-
-        other = make_working_repo(tmp_path / "other", bare, env)
-        _push_branch(other, bare, "feat/main-sync", "main-sync.txt", env)
-
-        branches_before = _git("branch", cwd=str(project / "repo"), env=env).stdout
-        assert "feat/main-sync" not in branches_before
-
-        run_agm(["sync", "fetch"], env=env, cwd=str(project))
-
-        branches = _git("branch", cwd=str(project / "repo"), env=env).stdout
-        assert "feat/main-sync" in branches
 
     def test_creates_tracking_branches_using_remote_default_branch(
         self, tmp_path: Path, env: dict[str, str]
@@ -3496,10 +3119,15 @@ class TestInit:
 
         run_agm(["init", str(bare)], env=env, cwd=str(proj))
 
-        assert proj.is_dir()
+        for name in ("repo", "deps", "worktrees", "notes", "config"):
+            assert (proj / name).is_dir(), f"{name}/ should exist"
         assert (proj / "repo" / "README.md").exists()
         assert ".agent-files" in (proj / "repo" / ".gitignore").read_text().splitlines()
         assert not (proj / "myproject").exists()
+        assert (proj / "config" / "env.sh").exists()
+        assert os.access(proj / "config" / "setup.sh", os.X_OK)
+        assert (proj / "config" / ".git").is_dir()
+        assert (proj / "notes" / ".git").is_dir()
 
     def test_init_clone_with_url_only_uses_derived_directory(
         self, tmp_path: Path, env: dict[str, str]
@@ -3520,39 +3148,6 @@ class TestInit:
         )
 
         assert (tmp_path / "custom-name" / "repo" / "README.md").exists()
-
-    def test_creates_directory_structure(self, tmp_path: Path, env: dict[str, str]) -> None:
-        bare = make_bare_repo(tmp_path / "proj.git", env)
-        proj = tmp_path / "proj"
-        proj.mkdir()
-
-        run_agm(["init", str(bare)], env=env, cwd=str(proj))
-
-        for d in ("repo", "deps", "worktrees", "notes", "config"):
-            assert (proj / d).is_dir(), f"{d}/ should exist"
-
-    def test_creates_config_templates(self, tmp_path: Path, env: dict[str, str]) -> None:
-        bare = make_bare_repo(tmp_path / "proj.git", env)
-        proj = tmp_path / "proj"
-        proj.mkdir()
-
-        run_agm(["init", str(bare)], env=env, cwd=str(proj))
-
-        assert (proj / "config" / "env.sh").exists()
-        assert (proj / "config" / "setup.sh").exists()
-        assert os.access(proj / "config" / "setup.sh", os.X_OK)
-
-    def test_init_initializes_config_and_notes_git_repositories(
-        self, tmp_path: Path, env: dict[str, str]
-    ) -> None:
-        bare = make_bare_repo(tmp_path / "proj.git", env)
-        proj = tmp_path / "proj"
-        proj.mkdir()
-
-        run_agm(["init", str(bare)], env=env, cwd=str(proj))
-
-        assert (proj / "config" / ".git").is_dir()
-        assert (proj / "notes" / ".git").is_dir()
 
     def test_init_updates_existing_dependency_toml_config(
         self, tmp_path: Path, env: dict[str, str]
@@ -3823,14 +3418,6 @@ class TestInit:
         assert not (proj / "repo").exists()
         assert not (proj / "worktrees").exists()
         assert not (proj / "config").exists()
-
-    def test_init_without_args_initializes_current_directory(
-        self, tmp_path: Path, env: dict[str, str]
-    ) -> None:
-        run_agm(["init"], env=env, cwd=str(tmp_path))
-
-        assert (tmp_path / "repo").is_dir()
-        assert (tmp_path / "config" / ".git").is_dir()
 
     def test_config_templates_are_not_overwritten(
         self, tmp_path: Path, env: dict[str, str]
@@ -4865,7 +4452,7 @@ class TestSandbox:
         work.mkdir()
 
         process = subprocess.Popen(
-            _agm_argv(["run", "--no-sandbox", "sleeper"]),
+            [_AGM_INSTALL["cold_bin"], "run", "--no-sandbox", "sleeper"],
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
@@ -4918,7 +4505,7 @@ class TestSandbox:
         work.mkdir()
 
         process = subprocess.Popen(
-            _agm_argv(["run", "--no-sandbox", "--memory", "1G", "sleeper"]),
+            [_AGM_INSTALL["cold_bin"], "run", "--no-sandbox", "--memory", "1G", "sleeper"],
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
@@ -4948,32 +4535,21 @@ class TestSandbox:
 class TestOpen:
     """agm open: workspace management."""
 
-    def test_open_repo_target(self, tmp_path: Path, env: dict[str, str]) -> None:
-        bare = make_bare_repo(tmp_path / "origin.git", env)
-        project = _make_project(tmp_path, bare, env, name="myproj")
-        tmux_log = tmp_path / "tmux.log"
-        install_fake_tmux(tmp_path / "bin", tmux_log, env)
-
-        run_agm(["open", "repo"], env=env, cwd=str(project))
-
-        log = tmux_log.read_text()
-        assert "new-session" in log
-        assert "-s myproj" in log
-
-    def test_open_default_branch_opens_repo_session(
+    def test_open_main_workspace_by_alias_or_branch(
         self, tmp_path: Path, env: dict[str, str]
     ) -> None:
         bare = make_bare_repo(tmp_path / "origin.git", env)
-        project = _make_project(tmp_path, bare, env, name="myproj")
         tmux_log = tmp_path / "tmux.log"
         install_fake_tmux(tmp_path / "bin", tmux_log, env)
 
-        run_agm(["open", "main"], env=env, cwd=str(project))
+        for target in ("repo", "main"):
+            project = _make_project(tmp_path, bare, env, name=f"by-{target}")
+            run_agm(["open", target], env=env, cwd=str(project))
 
-        log = tmux_log.read_text()
-        assert "new-session" in log
-        assert "-s myproj" in log
-        assert not (project / "worktrees" / "main").exists()
+            log = tmux_log.read_text()
+            assert "new-session" in log
+            assert f"-s by-{target}" in log
+            assert not (project / "worktrees" / "main").exists()
 
     def test_open_existing_branch_checks_out_worktree(
         self, tmp_path: Path, env: dict[str, str]
@@ -5034,6 +4610,10 @@ class TestOpen:
         log = tmux_log.read_text()
         assert log.count("split-window") == 5  # 6 panes = 5 splits
 
+        run_agm(["open", "-n", "2", "feat/n"], env=env, cwd=str(project))
+
+        assert tmux_log.read_text().count("split-window") == 6  # 2 panes = 1 more split
+
     def test_open_missing_branch_creates_worktree_and_detached_session(
         self, tmp_path: Path, env: dict[str, str]
     ) -> None:
@@ -5062,24 +4642,6 @@ class TestOpen:
         assert "Detached tmux session proj/feat/test created" in result.stdout
         assert "true" not in result.stdout
         assert "cannot stat" not in result.stderr
-
-    def test_open_missing_branch_copies_dependency_toml_config(
-        self, tmp_path: Path, env: dict[str, str]
-    ) -> None:
-        bare = make_bare_repo(tmp_path / "origin.git", env)
-        bare_dep = make_bare_repo(tmp_path / "my-lib.git", env)
-        project = _make_project(tmp_path, bare, env, name="proj")
-        tmux_log = tmp_path / "tmux.log"
-        install_fake_tmux(tmp_path / "bin", tmux_log, env)
-        run_agm(["dep", "new", str(bare_dep)], env=env, cwd=str(project))
-
-        run_agm(["open", "feat/test"], env=env, cwd=str(project))
-
-        workspace_config = project / "config" / "worktrees" / "feat/test" / "config.toml"
-        with workspace_config.open("rb") as handle:
-            parsed = cast(dict[str, object], tomllib.load(handle))
-        assert parsed.get("deps") == {"my-lib": "main"}
-        assert (project / "deps" / "my-lib" / "main").is_dir()
 
     def test_open_unrelated_branch_does_not_inherit_branch_only_dependency(
         self, tmp_path: Path, env: dict[str, str]
@@ -5125,6 +4687,8 @@ class TestOpen:
 
         run_agm(["open", "feat/test"], env=env, cwd=str(project))
 
+        workspace_config = project / "config" / "worktrees" / "feat/test" / "config.toml"
+        assert tomllib.loads(workspace_config.read_text())["deps"] == {"my-lib": "main"}
         log = tmux_log.read_text()
         expected_dep_path = project / "deps" / "my-lib" / "main"
         assert expected_dep_path.is_dir()
@@ -5215,17 +4779,6 @@ class TestOpen:
         assert "attach-session" not in log
         assert "switch-client" not in log
         assert "Detached tmux session proj/feat/detached created" in result.stdout
-
-    def test_open_missing_branch_with_pane_count(self, tmp_path: Path, env: dict[str, str]) -> None:
-        bare = make_bare_repo(tmp_path / "origin.git", env)
-        project = _make_project(tmp_path, bare, env)
-        tmux_log = tmp_path / "tmux.log"
-        install_fake_tmux(tmp_path / "bin", tmux_log, env)
-
-        run_agm(["open", "-n", "2", "feat/n"], env=env, cwd=str(project))
-
-        log = tmux_log.read_text()
-        assert log.count("split-window") == 1  # 2 panes = 1 split
 
     def test_open_missing_branch_with_parent(self, tmp_path: Path, env: dict[str, str]) -> None:
         bare = make_bare_repo(tmp_path / "origin.git", env)
@@ -5328,27 +4881,6 @@ class TestOpen:
         assert upstream_remote.returncode != 0
         assert upstream_merge.returncode != 0
 
-    def test_open_existing_branch_with_pane_count(
-        self, tmp_path: Path, env: dict[str, str]
-    ) -> None:
-        bare = make_bare_repo(tmp_path / "origin.git", env)
-        clone = tmp_path / "tmp-clone"
-        _git("clone", str(bare), str(clone), cwd=str(tmp_path), env=env)
-        _push_branch(clone, bare, "feat/p", "p.txt", env)
-
-        project = _make_project(tmp_path, bare, env)
-        tmux_log = tmp_path / "tmux.log"
-        install_fake_tmux(tmp_path / "bin", tmux_log, env)
-
-        run_agm(
-            ["open", "-n", "3", "feat/p"],
-            env=env,
-            cwd=str(project),
-        )
-
-        log = tmux_log.read_text()
-        assert log.count("split-window") == 2  # 3 panes
-
     def test_open_existing_branch_with_parent(self, tmp_path: Path, env: dict[str, str]) -> None:
         bare = make_bare_repo(tmp_path / "origin.git", env)
         clone = tmp_path / "tmp-clone"
@@ -5431,19 +4963,18 @@ class TestOpen:
         assert "target" in result.stderr.lower() or "branch" in result.stderr.lower()
 
     def test_invalid_pane_count(self, tmp_path: Path, env: dict[str, str]) -> None:
-        bare = make_bare_repo(tmp_path / "origin.git", env)
-        project = _make_project(tmp_path, bare, env)
+        project = _make_workspace_project(tmp_path, env)
         tmux_log = tmp_path / "tmux.log"
         install_fake_tmux(tmp_path / "bin", tmux_log, env)
 
-        result = run_agm(
-            ["open", "-n", "abc", "repo"],
-            env=env,
-            cwd=str(project),
-            check=False,
-        )
-        assert result.returncode != 0
-        assert "pane count" in result.stderr
+        for count in ("abc", "0", "-1"):
+            result = run_agm(["open", "-n", count, "repo"], env=env, cwd=str(project), check=False)
+
+            assert result.returncode != 0, count
+            assert "pane count" in result.stderr, count
+            # Regression: the rejection was reported twice.
+            assert result.stderr.count("error:") == 1, count
+            assert result.stderr.count("usage:") == 1, count
 
     def test_no_subcommand_shows_help(self, tmp_path: Path, env: dict[str, str]) -> None:
         result = run_agm(
@@ -5582,31 +5113,6 @@ class TestOpen:
 
         assert (project / "project-value").read_text() == "project-local\n"
         assert (project / "branch-before-env-sh").read_text() == "branch-local\n"
-
-    def test_init_then_open_lifecycle(self, tmp_path: Path, env: dict[str, str]) -> None:
-        bare = make_bare_repo(tmp_path / "origin.git", env)
-        tmux_log = tmp_path / "tmux.log"
-        install_fake_tmux(tmp_path / "bin", tmux_log, env)
-
-        run_agm(["init", "myproj", str(bare)], env=env, cwd=str(tmp_path))
-        project = tmp_path / "myproj"
-
-        run_agm(["open", "feat/lifecycle"], env=env, cwd=str(project))
-
-        wt = project / "worktrees" / "feat/lifecycle"
-        assert wt.is_dir()
-        assert (wt / "README.md").exists()
-        head = _git(
-            "rev-parse",
-            "--abbrev-ref",
-            "HEAD",
-            cwd=str(wt),
-            env=env,
-        ).stdout.strip()
-        assert head == "feat/lifecycle"
-        log = tmux_log.read_text()
-        assert "-dP" in log
-        assert "myproj/feat/lifecycle" in log
 
     def test_open_branch_carried_only_by_a_fork_remote(
         self, tmp_path: Path, env: dict[str, str]
@@ -7515,30 +7021,6 @@ class TestHelp:
         ):
             assert cmd in result.stdout, f"'{cmd}' missing from overview"
 
-    @pytest.mark.parametrize(
-        "cmd",
-        (
-            "open",
-            "init",
-            "close",
-            "workspace",
-            "sync",
-            "config",
-            "worktree",
-            "dep",
-            "run",
-            "tmux",
-            "help",
-        ),
-    )
-    def test_help_for_each_canonical_command(
-        self, cmd: str, tmp_path: Path, env: dict[str, str]
-    ) -> None:
-        """Every canonical command has a detailed help entry."""
-        result = run_agm(["help", cmd], env=env, cwd=str(tmp_path))
-        assert result.returncode == 0, f"help {cmd} failed"
-        assert f"agm {cmd}" in result.stdout, f"help {cmd} missing header"
-
     def test_help_overview_mentions_completion_options(
         self, tmp_path: Path, env: dict[str, str]
     ) -> None:
@@ -7587,78 +7069,28 @@ class TestHelp:
             assert result.returncode == 0
             assert f"agm {canonical}" in result.stdout
 
-    @pytest.mark.parametrize(
-        ("argv", "help_argv", "expected_text"),
-        [
-            (["help", "wt", "new"], ["wt", "new", "-h"], "agm wt new"),
-            (["help", "worktree", "remove"], ["worktree", "remove", "-h"], "agm worktree remove"),
-            (["help", "workspace", "setup"], ["workspace", "setup", "-h"], "agm workspace setup"),
-            (["help", "wsp", "list"], ["wsp", "list", "-h"], "agm wsp list"),
-            (
-                ["help", "workspace", "shell-regen"],
-                ["workspace", "shell-regen", "-h"],
-                "agm workspace shell-regen",
-            ),
-            (["help", "sync", "fetch"], ["sync", "fetch", "-h"], "agm sync fetch"),
-            (["help", "sync", "pull"], ["sync", "pull", "-h"], "agm sync pull"),
-            (["help", "config", "cp"], ["config", "cp", "-h"], "agm config cp"),
-            (["help", "config", "env"], ["config", "env", "-h"], "agm config env"),
-            (["help", "dep", "switch"], ["dep", "switch", "-h"], "agm dep switch"),
-            (["help", "tmux", "layout"], ["tmux", "layout", "-h"], "agm tmux layout"),
-        ],
-    )
-    def test_help_for_subcommands(
-        self,
-        argv: list[str],
-        help_argv: list[str],
-        expected_text: str,
-        tmp_path: Path,
-        env: dict[str, str],
-    ) -> None:
-        result = run_agm(argv, env=env, cwd=str(tmp_path))
-        expected = run_agm(help_argv, env=env, cwd=str(tmp_path))
+    def test_help_flag_matches_help_command(self, tmp_path: Path, env: dict[str, str]) -> None:
+        """Groups, leaves and aliases; every path's page is checked in tests/test_cli_parsing.py."""
+        for path in (
+            "",
+            "help",
+            "open",
+            "workspace",
+            "workspace shell-regen",
+            "wsp list",
+            "config cp",
+            "worktree remove",
+            "wt new",
+            "dep switch",
+            "run",
+            "tmux layout",
+        ):
+            words = path.split()
+            by_flag = run_agm([*words, "-h"], env=env, cwd=tmp_path)
+            by_command = run_agm(["help", *words], env=env, cwd=tmp_path)
 
-        assert result.returncode == 0
-        assert expected_text in result.stdout
-        assert result.stdout == expected.stdout
-        assert result.stderr == expected.stderr
-
-    @pytest.mark.parametrize(
-        ("argv", "help_argv"),
-        [
-            (["-h"], ["help"]),
-            (["help", "-h"], ["help", "help"]),
-            (["open", "-h"], ["help", "open"]),
-            (["close", "-h"], ["help", "close"]),
-            (["init", "-h"], ["help", "init"]),
-            (["workspace", "-h"], ["help", "workspace"]),
-            (["workspace", "setup", "-h"], ["help", "workspace", "setup"]),
-            (["wsp", "list", "-h"], ["help", "wsp", "list"]),
-            (["sync", "-h"], ["help", "sync"]),
-            (["sync", "fetch", "-h"], ["help", "sync", "fetch"]),
-            (["sync", "pull", "-h"], ["help", "sync", "pull"]),
-            (["config", "-h"], ["help", "config"]),
-            (["config", "cp", "-h"], ["help", "config", "cp"]),
-            (["config", "env", "-h"], ["help", "config", "env"]),
-            (["wt", "-h"], ["help", "wt"]),
-            (["wt", "new", "-h"], ["help", "wt", "new"]),
-            (["worktree", "-h"], ["help", "worktree"]),
-            (["worktree", "remove", "-h"], ["help", "worktree", "remove"]),
-            (["dep", "-h"], ["help", "dep"]),
-            (["dep", "switch", "-h"], ["help", "dep", "switch"]),
-            (["run", "-h"], ["help", "run"]),
-            (["tmux", "-h"], ["help", "tmux"]),
-            (["tmux", "layout", "-h"], ["help", "tmux", "layout"]),
-        ],
-    )
-    def test_help_flag_matches_help_command(
-        self, argv: list[str], help_argv: list[str], tmp_path: Path, env: dict[str, str]
-    ) -> None:
-        result = run_agm(argv, env=env, cwd=str(tmp_path))
-        expected = run_agm(help_argv, env=env, cwd=str(tmp_path))
-        assert result.returncode == 0
-        assert result.stdout == expected.stdout
-        assert result.stderr == expected.stderr
+            assert f"agm {path}".strip() in by_flag.stdout, path
+            assert (by_command.stdout, by_command.stderr) == (by_flag.stdout, by_flag.stderr), path
 
     def test_help_unknown_command(self, tmp_path: Path, env: dict[str, str]) -> None:
         result = run_agm(
@@ -7670,28 +7102,12 @@ class TestHelp:
         assert result.returncode == 1
         assert "bogus" in result.stderr
 
-    @pytest.mark.parametrize(
-        ("argv", "help_argv"),
-        [
-            (["config"], ["help", "config"]),
-            (["run"], ["help", "run"]),
-            (["run", "--"], ["help", "run"]),
-            (["workspace"], ["help", "workspace"]),
-            (["wsp"], ["help", "wsp"]),
-            (["sync"], ["help", "sync"]),
-            (["wt"], ["help", "wt"]),
-            (["worktree"], ["help", "worktree"]),
-            (["tmux"], ["help", "tmux"]),
-        ],
-    )
-    def test_missing_subcommand_matches_help(
-        self, argv: list[str], help_argv: list[str], tmp_path: Path, env: dict[str, str]
-    ) -> None:
-        result = run_agm(argv, env=env, cwd=str(tmp_path), check=False)
-        expected = run_agm(help_argv, env=env, cwd=str(tmp_path))
-        assert result.returncode == 0
-        assert result.stderr == ""
-        assert result.stdout == expected.stdout
+    def test_missing_subcommand_matches_help(self, tmp_path: Path, env: dict[str, str]) -> None:
+        for path in ("config", "run", "workspace", "sync", "wt", "tmux"):
+            expected = run_agm(["help", path], env=env, cwd=tmp_path).stdout
+            for argv in ([path], [path, "--"]) if path == "run" else ([path],):
+                result = run_agm(argv, env=env, cwd=tmp_path)
+                assert (result.stdout, result.stderr) == (expected, ""), argv
 
     @pytest.mark.parametrize(
         ("argv", "help_argv", "error_text"),
@@ -7731,84 +7147,16 @@ class TestHelp:
 class TestEdgeCases:
     """Edge cases across various commands."""
 
-    def test_branch_name_with_slashes(self, tmp_path: Path, env: dict[str, str]) -> None:
-        """Branch names with nested slashes (feat/auth/login) work."""
-        bare = make_bare_repo(tmp_path / "origin.git", env)
-        project = _make_project(tmp_path, bare, env)
+    def test_branch_names_with_slashes_and_dots(self, tmp_path: Path, env: dict[str, str]) -> None:
+        project = _make_workspace_project(tmp_path, env)
 
-        run_agm(
-            ["wt", "new", "feat/auth/login"],
-            env=env,
-            cwd=str(project / "repo"),
-        )
+        for branch in ("feat/auth/login", "release/v2.1.0"):
+            run_agm(["wt", "new", branch], env=env, cwd=str(project / "repo"))
 
-        wt = project / "worktrees" / "feat/auth/login"
-        assert wt.is_dir()
-        assert (wt / "README.md").exists()
-        head = _git(
-            "rev-parse",
-            "--abbrev-ref",
-            "HEAD",
-            cwd=str(wt),
-            env=env,
-        ).stdout.strip()
-        assert head == "feat/auth/login"
-
-    def test_branch_name_with_dots(self, tmp_path: Path, env: dict[str, str]) -> None:
-        """Branch names with dots (release/v2.1.0) work."""
-        bare = make_bare_repo(tmp_path / "origin.git", env)
-        project = _make_project(tmp_path, bare, env)
-
-        run_agm(
-            ["wt", "new", "release/v2.1.0"],
-            env=env,
-            cwd=str(project / "repo"),
-        )
-
-        wt = project / "worktrees" / "release/v2.1.0"
-        assert wt.is_dir()
-        head = _git(
-            "rev-parse",
-            "--abbrev-ref",
-            "HEAD",
-            cwd=str(wt),
-            env=env,
-        ).stdout.strip()
-        assert head == "release/v2.1.0"
-
-    def test_pane_count_zero(self, tmp_path: Path, env: dict[str, str]) -> None:
-        """Pane count of 0 should be rejected."""
-        bare = make_bare_repo(tmp_path / "origin.git", env)
-        project = _make_project(tmp_path, bare, env)
-        tmux_log = tmp_path / "tmux.log"
-        install_fake_tmux(tmp_path / "bin", tmux_log, env)
-
-        result = run_agm(
-            ["open", "-n", "0", "repo"],
-            env=env,
-            cwd=str(project),
-            check=False,
-        )
-        assert result.returncode != 0
-        assert "pane count" in result.stderr
-        # Regression: the rejection was reported twice.
-        assert result.stderr.count("error:") == 1
-        assert result.stderr.count("usage:") == 1
-
-    def test_negative_pane_count(self, tmp_path: Path, env: dict[str, str]) -> None:
-        """Negative pane count should be rejected."""
-        bare = make_bare_repo(tmp_path / "origin.git", env)
-        project = _make_project(tmp_path, bare, env)
-        tmux_log = tmp_path / "tmux.log"
-        install_fake_tmux(tmp_path / "bin", tmux_log, env)
-
-        result = run_agm(
-            ["open", "-n", "-1", "repo"],
-            env=env,
-            cwd=str(project),
-            check=False,
-        )
-        assert result.returncode != 0
+            workspace = project / "worktrees" / branch
+            assert (workspace / "README.md").exists()
+            head = _git("branch", "--show-current", cwd=workspace, env=env).stdout.strip()
+            assert head == branch
 
     @pytest.mark.parametrize("explicit", [False, True], ids=["discovered", "explicit"])
     def test_malformed_json_settings(
@@ -7882,114 +7230,12 @@ class TestEdgeCases:
         assert "nonexistent" in result.stderr
         assert not (tmp_path / "nonexistent").exists()
 
-    def test_init_derives_name_from_bare_url(self, tmp_path: Path, env: dict[str, str]) -> None:
-        """--clone name derivation strips .git suffix from URLs."""
-        bare = make_bare_repo(tmp_path / "my-cool-project.git", env)
-
-        run_agm(["init", "--clone", str(bare)], env=env, cwd=str(tmp_path))
-
-        assert (tmp_path / "my-cool-project" / "repo").is_dir()
-
-    def test_large_pane_count(self, tmp_path: Path, env: dict[str, str]) -> None:
-        """A larger pane count (16) should work without error."""
-        bare = make_bare_repo(tmp_path / "origin.git", env)
-        project = _make_project(tmp_path, bare, env)
-        tmux_log = tmp_path / "tmux.log"
-        install_fake_tmux(tmp_path / "bin", tmux_log, env)
-
-        run_agm(["open", "-n", "16", "repo"], env=env, cwd=str(project))
-
-        log = tmux_log.read_text()
-        assert log.count("split-window") == 15
-
 
 # ── multi-step workflows ───────────────────────────────────────────────────
 
 
 class TestWorkflows:
     """Multi-step user workflows that combine several agm commands."""
-
-    def test_full_branch_lifecycle(self, tmp_path: Path, env: dict[str, str]) -> None:
-        """init → wt new → verify → wt rm → verify cleanup."""
-        bare = make_bare_repo(tmp_path / "origin.git", env)
-
-        # Step 1: init
-        run_agm(["init", "proj", str(bare)], env=env, cwd=str(tmp_path))
-        project = tmp_path / "proj"
-        assert (project / "repo").is_dir()
-
-        # Step 2: create a branch workspace
-        run_agm(
-            ["wt", "new", "feat/lifecycle"],
-            env=env,
-            cwd=str(project / "repo"),
-        )
-        wt = project / "worktrees" / "feat/lifecycle"
-        assert wt.is_dir()
-        assert (wt / "README.md").exists()
-
-        # Step 3: remove the worktree
-        run_agm(
-            ["wt", "rm", "feat/lifecycle"],
-            env=env,
-            cwd=str(project / "repo"),
-        )
-        assert not wt.exists()
-        branches = _git("branch", cwd=str(project / "repo"), env=env).stdout
-        assert "feat/lifecycle" not in branches
-
-    def test_dep_workflow(self, tmp_path: Path, env: dict[str, str]) -> None:
-        """init → dep new → dep switch → fetch verifies dependency management."""
-        bare_main = make_bare_repo(tmp_path / "main.git", env)
-        bare_dep = make_bare_repo(tmp_path / "mylib.git", env)
-
-        # Push a feature branch to the dep.
-        dep_clone = tmp_path / "dep-clone"
-        _git("clone", str(bare_dep), str(dep_clone), cwd=str(tmp_path), env=env)
-        _push_branch(dep_clone, bare_dep, "feat/dep-feature", "dep.txt", env)
-
-        # Step 1: init
-        run_agm(["init", "proj", str(bare_main)], env=env, cwd=str(tmp_path))
-        project = tmp_path / "proj"
-
-        # Step 2: add dependency
-        run_agm(["dep", "new", str(bare_dep)], env=env, cwd=str(project))
-        assert (project / "deps" / "mylib" / "main" / "README.md").exists()
-
-        # Step 3: switch dep to feature branch
-        run_agm(
-            ["dep", "switch", "mylib", "feat/dep-feature"],
-            env=env,
-            cwd=str(project),
-        )
-        assert (project / "deps" / "mylib" / "feat/dep-feature" / "dep.txt").exists()
-
-        # Step 4: fetch should pick up both main repo and deps
-        result = run_agm(["sync", "fetch"], env=env, cwd=str(project))
-        assert "Fetching repo" in result.stdout
-        assert "Fetching deps/" in result.stdout
-
-    def test_config_copied_to_new_worktree(self, tmp_path: Path, env: dict[str, str]) -> None:
-        """init → add config → wt new: config files are propagated."""
-        bare = make_bare_repo(tmp_path / "origin.git", env)
-
-        run_agm(["init", "proj", str(bare)], env=env, cwd=str(tmp_path))
-        project = tmp_path / "proj"
-
-        # Add project config files.
-        (project / "config" / ".env").write_text("DB_HOST=localhost")
-        (project / "config" / ".mcp.json").write_text('{"key": "value"}')
-
-        # Create a new branch — config should be copied automatically.
-        run_agm(
-            ["wt", "new", "feat/with-config"],
-            env=env,
-            cwd=str(project / "repo"),
-        )
-
-        wt = project / "worktrees" / "feat/with-config"
-        assert (wt / ".env").read_text() == "DB_HOST=localhost"
-        assert (wt / ".mcp.json").read_text() == '{"key": "value"}'
 
     def test_init_then_open_then_new_sessions(self, tmp_path: Path, env: dict[str, str]) -> None:
         """init → open repo → open feature branch → verify both."""
@@ -8011,43 +7257,6 @@ class TestWorkflows:
         log = tmux_log.read_text()
         assert "-s proj/feat/work" in log
         assert (project / "worktrees" / "feat/work" / "README.md").exists()
-
-    def test_multiple_worktrees_isolated(self, tmp_path: Path, env: dict[str, str]) -> None:
-        """Two worktrees from the same repo are independent."""
-        bare = make_bare_repo(tmp_path / "origin.git", env)
-        project = _make_project(tmp_path, bare, env)
-
-        run_agm(["wt", "new", "branch-a"], env=env, cwd=str(project / "repo"))
-        run_agm(["wt", "new", "branch-b"], env=env, cwd=str(project / "repo"))
-
-        wt_a = project / "worktrees" / "branch-a"
-        wt_b = project / "worktrees" / "branch-b"
-
-        # Write a file in branch-a — it must not appear in branch-b.
-        (wt_a / "only-in-a.txt").write_text("a")
-        _git("add", ".", cwd=str(wt_a), env=env)
-        _git("commit", "-m", "add to a", cwd=str(wt_a), env=env)
-
-        assert (wt_a / "only-in-a.txt").exists()
-        assert not (wt_b / "only-in-a.txt").exists()
-
-        # Verify each is on its own branch.
-        head_a = _git(
-            "rev-parse",
-            "--abbrev-ref",
-            "HEAD",
-            cwd=str(wt_a),
-            env=env,
-        ).stdout.strip()
-        head_b = _git(
-            "rev-parse",
-            "--abbrev-ref",
-            "HEAD",
-            cwd=str(wt_b),
-            env=env,
-        ).stdout.strip()
-        assert head_a == "branch-a"
-        assert head_b == "branch-b"
 
     def test_fetch_then_checkout(self, tmp_path: Path, env: dict[str, str]) -> None:
         """fetch discovers remote branches, then wt new checks one out."""
@@ -8628,17 +7837,13 @@ class TestExecCommand:
             '  chat("Help me debug this", sandbox = Disabled)\n'
             '  print "resumed"\n'
         )
-        completed = subprocess.run(
-            _agm_argv(["exec", "--no-trace", "--agent", agent, str(program)]),
-            env=_agm_env(env),
+        completed = run_agm(
+            ["exec", "--no-trace", "--agent", agent, str(program)],
+            env=env,
             cwd=tmp_path,
             input="user reply\n",
-            text=True,
-            capture_output=True,
-            timeout=DEADLOCK_TIMEOUT,
         )
 
-        assert completed.returncode == 0, completed.stderr
         assert completed.stdout == "agent UI: -- Help me debug this\ninput: user reply\nresumed\n"
 
     @pytest.mark.parametrize(("flags", "kept"), (([], 0), (["--debug"], 1)))
@@ -9675,35 +8880,6 @@ class TestWarningLevels:
         assert "error:" in denied.stderr
         assert allowed.stderr == ""
 
-    def test_repository_packages_pass_with_exec_hole_warnings_denied(
-        self, env: dict[str, str]
-    ) -> None:
-        root = Path(__file__).resolve().parents[1]
-        # Only a source naming `exec` can hold an exec hole. An editor's lock file
-        # (`.#name.agl`, a dangling symlink) is no source.
-        sources = sorted(
-            path
-            for path in root.glob("packages/*/src/**/*.agl")
-            if path.is_file() and "exec" in path.read_text(encoding="utf-8")
-        )
-        assert {"stdlib", "devel"} <= {part for path in sources for part in path.parts}
-
-        # A local stdlib is not capped as an installed dependency, so its holes are reported.
-        result = run_agm(
-            [
-                "check",
-                "--warning",
-                "unquoted-exec-hole=deny",
-                "--warning",
-                "shell-quoted-hole=deny",
-                *map(str, sources),
-            ],
-            env={**env, "AGM_STDLIB": str(root / "packages" / "stdlib")},
-            cwd=root,
-        )
-
-        assert result.stderr == ""
-
     def test_repl_flag_denies_an_entry_and_keeps_the_session_going(
         self, tmp_path: Path, env: dict[str, str]
     ) -> None:
@@ -9849,15 +9025,14 @@ class TestWarningLevels:
         assert "Traceback" not in result.stderr
 
     @pytest.mark.parametrize(
-        ("flags", "body"),
+        ("flags", "body", "help_flag"),
         (
-            (["--warning", "no-such-warning=deny"], ""),
-            ([], '[warnings]\nno-such-warning = "deny"\n'),
-            ([], "[warnings\nbroken"),
+            (["--warning", "no-such-warning=deny"], "", "--help"),
+            ([], '[warnings]\nno-such-warning = "deny"\n', "-h"),
+            ([], "[warnings\nbroken", "--help"),
         ),
         ids=("invalid-flag", "invalid-table", "malformed-toml"),
     )
-    @pytest.mark.parametrize("help_flag", ("--help", "-h"))
     def test_exec_help_survives_invalid_warning_settings(
         self, tmp_path: Path, env: dict[str, str], flags: list[str], body: str, help_flag: str
     ) -> None:

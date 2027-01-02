@@ -51,8 +51,10 @@ _MODULES = {
 }
 
 
-def _graph(tmp_path: Path, entry: str) -> ModuleGraph:
-    return make_graph_from_files(tmp_path, {**_MODULES, "entry": entry})
+def _graph(tmp_path: Path, entry: str, *, default_stdlib: bool = False) -> ModuleGraph:
+    return make_graph_from_files(
+        tmp_path, {**_MODULES, "entry": entry}, default_stdlib=default_stdlib
+    )
 
 
 def _witnesses(graph: ModuleGraph) -> list[str]:
@@ -64,12 +66,6 @@ def _witnesses(graph: ModuleGraph) -> list[str]:
         for issue in issues
         if isinstance(issue, NonExhaustiveIssue)
     ]
-
-
-def _witness(tmp_path: Path, entry: str) -> str:
-    """The rendered witness of the single non-exhaustive ``case`` in *entry*."""
-    (witness,) = _witnesses(_graph(tmp_path, entry))
-    return witness
 
 
 def _case(header: str, scrutinee: str, indent: str = "") -> str:
@@ -199,9 +195,6 @@ _SHADOWED_ROWS = {
         "def f(Missing: int, v: Status) -> int = case v of @@\n",
         "Status::Ready",
         "Missing",
-    ),
-    "builtin-option-member-is-bare": pytest.param(
-        "def f(v: Option[int]) -> int = case v of @@\n", "Option::Some(value)", "None"
     ),
     "lexical-binding-of-a-member-name": pytest.param(
         "enum Choice\n  | empty\n  | item(value: int)\n"
@@ -333,11 +326,15 @@ _RECORD_ROWS = {
 }
 
 
-def _assert_witness_completes(tmp_path: Path, entry: str, covered: str, expected: str) -> None:
+def _assert_witness_completes(
+    tmp_path: Path, entry: str, covered: str, expected: str, *, default_stdlib: bool = False
+) -> None:
     """The witness is *expected*, and as an extra arm at the same site it makes the match total."""
-    assert _witness(tmp_path / "missing", entry.replace(_ARMS, f"| {covered} => 0")) == expected
+    missing = entry.replace(_ARMS, f"| {covered} => 0")
     completed = entry.replace(_ARMS, f"| {covered} => 0 | {expected} => 1")
-    assert graph_verdict(_graph(tmp_path / "complete", completed))[0] == "accepted"
+    assert _witnesses(_graph(tmp_path, missing, default_stdlib=default_stdlib)) == [expected]
+    completed_graph = _graph(tmp_path, completed, default_stdlib=default_stdlib)
+    assert graph_verdict(completed_graph)[0] == "accepted"
 
 
 @pytest.mark.parametrize(("entry", "covered", "expected"), _ENUM_ROWS.values(), ids=_ENUM_ROWS)
@@ -372,6 +369,11 @@ def test_witness_no_spelling_reaches_is_a_wildcard(
     _assert_witness_completes(tmp_path, entry, covered, expected)
 
 
+def test_witness_of_a_library_enum_is_bare(tmp_path: Path) -> None:
+    entry = "def f(v: Option[int]) -> int = case v of @@\n"
+    _assert_witness_completes(tmp_path, entry, "Option::Some(value)", "None", default_stdlib=True)
+
+
 def test_witness_ignores_a_hidden_binding_of_the_route_head(tmp_path: Path) -> None:
     """A name an import hides does not make the route head ``lib`` need its anchor."""
     entry = (
@@ -379,7 +381,9 @@ def test_witness_ignores_a_hidden_binding_of_the_route_head(tmp_path: Path) -> N
         "def f(v: lib::Color) -> int = case v of | lib::Color::Red => 0\n"
     )
     graph = make_graph_from_files(
-        tmp_path, {"lib": _LIB, "lh": "def lib() -> int = 1\n", "entry": entry}
+        tmp_path,
+        {"lib": _LIB, "lh": "def lib() -> int = 1\n", "entry": entry},
+        default_stdlib=False,
     )
     assert _witnesses(graph) == ["lib::Color::Blue"]
 
@@ -391,11 +395,16 @@ def test_imported_referenced_member_witness_spells_its_own_module_path(tmp_path:
             "import lib\ndef f(v: lib::Status) -> int = case v of | lib::Status::Fresh(n) => n\n"
         ),
     }
-    assert _witnesses(make_graph_from_files(tmp_path / "missing", modules)) == [
-        "lib::Saved(id = _)"
-    ]
+    assert _witnesses(
+        make_graph_from_files(tmp_path / "missing", modules, default_stdlib=False)
+    ) == ["lib::Saved(id = _)"]
     modules["entry"] = modules["entry"].rstrip("\n") + " | lib::Saved(id = _) => 0\n"
-    assert graph_verdict(make_graph_from_files(tmp_path / "complete", modules))[0] == "accepted"
+    assert (
+        graph_verdict(make_graph_from_files(tmp_path / "complete", modules, default_stdlib=False))[
+            0
+        ]
+        == "accepted"
+    )
 
 
 def test_witness_skips_a_spelling_that_selects_another_declaration(tmp_path: Path) -> None:
@@ -411,7 +420,7 @@ def test_witness_skips_a_spelling_that_selects_another_declaration(tmp_path: Pat
 
     def graph(root: Path, arms: str) -> ModuleGraph:
         return make_graph_from_files(
-            root, {**modules, "entry": modules["entry"].replace(_ARMS, arms)}
+            root, {**modules, "entry": modules["entry"].replace(_ARMS, arms)}, default_stdlib=False
         )
 
     assert _witnesses(graph(tmp_path / "missing", "")) == ["lib::Color::Blue"]
@@ -435,15 +444,19 @@ def test_ambiguity_repair_is_the_shortest_spelling_that_selects_the_member(
     tmp_path: Path, header: str, repair: str
 ) -> None:
     modules = {"a": _LIB, "b": _ENTRY_SHADE, "la": _MODULES["la"].replace("lib", "a")}
-    graph = make_graph_from_files(tmp_path / "ambiguous", {**modules, "entry": f"{header}Red\n"})
+    graph = make_graph_from_files(
+        tmp_path / "ambiguous", {**modules, "entry": f"{header}Red\n"}, default_stdlib=False
+    )
     with pytest.raises(AmbiguousConstructorError) as caught:
         resolve_program(graph)
     assert caught.value.repair == repair
     repaired = f"{header}let probe = {repair}\n"
     assert (
-        graph_verdict(make_graph_from_files(tmp_path / "repaired", {**modules, "entry": repaired}))[
-            0
-        ]
+        graph_verdict(
+            make_graph_from_files(
+                tmp_path / "repaired", {**modules, "entry": repaired}, default_stdlib=False
+            )
+        )[0]
         == "accepted"
     )
 

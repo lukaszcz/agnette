@@ -14,10 +14,6 @@ from tests.agl.ir_harness import evaluate_ir, lower_inline_ir
 from tests.agl.loop_steps import assert_linear
 
 
-def _records(count: int) -> str:
-    return "".join(f"record R{i}\n  a: int\n" for i in range(count))
-
-
 def _enums(count: int) -> str:
     return "".join(f"enum E{i}\n  | M{i}(x: int)\n  | Q{i}\n" for i in range(count))
 
@@ -38,9 +34,7 @@ def _independent_generic_arguments(count: int) -> str:
     )
 
 
-@pytest.mark.parametrize(
-    "program", [_records, _enums, _aliases_and_records, _independent_generic_arguments]
-)
+@pytest.mark.parametrize("program", [_enums, _aliases_and_records, _independent_generic_arguments])
 def test_checking_costs_work_linear_in_the_size_of_the_module(
     program: Callable[[int], str], tmp_path: Path
 ) -> None:

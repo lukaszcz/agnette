@@ -2,32 +2,37 @@
 
 from __future__ import annotations
 
-import pytest
+from pathlib import Path
 
-from agnette.agl.semantics.values import IntValue, TextValue
+from agnette.agl.semantics.values import ArrayValue, IntValue, TextValue
 from tests._agl_helpers import eval_ok, repl_session
+from tests._repl_histories import History, assert_histories
 
 
-@pytest.mark.parametrize(
-    "successor",
-    [
-        "enum Color | Red | Green",
-        "record Color",
-        "exception Color",
-        "trait Color[A]",
-    ],
-)
-def test_a_member_of_a_superseded_enum_keeps_the_enums_methods(successor: str) -> None:
-    session = repl_session()
-    eval_ok(session, "enum Color | Red | Blue\ndef Color::code(self) -> int = 7")
-    eval_ok(session, "let old = Blue")
-    eval_ok(session, successor)
-
-    assert eval_ok(session, "old.code()").value == IntValue(7)
+def test_a_member_of_a_superseded_enum_keeps_the_enums_methods(tmp_path: Path) -> None:
+    assert_histories(
+        tmp_path,
+        {
+            successor: History(
+                (
+                    "enum Color | Red | Blue\ndef Color::code(self) -> int = 7",
+                    "let old = Color::Blue",
+                    successor,
+                ),
+                {"old.code()": IntValue(7)},
+            )
+            for successor in (
+                "enum Color | Red | Green",
+                "record Color",
+                "exception Color",
+                "trait Color[A]",
+            )
+        },
+    )
 
 
 def test_a_name_redeclared_as_another_kind_means_the_new_declaration() -> None:
-    session = repl_session()
+    session = repl_session(default_stdlib=False)
     for entry, expected in (
         ("record Box\n  size: int\nlet box: Box = Box(1)\nbox.size", IntValue(1)),
         ("type Box = int\nlet box: Box = 2\nbox", IntValue(2)),
@@ -43,39 +48,39 @@ def test_a_name_redeclared_as_another_kind_means_the_new_declaration() -> None:
         assert eval_ok(session, entry).value == expected
 
 
-@pytest.mark.parametrize("one_entry", [True, False], ids=["one-entry", "two-entries"])
-@pytest.mark.parametrize(
-    ("declaration", "params", "build"),
-    [
+def test_a_superseded_type_keeps_a_method_its_successor_declares_too(tmp_path: Path) -> None:
+    histories = {}
+    for declaration, params, build in (
         ("record Box\n  size: int", "", "Box(1)"),
         ("enum Box | Held(size: int)", "", "Held(1)"),
         ("exception Box\n  size: int", "", 'Box(1, message = "full")'),
         ("record Box[T]\n  size: T", "[T]", "Box(1)"),
-    ],
-    ids=["record", "enum", "exception", "generic"],
-)
-def test_a_superseded_type_keeps_a_method_its_successor_declares_too(
-    declaration: str, params: str, build: str, one_entry: bool
-) -> None:
-    session = repl_session()
-    eval_ok(session, f"{declaration}\ndef Box::rank{params}(self) -> int = 1")
-    eval_ok(session, f"let old = {build}")
-    if one_entry:
-        eval_ok(session, f"{declaration}\ndef Box::rank{params}(self) -> int = 2")
-    else:
-        eval_ok(session, declaration)
-        eval_ok(session, f"def Box::rank{params}(self) -> int = 2")
-
-    assert eval_ok(session, "old.rank()").value == IntValue(1)
-    assert eval_ok(session, f"({build}).rank()").value == IntValue(2)
-
-    eval_ok(session, f"def Box::rank{params}(self) -> int = 3")
-    assert eval_ok(session, "old.rank()").value == IntValue(1)
-    assert eval_ok(session, f"({build}).rank()").value == IntValue(3)
+    ):
+        method = f"def Box::rank{params}(self) -> int ="
+        ranks = f"let {{}} = [old.rank(), ({build}).rank()]"
+        for redeclared in (
+            (f"{declaration}\n{method} 2",),
+            (declaration, f"{method} 2"),
+        ):
+            histories[f"{declaration}, in {len(redeclared)} entries"] = History(
+                (
+                    f"{declaration}\n{method} 1",
+                    f"let old = {build}",
+                    *redeclared,
+                    ranks.format("after"),
+                    f"{method} 3",
+                    ranks.format("later"),
+                ),
+                {
+                    "after": ArrayValue([IntValue(1), IntValue(2)]),
+                    "later": ArrayValue([IntValue(1), IntValue(3)]),
+                },
+            )
+    assert_histories(tmp_path, histories)
 
 
 def test_a_failed_redeclaration_leaves_both_generations_their_methods() -> None:
-    session = repl_session()
+    session = repl_session(default_stdlib=False)
     eval_ok(session, "record Box\ndef Box::rank(self) -> int = 1")
     eval_ok(session, "let old = Box()")
     eval_ok(session, "record Box\ndef Box::rank(self) -> int = 2")
@@ -87,7 +92,7 @@ def test_a_failed_redeclaration_leaves_both_generations_their_methods() -> None:
 
 
 def test_a_method_stays_replaceable_after_an_entry_redeclaring_its_type_is_rejected() -> None:
-    session = repl_session()
+    session = repl_session(default_stdlib=False)
     eval_ok(session, "record Box\ndef Box::rank(self) -> int = 1")
     eval_ok(session, "let box = Box()")
     assert not session.eval_entry(

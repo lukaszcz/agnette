@@ -131,43 +131,37 @@ _REGISTERED = [
 ]
 
 
-@pytest.mark.parametrize(
-    "argv",
-    [
+def test_a_repeated_request_prints_the_same_from_the_cache(
+    agm: Agm, source: Path, subtests: pytest.Subtests
+) -> None:
+    for argv in (
         *_REGISTERED,
         ("config", "--help"),
         ("help", "exec"),
         ("exec", "-h"),
         ("run",),
         ("--version",),
-    ],
-    ids=" ".join,
-)
-def test_a_repeated_request_prints_the_same_from_the_cache(
-    agm: Agm, source: Path, argv: tuple[str, ...]
+    ):
+        with subtests.test(argv=argv):
+            first = agm.fresh(*argv)
+
+            assert first[0] == 0 and first[1] and not first[2]
+            assert agm.kept(*argv) == first
+
+
+def test_what_is_no_plain_request_for_help_is_not_kept(
+    agm: Agm, source: Path, subtests: pytest.Subtests
 ) -> None:
-    first = agm(*argv)
-
-    assert first[0] == 0 and first[1] and not first[2]
-    assert agm.kept(*argv) == first
-
-
-@pytest.mark.parametrize(
-    "argv",
-    [
+    for argv in (
         ("tools", "greet", "--name", "a/b", "-h"),
         ("tools", "missing", "-h"),
         ("help", "missing"),
         ("config", "missing"),
-    ],
-    ids=" ".join,
-)
-def test_what_is_no_plain_request_for_help_is_not_kept(
-    agm: Agm, source: Path, argv: tuple[str, ...]
-) -> None:
-    agm(*argv)
+    ):
+        with subtests.test(argv=argv):
+            agm(*argv)
 
-    assert agm.kept(*argv) is None
+            assert agm.kept(*argv) is None
 
 
 def test_running_a_command_keeps_nothing(agm: Agm, source: Path) -> None:
@@ -216,33 +210,30 @@ def _add_ambiguous_module(source: Path, home: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    ("change", "argv"),
+    ("change", "pages"),
     [
-        (_edit_program, ("tools", "greet", "-h")),
-        (_edit_dependency, ("tools", "greet", "-h")),
-        (_add_ambiguous_module, ("tools", "greet", "-h")),
-        (_switch_version, ("tools", "greet", "-h")),
-        (_uninstall, ("tools", "greet", "-h")),
-        (_add_command, ("tools",)),
-        (_uninstall, ("tools",)),
-        (_add_command, ("--help",)),
-        (_uninstall, ("--help",)),
+        (_edit_program, [("tools", "greet", "-h")]),
+        (_edit_dependency, [("tools", "greet", "-h")]),
+        (_add_ambiguous_module, [("tools", "greet", "-h")]),
+        (_switch_version, [("tools", "greet", "-h")]),
+        (_add_command, [("tools",), ("--help",)]),
+        (_uninstall, [("tools", "greet", "-h"), ("tools",), ("--help",)]),
     ],
 )
 def test_a_change_of_packages_shows_in_the_next_page(
     agm: Agm,
     source: Path,
     change: Callable[[Path, Path], None],
-    argv: tuple[str, ...],
+    pages: list[tuple[str, ...]],
 ) -> None:
-    before = agm(*argv)
-    assert agm.kept(*argv) == before
+    before = {argv: agm(*argv) for argv in pages}
+    assert {argv: agm.kept(*argv) for argv in pages} == before
 
     change(source, agm.home)
-    after = agm(*argv)
+    after = {argv: agm(*argv) for argv in pages}
 
-    assert after != before
-    assert after == agm.fresh(*argv)
+    assert [argv for argv in pages if after[argv] == before[argv]] == []
+    assert after == {argv: agm.fresh(*argv) for argv in pages}
 
 
 def test_the_page_of_a_program_that_cannot_be_read_is_not_kept(agm: Agm, source: Path) -> None:
@@ -392,44 +383,59 @@ def test_a_page_in_a_repository_is_for_its_branch(
         assert agm.kept("tools") is None
 
 
-@pytest.mark.parametrize("doubt", ["include", "reftable", "bare", "variable", "relative"])
 def test_nothing_is_kept_where_git_or_the_project_may_be_elsewhere(
-    agm: Agm, source: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, doubt: str
+    agm: Agm,
+    source: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    subtests: pytest.Subtests,
 ) -> None:
-    repo = tmp_path / "repository"
-    repo.mkdir()
-    _git(repo, "init")
-    monkeypatch.chdir(repo)
-    if doubt == "include":
-        _git(repo, "config", "include.path", str(tmp_path / "more"))
-    elif doubt == "reftable":
-        (repo / ".git/reftable").mkdir()
-    elif doubt == "bare":
-        monkeypatch.chdir(repo / ".git")
-    elif doubt == "variable":
-        monkeypatch.setenv("GIT_DIR", str(repo / ".git"))
-    else:
-        monkeypatch.setenv("PROJ_DIR", "somewhere")
+    for doubt in ("include", "reftable", "bare", "variable", "relative"):
+        repo = tmp_path / doubt
+        repo.mkdir()
+        _git(repo, "init")
+        with subtests.test(doubt=doubt), monkeypatch.context() as patch:
+            patch.chdir(repo)
+            if doubt == "include":
+                _git(repo, "config", "include.path", str(tmp_path / "more"))
+            elif doubt == "reftable":
+                (repo / ".git/reftable").mkdir()
+            elif doubt == "bare":
+                patch.chdir(repo / ".git")
+            elif doubt == "variable":
+                patch.setenv("GIT_DIR", str(repo / ".git"))
+            else:
+                patch.setenv("PROJ_DIR", "somewhere")
 
-    agm("tools")
+            agm("tools")
 
-    assert agm.kept("tools") is None
+            assert agm.kept("tools") is None
 
 
-@pytest.mark.parametrize("damage", ["cut", "changed", "empty", "directory"])
-def test_a_damaged_page_is_rendered_again(agm: Agm, source: Path, damage: str) -> None:
+def test_a_damaged_page_is_rendered_again(
+    agm: Agm, source: Path, subtests: pytest.Subtests
+) -> None:
     first = agm("tools")
     (path,) = agm.pages.iterdir()
     data = path.read_bytes()
-    path.unlink()
-    if damage == "directory":
-        path.mkdir()
-    else:
-        path.write_bytes({"cut": data[:-1], "changed": data[:-1] + b"\0", "empty": b""}[damage])
+    for damage in (
+        "cut",
+        "changed",
+        "empty",
+        "directory",
+    ):
+        with subtests.test(damage=damage):
+            path.unlink()
+            if damage == "directory":
+                path.mkdir()
+            else:
+                path.write_bytes(
+                    {"cut": data[:-1], "changed": data[:-1] + b"\0", "empty": b""}[damage]
+                )
 
-    assert agm.kept("tools") is None
-    assert agm("tools") == first
-    assert [left.name for left in agm.pages.iterdir()] == [path.name]
+            assert agm.kept("tools") is None
+            assert agm("tools") == first
+            assert [left.name for left in agm.pages.iterdir()] == [path.name]
 
 
 def test_a_page_that_cannot_be_stored_leaves_nothing_behind(

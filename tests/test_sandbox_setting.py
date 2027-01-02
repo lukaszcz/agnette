@@ -15,9 +15,7 @@ from pathlib import Path
 
 import pytest
 from click.testing import CliRunner
-from typer.main import get_command
 
-import agnette.agm.cli as cli
 from agnette.agl.ir.ids import NominalId
 from agnette.agl.ir.reserved_nominals import (
     require_reserved_enum_member_id,
@@ -52,6 +50,7 @@ from tests._agl_helpers import (
 from tests._agl_helpers import (
     unopened_repl_session as _unopened_session,
 )
+from tests._cli_command import agm_command
 from tests._exec_helpers import exec_args_no_trace, write_home_config
 
 # ---------------------------------------------------------------------------
@@ -522,7 +521,7 @@ class TestCheckNeverSeedsEngineSettings:
         agl_file.write_text('program def main() -> unit =\n  print "hi"\n')
 
         result = CliRunner().invoke(
-            get_command(cli.app),
+            agm_command(),
             ["check", "--sandbox", "Native", str(agl_file)],
             prog_name="agm",
         )

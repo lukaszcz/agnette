@@ -15,9 +15,6 @@ import decimal
 import json
 import os
 import re
-import stat
-import subprocess
-import sys
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
@@ -25,9 +22,7 @@ from typing import Protocol
 
 import pytest
 from click.testing import CliRunner, Result
-from typer.main import get_command
 
-import agnette.agm.cli as cli
 import agnette.agm.commands.exec as exec_command
 from agnette.agm.cli_support.exec_args import ExecArgs
 from agnette.agm.commands import exec_program as exec_engine
@@ -36,6 +31,7 @@ from agnette.packages.store import global_store
 from agnette.version import AGM_VERSION
 from tests._agl_helpers import count_typechecks, write_file_program, write_sandbox_home
 from tests._agm_helpers import invoke_agm
+from tests._cli_command import agm_command
 from tests._engine_flags import engine_flag_tokens, exec_args_with
 from tests._exec_helpers import (
     exec_args_no_trace,
@@ -76,7 +72,7 @@ def runner() -> CliRunner:
 
 
 def invoke(runner: CliRunner, argv: list[str]) -> Result:
-    return runner.invoke(get_command(cli.app), argv, prog_name="agm", catch_exceptions=False)
+    return runner.invoke(agm_command(), argv, prog_name="agm", catch_exceptions=False)
 
 
 def inline_args(code: str, *, argument_tokens: list[str] | None = None) -> ExecArgs:
@@ -432,28 +428,24 @@ class TestModuleParameterHostInputs:
 
         assert capsys.readouterr().out == "false\ntrue\n"
 
-    @pytest.mark.parametrize(
-        ("tokens", "expected"),
-        [
-            (["--file", "result.txt"], 'Option::Some(value = "result.txt")\n'),
-            (["--no-file"], "Option::None\n"),
-            (["--file", "default"], "Optional::Default\n"),
-        ],
-    )
     def test_optional_module_parameter_cli_forms(
         self,
         tmp_path: Path,
         monkeypatch: pytest.MonkeyPatch,
         capsys: pytest.CaptureFixture[str],
-        tokens: list[str],
-        expected: str,
+        subtests: pytest.Subtests,
     ) -> None:
         self._context(tmp_path, monkeypatch)
         source = "@param let file: Optional[path] = Default\nprint file\n"
+        for tokens, expected in (
+            (["--file", "result.txt"], 'Option::Some(value = "result.txt")\n'),
+            (["--no-file"], "Option::None\n"),
+            (["--file", "default"], "Optional::Default\n"),
+        ):
+            with subtests.test(tokens=tokens):
+                exec_engine.run(inline_args(source, argument_tokens=tokens))
 
-        exec_engine.run(inline_args(source, argument_tokens=tokens))
-
-        assert capsys.readouterr().out == expected
+                assert capsys.readouterr().out == expected
 
     def test_optional_module_parameter_config_default(
         self,
@@ -508,22 +500,24 @@ class TestExecArgsParsing:
         args = recorded_runs[0]
         assert getattr(args, "file") == str(agl_file)
 
-    @pytest.mark.parametrize(("flag", "expected"), [("--echo", True), ("--no-echo", False)])
     def test_agent_output_echo_flags(
         self,
         runner: CliRunner,
         tmp_path: Path,
         recorded_runs: list[object],
-        flag: str,
-        expected: bool,
+        subtests: pytest.Subtests,
     ) -> None:
         agl_file = tmp_path / "test.agl"
         write_file_program(agl_file, "let x = 1\n")
+        for flag, expected in (
+            ("--echo", True),
+            ("--no-echo", False),
+        ):
+            with subtests.test(flag=flag):
+                result = invoke(runner, ["exec", flag, str(agl_file)])
 
-        result = invoke(runner, ["exec", flag, str(agl_file)])
-
-        assert result.exit_code == 0
-        assert getattr(recorded_runs[0], "echo") is expected
+                assert result.exit_code == 0
+                assert getattr(recorded_runs[-1], "echo") is expected
 
     def test_exec_param_token_after_file(
         self, runner: CliRunner, tmp_path: Path, recorded_runs: list[object]
@@ -591,22 +585,26 @@ class TestExecArgsParsing:
         assert result.exit_code == 1
         assert typechecks() == 1
 
-    @pytest.mark.parametrize("value", ["-pnot-a-program", "-csource", "-Idir"])
     def test_exec_preserves_an_attached_host_option_as_a_program_value(
         self,
         runner: CliRunner,
         tmp_path: Path,
         recorded_runs: list[object],
-        value: str,
+        subtests: pytest.Subtests,
     ) -> None:
         agl_file = tmp_path / "test.agl"
         write_file_program(agl_file, "program def main(@arg-named msg: text) -> unit = ()\n")
+        for value in (
+            "-pnot-a-program",
+            "-csource",
+            "-Idir",
+        ):
+            with subtests.test(value=value):
+                result = invoke(runner, ["exec", str(agl_file), "--msg", value])
 
-        result = invoke(runner, ["exec", str(agl_file), "--msg", value])
-
-        assert result.exit_code == 0
-        assert getattr(recorded_runs[0], "argument_tokens") == ["--msg", value]
-        assert getattr(recorded_runs[0], "program") is None
+                assert result.exit_code == 0
+                assert getattr(recorded_runs[-1], "argument_tokens") == ["--msg", value]
+                assert getattr(recorded_runs[-1], "program") is None
 
     def test_exec_does_not_treat_a_host_option_value_as_a_program_option(
         self, runner: CliRunner, tmp_path: Path, recorded_runs: list[object]
@@ -684,27 +682,28 @@ class TestExecArgsParsing:
         args = recorded_runs[0]
         assert getattr(args, "argument_tokens") == ["--a", "1", "--b", "2"]
 
-    @pytest.mark.parametrize(
-        "flags",
-        [
+    def test_exec_engine_setting_flags_before_the_file_reach_the_program_tokens(
+        self,
+        runner: CliRunner,
+        tmp_path: Path,
+        recorded_runs: list[object],
+        subtests: pytest.Subtests,
+    ) -> None:
+        agl_file = tmp_path / "test.agl"
+        write_file_program(agl_file, "let x = 1\n")
+        for flags in (
             ["--strict-json"],
             ["--no-strict-json"],
             ["--agent", 'AgentCommand("echo agent")'],
             ["--trace-file", "/tmp/out.log"],
             ["--no-trace"],
-        ],
-    )
-    def test_exec_engine_setting_flags_before_the_file_reach_the_program_tokens(
-        self, runner: CliRunner, tmp_path: Path, recorded_runs: list[object], flags: list[str]
-    ) -> None:
-        agl_file = tmp_path / "test.agl"
-        write_file_program(agl_file, "let x = 1\n")
+        ):
+            with subtests.test(flags=flags):
+                result = invoke(runner, ["exec", *flags, str(agl_file)])
+                assert result.exit_code == 0
 
-        result = invoke(runner, ["exec", *flags, str(agl_file)])
-        assert result.exit_code == 0
-
-        assert getattr(recorded_runs[0], "argument_tokens") == flags
-        assert getattr(recorded_runs[0], "file") == str(agl_file)
+                assert getattr(recorded_runs[-1], "argument_tokens") == flags
+                assert getattr(recorded_runs[-1], "file") == str(agl_file)
 
     def test_exec_program_flag(
         self, runner: CliRunner, tmp_path: Path, recorded_runs: list[object]
@@ -1279,28 +1278,33 @@ class TestExecLogFileValidatedUpFront:
 class TestExecBlankOptionTextFlags:
     """A blank ``--timeout``/``--trace-file`` value is an error, never absence."""
 
-    @pytest.mark.parametrize("flag", ["timeout", "trace_file"])
-    @pytest.mark.parametrize("blank", ["", " "])
     def test_blank_flag_value_exits_1_before_running(
         self,
-        flag: str,
-        blank: str,
         tmp_path: Path,
         monkeypatch: pytest.MonkeyPatch,
         capsys: pytest.CaptureFixture[str],
+        subtests: pytest.Subtests,
     ) -> None:
         monkeypatch.chdir(tmp_path)
         agl_file = tmp_path / "test.agl"
         write_file_program(agl_file, 'program def main() -> unit =\n  print "should-not-run"\n')
+        for flag in (
+            "timeout",
+            "trace_file",
+        ):
+            for blank in (
+                "",
+                " ",
+            ):
+                with subtests.test(flag=flag, blank=blank):
+                    with pytest.raises(SystemExit) as exc_info:
+                        exec_command.run(exec_args_with(exec_file_args(agl_file), **{flag: blank}))
 
-        with pytest.raises(SystemExit) as exc_info:
-            exec_command.run(exec_args_with(exec_file_args(agl_file), **{flag: blank}))
-
-        assert exc_info.value.code == 1
-        captured = capsys.readouterr()
-        assert captured.err
-        assert "should-not-run" not in captured.out
-        assert not (tmp_path / " ").exists()
+                    assert exc_info.value.code == 1
+                    captured = capsys.readouterr()
+                    assert captured.err
+                    assert "should-not-run" not in captured.out
+                    assert not (tmp_path / " ").exists()
 
 
 class TestExecCommandEdgePaths:
@@ -1717,23 +1721,28 @@ class TestExecConfigWiring:
         assert err.startswith("prog.agl:1:")
         assert "forever" not in err
 
-    @pytest.mark.parametrize("raw", ['"forever"', '"0"', '"0s"', "99999999999"])
     def test_invalid_timeout_config_exits_cleanly(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, raw: str
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, subtests: pytest.Subtests
     ) -> None:
-
         home = tmp_path / "home"
         (home / ".agm").mkdir(parents=True)
-        (home / ".agm" / "config.toml").write_text(f"[exec]\ntimeout = {raw}\n")
         agl_file = tmp_path / "prog.agl"
         write_file_program(agl_file, "let x = 1\n")
 
         use_home(monkeypatch, home, tmp_path)
+        for raw in (
+            '"forever"',
+            '"0"',
+            '"0s"',
+            "99999999999",
+        ):
+            with subtests.test(raw=raw):
+                (home / ".agm" / "config.toml").write_text(f"[exec]\ntimeout = {raw}\n")
 
-        with pytest.raises(SystemExit) as exc_info:
-            exec_command.run(ExecArgs(file=str(agl_file), argument_tokens=["--no-trace"]))
+                with pytest.raises(SystemExit) as exc_info:
+                    exec_command.run(ExecArgs(file=str(agl_file), argument_tokens=["--no-trace"]))
 
-        assert exc_info.value.code == 1
+                assert exc_info.value.code == 1
 
 
 class TestExecFFI:
@@ -1919,91 +1928,19 @@ class TestExecBinaryFileError:
         assert captured.out == ""
 
 
-def _install_marker_runner(directory: Path, env: dict[str, str], *, name: str, marker: str) -> Path:
-    """Install a fake runner *name* that echoes *marker* plus the prompt-file path.
-
-    The script prints two lines: the marker (identifying WHICH runner ran) and
-    ``prompt-file=<path>`` (the prompt-file argument it received).  This lets a
-    test assert both the resolved command and that ``%{PROMPT_FILE}`` / ``@file``
-    substitution delivered a real path to the runner.
-    """
-    directory.mkdir(parents=True, exist_ok=True)
-    runner = directory / name
-    runner.write_text(
-        "#!/bin/bash\n"
-        f'echo "{marker}"\n'
-        'for arg in "$@"; do\n'
-        '  if [[ "$arg" == @* ]]; then\n'
-        '    echo "prompt-file=${arg#@}"\n'
-        '  elif [[ -f "$arg" ]]; then\n'
-        '    echo "prompt-file=$arg"\n'
-        "  fi\n"
-        "done\n"
-    )
-    runner.chmod(runner.stat().st_mode | stat.S_IEXEC)
-    if str(directory) not in env["PATH"].split(":"):
-        env["PATH"] = str(directory) + ":" + env["PATH"]
-    return runner
-
-
-def _install_argv_echo_runner(
-    directory: Path, env: dict[str, str], *, name: str, marker: str
-) -> Path:
-    """Install a fake runner *name* that echoes *marker* plus every raw argument.
-
-    Unlike ``_install_marker_runner`` (which normalizes ``@file`` / existing-file
-    arguments into a ``prompt-file=<path>`` line), this runner echoes each argv
-    entry verbatim as ``arg=<raw>``.  That makes the difference between the
-    ``%{PROMPT_FILE}`` placeholder branch (mid-argument substitution, e.g.
-    ``--file=/abs/path``) and the bare-``@file`` append fallback (a separate
-    trailing ``@/abs/path`` argument) observable in stdout.
-    """
-    directory.mkdir(parents=True, exist_ok=True)
-    runner = directory / name
-    runner.write_text(
-        f'#!/bin/bash\necho "{marker}"\nfor arg in "$@"; do\n  echo "arg=$arg"\ndone\n'
-    )
-    runner.chmod(runner.stat().st_mode | stat.S_IEXEC)
-    if str(directory) not in env["PATH"].split(":"):
-        env["PATH"] = str(directory) + ":" + env["PATH"]
-    return runner
-
-
 class TestExecAgentValues:
     """Encoded Agent values select their own builders, not legacy runner maps."""
 
-    def _run_agm_exec(
-        self, args: list[str], *, env: dict[str, str], cwd: Path
-    ) -> "subprocess.CompletedProcess[str]":
-        return subprocess.run(
-            [sys.executable, "-m", "agnette.agm.cli", "exec", *args],
-            capture_output=True,
-            text=True,
-            env=env,
-            cwd=str(cwd),
-            check=False,
+    def test_agent_command_selects_its_own_runner_and_receives_the_prompt_file(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        runner = tmp_path / "bin" / "value-runner"
+        runner.parent.mkdir()
+        runner.write_text(
+            '#!/bin/bash\necho "FROM-VALUE"\nfor arg in "$@"; do\n  echo "arg=$arg"\ndone\n'
         )
-
-    def test_agent_command_selects_its_own_runner(self, tmp_path: Path) -> None:
-        env = dict(os.environ)
-        env.setdefault("HOME", str(Path.home()))
-        _install_marker_runner(tmp_path / "bin", env, name="value-runner", marker="FROM-VALUE")
-        agl_file = tmp_path / "prog.agl"
-        write_file_program(
-            agl_file,
-            'let impl = AgentCommand("value-runner \\%{SESSION_ID}")\n'
-            'let x = impl.ask("do it", sandbox = AgentSandbox::Disabled)\n'
-            "print x\n",
-        )
-        result = self._run_agm_exec([str(agl_file), "--no-trace"], env=env, cwd=tmp_path)
-
-        assert result.returncode == 0, result.stderr
-        assert "FROM-VALUE" in result.stdout
-
-    def test_agent_command_preserves_prompt_file_substitution(self, tmp_path: Path) -> None:
-        env = dict(os.environ)
-        env.setdefault("HOME", str(Path.home()))
-        _install_argv_echo_runner(tmp_path / "bin", env, name="value-runner", marker="FROM-VALUE")
+        runner.chmod(0o755)
+        monkeypatch.setenv("PATH", f"{runner.parent}:{os.environ['PATH']}")
         agl_file = tmp_path / "prog.agl"
         write_file_program(
             agl_file,
@@ -2011,27 +1948,33 @@ class TestExecAgentValues:
             'let x = impl.ask("do it", sandbox = AgentSandbox::Disabled)\nprint x\n',
         )
 
-        result = self._run_agm_exec([str(agl_file), "--no-trace"], env=env, cwd=tmp_path)
+        assert exec_command.run(exec_args_no_trace(agl_file)) is None
 
-        assert result.returncode == 0, result.stderr
-        assert re.search(r"^arg=--file=/", result.stdout, re.MULTILINE)
-        assert "arg=@/" not in result.stdout
+        printed = capsys.readouterr().out
+        assert "FROM-VALUE" in printed
+        assert re.search(r"^arg=--file=/", printed, re.MULTILINE)
+        assert "arg=@/" not in printed
 
 
 class TestExecTimeoutAndLogFileFlags:
     """CLI ``--timeout`` / ``--no-timeout`` resolution."""
 
-    @pytest.mark.parametrize("timeout", ["not-a-duration", "0", "0s", "9" * 11])
     def test_cli_invalid_timeout_exits_1(
-        self, tmp_path: Path, capsys: pytest.CaptureFixture[str], timeout: str
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str], subtests: pytest.Subtests
     ) -> None:
         agl_file = tmp_path / "prog.agl"
         write_file_program(agl_file, "let x = 1\nx\n")
-
-        with pytest.raises(SystemExit) as exc_info:
-            exec_command.run(exec_args_no_trace(agl_file, timeout=timeout))
-        assert exc_info.value.code == 1
-        assert "timeout" in capsys.readouterr().err
+        for timeout in (
+            "not-a-duration",
+            "0",
+            "0s",
+            "9" * 11,
+        ):
+            with subtests.test(timeout=timeout):
+                with pytest.raises(SystemExit) as exc_info:
+                    exec_command.run(exec_args_no_trace(agl_file, timeout=timeout))
+                assert exc_info.value.code == 1
+                assert "timeout" in capsys.readouterr().err
 
     @staticmethod
     def _echoed_agent_output(
@@ -3092,20 +3035,24 @@ class TestProgramValueArguments:
         assert exc_info.value.code == 1
         assert "bogus" in capsys.readouterr().err
 
-    @pytest.mark.parametrize("tokens", [["abc"], []], ids=["bad-value", "missing"])
     def test_a_program_argument_error_shows_the_help_page_a_help_request_shows(
-        self, tmp_path: Path, capsys: pytest.CaptureFixture[str], tokens: list[str]
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str], subtests: pytest.Subtests
     ) -> None:
         agl_file = tmp_path / "prog.agl"
         write_file_program(agl_file, "program def main(count: int) -> unit = print count\n")
-        assert print_exec_help(tokens=["--help"], file=str(agl_file), code=None)
-        help_page = capsys.readouterr().out
+        for tokens in (
+            ["abc"],
+            [],
+        ):
+            with subtests.test(tokens=tokens):
+                assert print_exec_help(tokens=["--help"], file=str(agl_file), code=None)
+                help_page = capsys.readouterr().out
 
-        with pytest.raises(SystemExit) as exc_info:
-            exec_command.run(exec_args_no_trace(agl_file, argument_tokens=tokens))
+                with pytest.raises(SystemExit) as exc_info:
+                    exec_command.run(exec_args_no_trace(agl_file, argument_tokens=tokens))
 
-        assert exc_info.value.code == 1
-        assert capsys.readouterr().err.endswith(f"\n\n{help_page}")
+                assert exc_info.value.code == 1
+                assert capsys.readouterr().err.endswith(f"\n\n{help_page}")
 
     def test_an_end_of_options_marker_ends_program_option_parsing(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
@@ -3238,9 +3185,8 @@ class TestProgramOptionAttributesCLI:
     argument tokens reach ``agm exec``.
     """
 
-    @pytest.mark.parametrize("flag", ["--out", "-O"])
     def test_alternative_option_spellings(
-        self, tmp_path: Path, capsys: pytest.CaptureFixture[str], flag: str
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str], subtests: pytest.Subtests
     ) -> None:
         agl_file = tmp_path / "prog.agl"
         write_file_program(
@@ -3248,8 +3194,13 @@ class TestProgramOptionAttributesCLI:
             'program def main(@opt-name("output", "out") @opt-short("o", "O") '
             'value: text = "default") -> unit = print value\n',
         )
-        exec_command.run(exec_args_no_trace(agl_file, argument_tokens=[flag, "chosen"]))
-        assert capsys.readouterr().out == "chosen\n"
+        for flag in (
+            "--out",
+            "-O",
+        ):
+            with subtests.test(flag=flag):
+                exec_command.run(exec_args_no_trace(agl_file, argument_tokens=[flag, "chosen"]))
+                assert capsys.readouterr().out == "chosen\n"
 
     @pytest.mark.parametrize("parameter", ["value: text", 'value: text = "default"'])
     def test_ordered_environment_aliases(
@@ -3291,9 +3242,8 @@ class TestProgramOptionAttributesCLI:
         exec_command.run(exec_args_no_trace(agl_file))
         assert capsys.readouterr().out == "configured\n"
 
-    @pytest.mark.parametrize("flag", ["--out", "-O"])
     def test_module_parameter_aliases(
-        self, tmp_path: Path, capsys: pytest.CaptureFixture[str], flag: str
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str], subtests: pytest.Subtests
     ) -> None:
         agl_file = tmp_path / "prog.agl"
         write_file_program(
@@ -3301,8 +3251,13 @@ class TestProgramOptionAttributesCLI:
             '@param @opt-name("output", "out") @opt-short("o", "O") '
             'let value: text = "default"\nprogram def main() -> unit = print value\n',
         )
-        exec_command.run(exec_args_no_trace(agl_file, argument_tokens=[flag, "chosen"]))
-        assert capsys.readouterr().out == "chosen\n"
+        for flag in (
+            "--out",
+            "-O",
+        ):
+            with subtests.test(flag=flag):
+                exec_command.run(exec_args_no_trace(agl_file, argument_tokens=[flag, "chosen"]))
+                assert capsys.readouterr().out == "chosen\n"
 
     def test_boolean_alias_negation(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
@@ -3471,81 +3426,61 @@ class TestProgramOptionAttributesCLI:
         assert exec_command.run(exec_args_no_trace(agl_file, argument_tokens=["--", "-5"])) is None
         assert capsys.readouterr().out == "-5\n"
 
-    @pytest.mark.parametrize("flag", ["-m", "--mode", "--kind"])
     def test_a_required_unzoned_parameter_with_a_name_attribute_stays_flag_addressed(
-        self, tmp_path: Path, capsys: pytest.CaptureFixture[str], flag: str
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str], subtests: pytest.Subtests
     ) -> None:
         agl_file = tmp_path / "prog.agl"
-        source = (
-            'program def main(@opt-short("m") mode: text) -> unit = print mode\n'
-            if flag != "--kind"
-            else 'program def main(@opt-name("kind") mode: text) -> unit = print mode\n'
-        )
-        write_file_program(agl_file, source)
+        for flag in (
+            "-m",
+            "--mode",
+            "--kind",
+        ):
+            with subtests.test(flag=flag):
+                source = (
+                    'program def main(@opt-short("m") mode: text) -> unit = print mode\n'
+                    if flag != "--kind"
+                    else 'program def main(@opt-name("kind") mode: text) -> unit = print mode\n'
+                )
+                write_file_program(agl_file, source)
 
-        assert exec_command.run(exec_args_no_trace(agl_file, argument_tokens=[flag, "x"])) is None
-        assert capsys.readouterr().out == "x\n"
+                assert (
+                    exec_command.run(exec_args_no_trace(agl_file, argument_tokens=[flag, "x"]))
+                    is None
+                )
+                assert capsys.readouterr().out == "x\n"
 
-    @pytest.mark.parametrize(
-        ("type_", "tokens", "expected"),
-        [
-            ("Option[text]", ["--x", "foo", "bar"], 'Option::Some(value = "foo")\nbar\n'),
-            ("Option[text]", ["bar", "--x=foo"], 'Option::Some(value = "foo")\nbar\n'),
-            ("Option[text]", ["--no-x", "bar"], "Option::None\nbar\n"),
-            ("Optional[text]", ["--x", "foo", "bar"], 'Option::Some(value = "foo")\nbar\n'),
-            ("Optional[text]", ["--x", "default", "bar"], "Optional::Default\nbar\n"),
-            ("Optional[text]", ["--no-x", "bar"], "Option::None\nbar\n"),
-            ("bool", ["--x", "bar"], "true\nbar\n"),
-            ("bool", ["--no-x", "bar"], "false\nbar\n"),
-        ],
-    )
     def test_a_required_unzoned_parameter_with_a_negative_polarity_stays_flag_addressed(
-        self,
-        tmp_path: Path,
-        capsys: pytest.CaptureFixture[str],
-        type_: str,
-        tokens: list[str],
-        expected: str,
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str], subtests: pytest.Subtests
     ) -> None:
         """A positional slot cannot spell ``--no-x``, so these never become one."""
+        some_foo, none = 'Option::Some(value = "foo")\n', "Option::None\n"
         agl_file = tmp_path / "prog.agl"
-        agl_file.write_text(f"program def main(x: {type_}, y: text)\n  print(x)\n  print(y)\n")
+        for type_, accepted in {
+            "Option[text]": [
+                (["--x", "foo", "bar"], some_foo),
+                (["bar", "--x=foo"], some_foo),
+                (["--no-x", "bar"], none),
+            ],
+            "Optional[text]": [
+                (["--x", "foo", "bar"], some_foo),
+                (["--x", "default", "bar"], "Optional::Default\n"),
+                (["--no-x", "bar"], none),
+            ],
+            "bool": [(["--x", "bar"], "true\n"), (["--no-x", "bar"], "false\n")],
+        }.items():
+            agl_file.write_text(f"program def main(x: {type_}, y: text)\n  print(x)\n  print(y)\n")
+            for tokens, printed in accepted:
+                with subtests.test(type_=type_, tokens=tokens):
+                    exec_command.run(exec_args_no_trace(agl_file, argument_tokens=tokens))
+                    assert capsys.readouterr().out == f"{printed}bar\n"
+            with subtests.test(type_=type_, tokens="positional only"):
+                with pytest.raises(SystemExit) as exc_info:
+                    exec_command.run(exec_args_no_trace(agl_file, argument_tokens=["true", "bar"]))
+                assert exc_info.value.code == 1
+                assert capsys.readouterr().out == ""
 
-        assert exec_command.run(exec_args_no_trace(agl_file, argument_tokens=tokens)) is None
-        assert capsys.readouterr().out == expected
-
-    @pytest.mark.parametrize("type_", ["Option[text]", "Optional[text]", "bool"])
-    def test_a_required_unzoned_parameter_with_a_negative_polarity_fills_no_positional_slot(
-        self, tmp_path: Path, capsys: pytest.CaptureFixture[str], type_: str
-    ) -> None:
-        agl_file = tmp_path / "prog.agl"
-        agl_file.write_text(f"program def main(x: {type_}, y: text)\n  print(x)\n  print(y)\n")
-
-        with pytest.raises(SystemExit) as exc_info:
-            exec_command.run(exec_args_no_trace(agl_file, argument_tokens=["true", "bar"]))
-
-        assert exc_info.value.code == 1
-        assert capsys.readouterr().out == ""
-
-    @pytest.mark.parametrize(
-        ("tokens", "expected"),
-        [
-            (["Red", "foo"], 'Option::Some(value = Color::Red)\nOption::Some(value = "foo")\n'),
-            (["Red", "default"], "Option::Some(value = Color::Red)\nOptional::Default\n"),
-            (
-                ["Red", "--tag", "foo"],
-                'Option::Some(value = Color::Red)\nOption::Some(value = "foo")\n',
-            ),
-            (["Red", "--no-tag"], "Option::Some(value = Color::Red)\nOption::None\n"),
-            (["Red"], "Option::Some(value = Color::Red)\nOptional::Default\n"),
-        ],
-    )
     def test_a_positional_token_for_an_optional_slot_supplies_some(
-        self,
-        tmp_path: Path,
-        capsys: pytest.CaptureFixture[str],
-        tokens: list[str],
-        expected: str,
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str], subtests: pytest.Subtests
     ) -> None:
         """A positional token reads ``T`` exactly as the flag's value does."""
         agl_file = tmp_path / "prog.agl"
@@ -3555,9 +3490,21 @@ class TestProgramOptionAttributesCLI:
             "  @arg-pos color: Option[Color], @arg-std tag: Optional[text] = Default\n"
             ")\n  print(color)\n  print(tag)\n"
         )
-
-        assert exec_command.run(exec_args_no_trace(agl_file, argument_tokens=tokens)) is None
-        assert capsys.readouterr().out == expected
+        for tokens, expected in (
+            (["Red", "foo"], 'Option::Some(value = Color::Red)\nOption::Some(value = "foo")\n'),
+            (["Red", "default"], "Option::Some(value = Color::Red)\nOptional::Default\n"),
+            (
+                ["Red", "--tag", "foo"],
+                'Option::Some(value = Color::Red)\nOption::Some(value = "foo")\n',
+            ),
+            (["Red", "--no-tag"], "Option::Some(value = Color::Red)\nOption::None\n"),
+            (["Red"], "Option::Some(value = Color::Red)\nOptional::Default\n"),
+        ):
+            with subtests.test(tokens=tokens):
+                assert (
+                    exec_command.run(exec_args_no_trace(agl_file, argument_tokens=tokens)) is None
+                )
+                assert capsys.readouterr().out == expected
 
     def test_a_positional_token_for_an_optional_slot_is_not_read_as_the_whole_option(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
@@ -3604,7 +3551,7 @@ class TestProgramOptionAttributesCLI:
             "  | Custom(level: int = 1)\n\n"
             f"program def main({declaration})\n  print(mode)\n"
         )
-        completer = ZshComplete(get_command(cli.app), {}, "agm", "_AGM_COMPLETE")
+        completer = ZshComplete(agm_command(), {}, "agm", "_AGM_COMPLETE")
 
         offered = [
             item.value for item in completer.get_completions(["exec", str(agl_file), *prefix], "")
@@ -4134,13 +4081,12 @@ class TestExecFileSelectorTokens:
         assert result.output == "World\n"
 
 
-@pytest.mark.parametrize("custom_parse", [False, True])
 def test_invalid_engine_default_is_a_configuration_diagnostic(
-    custom_parse: bool,
     tmp_path: Path,
     copy_stdlib: Callable[[Path], Path],
     monkeypatch: pytest.MonkeyPatch,
     runner: CliRunner,
+    subtests: pytest.Subtests,
 ) -> None:
     home = tmp_path / "home"
     (home / ".agm").mkdir(parents=True)
@@ -4156,20 +4102,23 @@ def test_invalid_engine_default_is_a_configuration_diagnostic(
     )
     monkeypatch.setenv("AGM_STDLIB", str(lib_root))
     entry = tmp_path / "main.agl"
-    source = (
+    own_parse = (
         "record Tag\n  text: text\ninstance Parse[Tag]\n  def parse(source, origin) = Tag(source)\n"
-        if custom_parse
-        else ""
     )
-    source += f'program def main(value: {"Tag" if custom_parse else "text"}) = print "ok"\n'
-    entry.write_text(source, encoding="utf-8")
 
-    result = invoke(runner, ["exec", str(entry), "value"])
+    for declarations, parameter_type in (("", "text"), (own_parse, "Tag")):
+        with subtests.test(parameter_type=parameter_type):
+            entry.write_text(
+                f'{declarations}program def main(value: {parameter_type}) = print "ok"\n',
+                encoding="utf-8",
+            )
 
-    assert result.exit_code == 1
-    assert "agent" in result.output
-    assert "Traceback" not in result.output
-    assert result.exception is None or isinstance(result.exception, SystemExit)
+            result = invoke(runner, ["exec", str(entry), "value"])
+
+            assert result.exit_code == 1
+            assert "agent" in result.output
+            assert "Traceback" not in result.output
+            assert result.exception is None or isinstance(result.exception, SystemExit)
 
 
 class TestNegatedConstantDefaults:
@@ -4313,9 +4262,8 @@ class TestAgentDecodeWithNoStdlib:
 class TestProgramArgumentValueOrigin:
     """A malformed program-argument value names the option it was typed with."""
 
-    @pytest.mark.parametrize("flag", ["--count", "-n", "--number"])
     def test_the_typed_flag_is_named(
-        self, tmp_path: Path, capsys: pytest.CaptureFixture[str], flag: str
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str], subtests: pytest.Subtests
     ) -> None:
         from agnette.agm.cli_support.exec_args import ExecArgs
 
@@ -4326,14 +4274,19 @@ class TestProgramArgumentValueOrigin:
             '  @opt-short("n") @opt-name("count", "number") @arg-named count: int = 1,\n'
             ") -> unit = print count\n",
         )
+        for flag in (
+            "--count",
+            "-n",
+            "--number",
+        ):
+            with subtests.test(flag=flag):
+                with pytest.raises(SystemExit):
+                    exec_command.run(
+                        ExecArgs(file=str(agl_file), argument_tokens=["--no-trace", flag, "x"])
+                    )
 
-        with pytest.raises(SystemExit):
-            exec_command.run(
-                ExecArgs(file=str(agl_file), argument_tokens=["--no-trace", flag, "x"])
-            )
-
-        err = capsys.readouterr().err
-        assert f"from {flag}:" in err
+                err = capsys.readouterr().err
+                assert f"from {flag}:" in err
 
     @pytest.mark.parametrize(
         "source",
@@ -4427,24 +4380,28 @@ class TestUncaughtExceptionReport:
 class TestModuleSearchRootChecks:
     """A CLI root must be a directory; a configured one that is not is skipped with a warning."""
 
-    @pytest.mark.parametrize("make_file", [False, True])
     def test_a_cli_root_that_is_no_directory_is_an_error(
-        self, tmp_path: Path, capsys: pytest.CaptureFixture[str], make_file: bool
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str], subtests: pytest.Subtests
     ) -> None:
         agl_file = tmp_path / "prog.agl"
         write_file_program(agl_file, 'program def main() -> unit = print "ran"\n')
         root = tmp_path / "lbi"
-        if make_file:
-            root.write_text("")
+        for make_file in (
+            False,
+            True,
+        ):
+            with subtests.test(make_file=make_file):
+                if make_file:
+                    root.write_text("")
 
-        with pytest.raises(SystemExit) as exc_info:
-            exec_command.run(exec_args_no_trace(agl_file, module_paths=[str(root)]))
+                with pytest.raises(SystemExit) as exc_info:
+                    exec_command.run(exec_args_no_trace(agl_file, module_paths=[str(root)]))
 
-        captured = capsys.readouterr()
-        assert exc_info.value.code == 1
-        assert captured.out == ""
-        assert str(root) in captured.err
-        assert "-I" in captured.err
+                captured = capsys.readouterr()
+                assert exc_info.value.code == 1
+                assert captured.out == ""
+                assert str(root) in captured.err
+                assert "-I" in captured.err
 
     def test_a_missing_configured_root_is_skipped_with_a_warning(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
@@ -4532,24 +4489,21 @@ class TestUndispatchableAgentOrigin:
 class TestAgentHostSyntax:
     """``--agent`` accepts every host-facing ``Agent`` syntax form."""
 
-    @pytest.mark.parametrize(
-        "literal",
-        [
-            'Agent::AgentCommand(command = "echo hi")',
-            '{"$case": "AgentCommand", "command": "echo hi"}',
-        ],
-    )
     def test_qualified_constructor_and_tagged_json_are_both_accepted(
-        self, tmp_path: Path, capsys: pytest.CaptureFixture[str], literal: str
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str], subtests: pytest.Subtests
     ) -> None:
         agl_file = tmp_path / "prog.agl"
         write_file_program(agl_file, "import std/config\nprint std/config::agent\n")
+        for literal in (
+            'Agent::AgentCommand(command = "echo hi")',
+            '{"$case": "AgentCommand", "command": "echo hi"}',
+        ):
+            with subtests.test(literal=literal):
+                assert exec_command.run(exec_args_no_trace(agl_file, agent=literal)) is None
 
-        assert exec_command.run(exec_args_no_trace(agl_file, agent=literal)) is None
-
-        rendered = capsys.readouterr().out
-        assert "AgentCommand" in rendered
-        assert "echo hi" in rendered
+                rendered = capsys.readouterr().out
+                assert "AgentCommand" in rendered
+                assert "echo hi" in rendered
 
 
 class TestExecProcessEnvironment:
@@ -4957,32 +4911,39 @@ class TestExecDevelopmentPackages:
 
         assert capsys.readouterr().out == f"{config_dir / 'data.txt'}\n" * 4
 
-    @pytest.mark.parametrize("value", ["42", '{ a = "x" }'])
-    @pytest.mark.parametrize("name", ["data", "extra"])
     def test_a_configured_path_that_is_no_text_is_an_error_naming_its_key_and_file(
         self,
         tmp_path: Path,
         monkeypatch: pytest.MonkeyPatch,
         capsys: pytest.CaptureFixture[str],
-        name: str,
-        value: str,
+        subtests: pytest.Subtests,
     ) -> None:
-        write_home_config(tmp_path, monkeypatch, f"[prog.main]\n{name} = {value}\n")
         source = tmp_path / "prog.agl"
         source.write_text(
             'program def main(data: path = "a", extra: Option[path] = None) -> unit =\n'
             '  print "ran"\n',
             encoding="utf-8",
         )
+        config_file = write_home_config(tmp_path, monkeypatch, "") / ".agm" / "config.toml"
+        for value in (
+            "42",
+            '{ a = "x" }',
+        ):
+            for name in (
+                "data",
+                "extra",
+            ):
+                with subtests.test(value=value, name=name):
+                    config_file.write_text(f"[prog.main]\n{name} = {value}\n")
 
-        with pytest.raises(SystemExit) as raised:
-            exec_engine.run(exec_args_no_trace(source))
+                    with pytest.raises(SystemExit) as raised:
+                        exec_engine.run(exec_args_no_trace(source))
 
-        captured = capsys.readouterr()
-        assert raised.value.code == 1
-        assert captured.out == ""
-        assert f"prog.main.{name}" in captured.err
-        assert str(Path("home", ".agm", "config.toml")) in captured.err
+                    captured = capsys.readouterr()
+                    assert raised.value.code == 1
+                    assert captured.out == ""
+                    assert f"prog.main.{name}" in captured.err
+                    assert str(Path("home", ".agm", "config.toml")) in captured.err
 
     def test_a_cli_path_value_stays_relative_to_the_invocation_directory(
         self,
@@ -5000,26 +4961,31 @@ class TestExecDevelopmentPackages:
 
         assert capsys.readouterr().out == "data.txt\n"
 
-    @pytest.mark.parametrize("value", ["lbl.txt", "%{LABEL_VAR}"])
     def test_a_non_path_parameter_spelled_like_a_path_engine_key_keeps_its_value(
         self,
         tmp_path: Path,
         monkeypatch: pytest.MonkeyPatch,
         capsys: pytest.CaptureFixture[str],
-        value: str,
+        subtests: pytest.Subtests,
     ) -> None:
         monkeypatch.setenv("LABEL_VAR", "expanded")
-        write_home_config(tmp_path, monkeypatch, f'[prog.main]\ntrace-file = "{value}"\n')
         source = tmp_path / "prog.agl"
         source.write_text(
             '@param @opt-name("trace-file") let tf: text = "none"\n'
             "program def main() -> unit =\n  print tf\n",
             encoding="utf-8",
         )
+        config_file = write_home_config(tmp_path, monkeypatch, "") / ".agm" / "config.toml"
+        for value in (
+            "lbl.txt",
+            "%{LABEL_VAR}",
+        ):
+            with subtests.test(value=value):
+                config_file.write_text(f'[prog.main]\ntrace-file = "{value}"\n')
 
-        exec_engine.run(exec_args_no_trace(source))
+                exec_engine.run(exec_args_no_trace(source))
 
-        assert capsys.readouterr().out == f"{value}\n"
+                assert capsys.readouterr().out == f"{value}\n"
 
     def test_a_config_reference_and_an_environment_hole_have_the_same_value(
         self,
@@ -5055,36 +5021,29 @@ class TestExecDevelopmentPackages:
 
         assert (config_dir / "t.log").read_text() != ""
 
-    @pytest.mark.parametrize(
-        ("tokens", "file_config", "error"),
-        [
-            (["--count", "x"], "", exec_engine.CommandUsageError),
-            ([], '[prog.main]\ncount = "x"\n', SystemExit),
-            (["--timeout", "x"], "", exec_engine.CommandUsageError),
-            ([], '[prog.main]\ntimeout = "x"\n', SystemExit),
-        ],
-        ids=["cli_param", "configured_param", "cli_engine", "configured_engine"],
-    )
     def test_a_bad_value_is_a_usage_error_only_when_the_command_line_supplied_it(
-        self,
-        tmp_path: Path,
-        monkeypatch: pytest.MonkeyPatch,
-        tokens: list[str],
-        file_config: str,
-        error: type[BaseException],
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, subtests: pytest.Subtests
     ) -> None:
-        write_home_config(tmp_path, monkeypatch, file_config)
         source = tmp_path / "prog.agl"
         source.write_text(
             "@param let count: int = 1\nprogram def main() -> unit =\n  print count\n",
             encoding="utf-8",
         )
+        config_file = write_home_config(tmp_path, monkeypatch, "") / ".agm" / "config.toml"
+        for tokens, file_config, error in (
+            (["--count", "x"], "", exec_engine.CommandUsageError),
+            ([], '[prog.main]\ncount = "x"\n', SystemExit),
+            (["--timeout", "x"], "", exec_engine.CommandUsageError),
+            ([], '[prog.main]\ntimeout = "x"\n', SystemExit),
+        ):
+            with subtests.test(tokens=tokens, file_config=file_config):
+                config_file.write_text(file_config)
 
-        with pytest.raises(error) as exc_info:
-            exec_engine.run(exec_args_no_trace(source, argument_tokens=tokens))
+                with pytest.raises(error) as exc_info:
+                    exec_engine.run(exec_args_no_trace(source, argument_tokens=tokens))
 
-        assert exc_info.type is error
-        assert getattr(exc_info.value, "code", 1) == 1
+                assert exc_info.type is error
+                assert getattr(exc_info.value, "code", 1) == 1
 
     def test_a_usage_error_leaves_configured_failures_to_the_error_output(
         self,
@@ -5252,17 +5211,17 @@ class TestExecDebugKeepsTempPaths:
         monkeypatch.setattr(tempfile, "tempdir", str(directory))
         return directory
 
-    @pytest.mark.parametrize(("flags", "kept"), (([], 0), (["--debug"], 1), (["--no-debug"], 0)))
     def test_debug_flag(
-        self, runner: CliRunner, tmp_path: Path, os_temp: Path, flags: list[str], kept: int
+        self, runner: CliRunner, tmp_path: Path, os_temp: Path, subtests: pytest.Subtests
     ) -> None:
         agl_file = tmp_path / "prog.agl"
         agl_file.write_text(self._PROGRAM)
+        for flags, kept in (([], 0), (["--no-debug"], 0), (["--debug"], 1)):
+            with subtests.test(flags=flags, kept=kept):
+                result = invoke(runner, ["exec", "--no-trace", *flags, str(agl_file)])
 
-        result = invoke(runner, ["exec", "--no-trace", *flags, str(agl_file)])
-
-        assert result.exit_code == 0
-        assert len(list(os_temp.iterdir())) == kept
+                assert result.exit_code == 0
+                assert len(list(os_temp.iterdir())) == kept
 
     @pytest.mark.parametrize(("debug", "kept"), ((None, 1), (False, 0)))
     def test_debug_config_and_cli_override(
@@ -5289,33 +5248,30 @@ class TestExecParseErrorRetriesSetting:
         "import std/config\nprogram def main() -> unit = print(config::parse-error-retries)\n"
     )
 
-    @pytest.mark.parametrize(
-        ("config", "flags", "expected"),
-        [
-            ("", [], "4"),
-            ("", ["--parse-error-retries", "2"], "2"),
-            ("[exec]\nparse-error-retries = 3\n", [], "3"),
-            ("[exec]\nparse-error-retries = 3\n[prog.main]\nparse-error-retries = 5\n", [], "5"),
-            ("[exec]\nparse-error-retries = 3\n", ["--parse-error-retries=0"], "0"),
-        ],
-    )
     def test_cli_and_config_seed_the_setting(
         self,
         runner: CliRunner,
         tmp_path: Path,
         monkeypatch: pytest.MonkeyPatch,
-        config: str,
-        flags: list[str],
-        expected: str,
+        subtests: pytest.Subtests,
     ) -> None:
-        write_home_config(tmp_path, monkeypatch, config)
         agl_file = tmp_path / "prog.agl"
         agl_file.write_text(self._PROGRAM)
+        config_file = write_home_config(tmp_path, monkeypatch, "") / ".agm" / "config.toml"
+        for config, flags, expected in (
+            ("", [], "4"),
+            ("", ["--parse-error-retries", "2"], "2"),
+            ("[exec]\nparse-error-retries = 3\n", [], "3"),
+            ("[exec]\nparse-error-retries = 3\n[prog.main]\nparse-error-retries = 5\n", [], "5"),
+            ("[exec]\nparse-error-retries = 3\n", ["--parse-error-retries=0"], "0"),
+        ):
+            with subtests.test(config=config, flags=flags):
+                config_file.write_text(config)
 
-        result = invoke(runner, ["exec", "--no-trace", *flags, str(agl_file)])
+                result = invoke(runner, ["exec", "--no-trace", *flags, str(agl_file)])
 
-        assert result.exit_code == 0, result.output
-        assert result.stdout == f"{expected}\n"
+                assert result.exit_code == 0, result.output
+                assert result.stdout == f"{expected}\n"
 
     def test_source_write_beats_the_cli(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
@@ -5345,12 +5301,19 @@ class TestExecParseErrorRetriesSetting:
 
         assert capsys.readouterr().out == "8\n"
 
-    @pytest.mark.parametrize(
-        ("config", "flags", "program", "exit_code"),
-        [
-            ("", ["--parse-error-retries", "-1"], _PROGRAM, 1),
-            ("[exec]\nparse-error-retries = -2\n", [], _PROGRAM, 1),
-            ("[prog.main]\nparse-error-retries = -2\n", [], _PROGRAM, 1),
+    def test_negative_values_are_rejected(
+        self,
+        runner: CliRunner,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        subtests: pytest.Subtests,
+    ) -> None:
+        agl_file = tmp_path / "prog.agl"
+        config_file = write_home_config(tmp_path, monkeypatch, "") / ".agm" / "config.toml"
+        for config, flags, program, exit_code in (
+            ("", ["--parse-error-retries", "-1"], self._PROGRAM, 1),
+            ("[exec]\nparse-error-retries = -2\n", [], self._PROGRAM, 1),
+            ("[prog.main]\nparse-error-retries = -2\n", [], self._PROGRAM, 1),
             (
                 "",
                 [],
@@ -5358,56 +5321,43 @@ class TestExecParseErrorRetriesSetting:
                 "program def main() -> unit = ()\n",
                 1,
             ),
-        ],
-    )
-    def test_negative_values_are_rejected(
-        self,
-        runner: CliRunner,
-        tmp_path: Path,
-        monkeypatch: pytest.MonkeyPatch,
-        config: str,
-        flags: list[str],
-        program: str,
-        exit_code: int,
-    ) -> None:
-        write_home_config(tmp_path, monkeypatch, config)
-        agl_file = tmp_path / "prog.agl"
-        agl_file.write_text(program)
+        ):
+            with subtests.test(config=config, flags=flags, program=program):
+                config_file.write_text(config)
+                agl_file.write_text(program)
 
-        result = invoke(runner, ["exec", "--no-trace", *flags, str(agl_file)])
+                result = invoke(runner, ["exec", "--no-trace", *flags, str(agl_file)])
 
-        assert result.exit_code == exit_code, result.output
+                assert result.exit_code == exit_code, result.output
 
 
 class TestExecConfigAttributeValidation:
     """Every ``@config`` engine value is validated, even one a higher tier overrides."""
 
-    @pytest.mark.parametrize(
-        ("entry", "flags"),
-        [
-            ("parse-error-retries = -3", ["--parse-error-retries", "2"]),
-            ("timeout = Some(0)", ["--timeout", "3s"]),
-            ('trace-file = Some("")', ["--no-trace"]),
-            ("timeout = Some(0)", []),
-        ],
-    )
     def test_invalid_value_exits_even_when_overridden(
         self,
         runner: CliRunner,
         tmp_path: Path,
         monkeypatch: pytest.MonkeyPatch,
-        entry: str,
-        flags: list[str],
+        subtests: pytest.Subtests,
     ) -> None:
         write_home_config(tmp_path, monkeypatch, "")
         agl_file = tmp_path / "prog.agl"
-        agl_file.write_text(
-            f"import std/config\n\n@config(config::{entry})\nprogram def main() -> unit = ()\n"
-        )
+        for entry, flags in (
+            ("parse-error-retries = -3", ["--parse-error-retries", "2"]),
+            ("timeout = Some(0)", ["--timeout", "3s"]),
+            ('trace-file = Some("")', ["--no-trace"]),
+            ("timeout = Some(0)", []),
+        ):
+            with subtests.test(entry=entry, flags=flags):
+                agl_file.write_text(
+                    f"import std/config\n\n@config(config::{entry})\n"
+                    "program def main() -> unit = ()\n"
+                )
 
-        result = invoke(runner, ["exec", "--no-trace", *flags, str(agl_file)])
+                result = invoke(runner, ["exec", "--no-trace", *flags, str(agl_file)])
 
-        assert result.exit_code == 1, result.output
+                assert result.exit_code == 1, result.output
 
     def test_invalid_value_is_reported_at_its_program(
         self, runner: CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -5437,9 +5387,12 @@ class TestTokensAroundTheFile:
         ") -> unit = print [label, region]\n"
     )
 
-    @pytest.mark.parametrize(
-        ("argv", "printed"),
-        [
+    def test_a_program_option_keeps_a_value_spelled_like_a_host_option(
+        self, tmp_path: Path, subtests: pytest.Subtests
+    ) -> None:
+        program = tmp_path / "prog.agl"
+        program.write_text(self.SOURCE, encoding="utf-8")
+        for argv, printed in (
             (["-p", "main", "FILE", "--label", "-c"], ["-c", ""]),
             (["-p", "main", "FILE", "-r", "-c"], ["", "-c"]),
             (["-p", "main", "FILE", "-r", "-"], ["", "-"]),
@@ -5452,30 +5405,15 @@ class TestTokensAroundTheFile:
             (["-p", "main", "FILE", "--label", "x", "-r", "-c"], ["x", "-c"]),
             (["-p", "main", "FILE", "--label", "-c", "-r", "--trace"], ["-c", "--trace"]),
             (["-p", "main", "FILE", "--no-stdlib", "--label", "-c"], ["-c", ""]),
-        ],
-    )
-    def test_a_program_option_keeps_a_value_spelled_like_a_host_option(
-        self, tmp_path: Path, argv: list[str], printed: list[str]
-    ) -> None:
-        program = tmp_path / "prog.agl"
-        program.write_text(self.SOURCE, encoding="utf-8")
+        ):
+            with subtests.test(argv=argv):
+                result = invoke_agm("exec", *[str(program) if a == "FILE" else a for a in argv])
 
-        result = invoke_agm("exec", *[str(program) if a == "FILE" else a for a in argv])
+                assert (result.exit_code, result.stderr) == (0, "")
+                assert json.loads(result.stdout) == printed
 
-        assert (result.exit_code, result.stderr) == (0, "")
-        assert json.loads(result.stdout) == printed
-
-    @pytest.mark.parametrize(
-        "argv",
-        [
-            ["FILE", "--", "--trace"],
-            ["FILE", "--no-stdlib", "--", "--trace"],
-            ["--timeout", "5s", "FILE", "--", "--trace"],
-            ["--", "FILE", "--", "--trace"],
-        ],
-    )
     def test_the_program_reads_everything_after_its_separator_as_arguments(
-        self, tmp_path: Path, argv: list[str]
+        self, tmp_path: Path, subtests: pytest.Subtests
     ) -> None:
         program = tmp_path / "prog.agl"
         # Positional, so no option even though it is named like one of exec's.
@@ -5483,11 +5421,17 @@ class TestTokensAroundTheFile:
             "import std/prelude::*\n\nprogram def main(warning: text) -> unit = print warning\n",
             encoding="utf-8",
         )
+        for argv in (
+            ["FILE", "--", "--trace"],
+            ["FILE", "--no-stdlib", "--", "--trace"],
+            ["--timeout", "5s", "FILE", "--", "--trace"],
+            ["--", "FILE", "--", "--trace"],
+        ):
+            with subtests.test(argv=argv):
+                result = invoke_agm("exec", *[str(program) if a == "FILE" else a for a in argv])
 
-        result = invoke_agm("exec", *[str(program) if a == "FILE" else a for a in argv])
-
-        assert (result.exit_code, result.stderr) == (0, "")
-        assert result.stdout == "--trace\n"
+                assert (result.exit_code, result.stderr) == (0, "")
+                assert result.stdout == "--trace\n"
 
     def test_a_file_the_leading_tokens_settle_is_not_replaced_by_a_later_program(
         self, tmp_path: Path

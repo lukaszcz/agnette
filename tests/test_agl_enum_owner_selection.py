@@ -17,7 +17,7 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -31,6 +31,7 @@ from agnette.agl.scope.symbols import (
 )
 from agnette.agl.typecheck.checker import EnumOwnerMismatchError
 from tests._agl_helpers import check_agl_program
+from tests.agl.ir_harness import write_module_file
 
 _LIBRARIES = {
     "library": (
@@ -118,8 +119,17 @@ _ALIASED = (
 """An enum referencing a record through an alias: both names spell the referenced member."""
 
 
-def _check(tmp_path: Path, entry: str, *, stdlib: bool = False) -> None:
-    check_agl_program(tmp_path, {**_LIBRARIES, "entry": entry}, default_stdlib=stdlib)
+@pytest.fixture(scope="module")
+def libraries(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """A directory whose module root holds every module of ``_LIBRARIES``."""
+    directory = tmp_path_factory.mktemp("libraries")
+    for module, source in _LIBRARIES.items():
+        write_module_file(directory / "root", module, source)
+    return directory
+
+
+def _check(libraries: Path, entry: str, *, stdlib: bool = False) -> None:
+    check_agl_program(libraries, {"entry": entry}, default_stdlib=stdlib)
 
 
 @pytest.mark.parametrize(
@@ -358,10 +368,10 @@ def _check(tmp_path: Path, entry: str, *, stdlib: bool = False) -> None:
     ],
 )
 def test_owner_qualified_referenced_member_is_a_focused_error(
-    tmp_path: Path, entry: str, member: str
+    libraries: Path, entry: str, member: str
 ) -> None:
     with pytest.raises(ReferencedMemberError) as raised:
-        _check(tmp_path, entry)
+        _check(libraries, entry)
 
     assert raised.value.member == member
 
@@ -448,32 +458,32 @@ def test_owner_qualified_referenced_member_is_a_focused_error(
     ],
 )
 def test_owner_qualified_inline_members_and_own_paths_are_accepted(
-    tmp_path: Path, entry: str
+    libraries: Path, entry: str
 ) -> None:
-    _check(tmp_path, entry)
+    _check(libraries, entry)
 
 
-def test_scoped_import_item_binds_its_path_not_the_terminal_name(tmp_path: Path) -> None:
+def test_scoped_import_item_binds_its_path_not_the_terminal_name(libraries: Path) -> None:
     """``import m::{Status::Fresh}`` makes the path ``Status::Fresh`` bare, not ``Fresh``."""
     header = "import library::{Status::Fresh}\n"
     _check(
-        tmp_path, header + "let fresh = Status::Fresh(n = 1)\ndef f(s: Status::Fresh) -> int = s.n"
+        libraries, header + "let fresh = Status::Fresh(n = 1)\ndef f(s: Status::Fresh) -> int = s.n"
     )
 
     with pytest.raises(AglScopeError):
-        _check(tmp_path, header + "Fresh(n = 1)")
+        _check(libraries, header + "Fresh(n = 1)")
 
 
 def test_import_item_selecting_a_referenced_member_through_its_enum_is_rejected(
-    tmp_path: Path,
+    libraries: Path,
 ) -> None:
     with pytest.raises(AglScopeError):
-        _check(tmp_path, "import library::{Status::Saved}\n()")
+        _check(libraries, "import library::{Status::Saved}\n()")
 
 
-def test_unknown_member_of_a_used_enum_owner_is_a_scope_error(tmp_path: Path) -> None:
+def test_unknown_member_of_a_used_enum_owner_is_a_scope_error(libraries: Path) -> None:
     with pytest.raises(AglScopeError):
-        _check(tmp_path, "import library\nuse library::{Status}\nStatus::Missing(id = 1)")
+        _check(libraries, "import library\nuse library::{Status}\nStatus::Missing(id = 1)")
 
 
 @dataclass(frozen=True)
@@ -493,14 +503,21 @@ class _Spelling:
     binders: str = ""
     stdlib: bool = False
 
-    def program(self, position: str) -> str:
-        """Return the spelling written in constructor *position*."""
-        if position == "value":
-            return f"{self.header}let probe: {self.subject} = {self.spelling}{self.arguments}\n()"
-        scrutinee = f"{self.header}let subject: {self.subject} = {self.sample}\n"
-        if position == "pattern":
-            return f"{scrutinee}case subject of | {self.spelling}{self.binders} => 0 | _ => 1"
-        return f"{scrutinee}subject is {self.spelling}"
+    def program(self, positions: Collection[str]) -> str:
+        """Return the spelling written in each of the constructor *positions*."""
+        uses = {
+            "value": f"let probe: {self.subject} = {self.spelling}{self.arguments}",
+            "pattern": (
+                f"let subject-matched: {self.subject} = {self.sample}\n"
+                f"let matched = case subject-matched of"
+                f" | {self.spelling}{self.binders} => 0 | _ => 1"
+            ),
+            "is": (
+                f"let subject-tested: {self.subject} = {self.sample}\n"
+                f"let tested = subject-tested is {self.spelling}"
+            ),
+        }
+        return self.header + "".join(f"{uses[position]}\n" for position in positions) + "()"
 
 
 _Outcome = type[AglError] | None
@@ -512,7 +529,6 @@ _COLORS = {"header": "import company/colors\n", "subject": "colors::Color"}
 _MIXED = {"header": "import middle\nimport other\n", "subject": "middle::Mixed"}
 
 
-@pytest.mark.parametrize("position", ["value", "pattern", "is"])
 @pytest.mark.parametrize(
     ("spelling", "outcome"),
     [
@@ -1040,23 +1056,26 @@ _MIXED = {"header": "import middle\nimport other\n", "subject": "middle::Mixed"}
     ],
 )
 def test_module_qualified_spelling_is_accepted_alike_in_every_position(
-    tmp_path: Path,
+    libraries: Path,
     spelling: _Spelling,
     outcome: _Outcome | Mapping[str, _Outcome],
-    position: str,
 ) -> None:
-    expected = outcome.get(position) if isinstance(outcome, Mapping) else outcome
-    program = spelling.program(position)
-    if expected is None:
-        _check(tmp_path, program, stdlib=spelling.stdlib)
-        return
-    with pytest.raises(expected):
-        _check(tmp_path, program, stdlib=spelling.stdlib)
+    rejected = {
+        position: error
+        for position in ("value", "pattern", "is")
+        if (error := outcome.get(position) if isinstance(outcome, Mapping) else outcome)
+    }
+    accepted = [position for position in ("value", "pattern", "is") if position not in rejected]
+    if accepted:
+        _check(libraries, spelling.program(accepted), stdlib=spelling.stdlib)
+    for position, error in rejected.items():
+        with pytest.raises(error):
+            _check(libraries, spelling.program([position]), stdlib=spelling.stdlib)
 
 
-def test_module_qualified_inline_member_is_a_first_class_constructor(tmp_path: Path) -> None:
+def test_module_qualified_inline_member_is_a_first_class_constructor(libraries: Path) -> None:
     _check(
-        tmp_path,
+        libraries,
         "import review\n"
         "enum Opt[T] = Non | Som(value: T)\n"
         "let fail: text -> review::Review = review::Fail\n"
@@ -1067,9 +1086,9 @@ def test_module_qualified_inline_member_is_a_first_class_constructor(tmp_path: P
     )
 
 
-def test_module_qualified_declared_record_constructs_the_record(tmp_path: Path) -> None:
+def test_module_qualified_declared_record_constructs_the_record(libraries: Path) -> None:
     _check(
-        tmp_path,
+        libraries,
         "import claimed\n"
         "let red: claimed::Red = claimed::Red(x = 1)\n"
         "case red of | claimed::Red(x) => x",
@@ -1097,11 +1116,11 @@ def test_module_qualified_declared_record_constructs_the_record(tmp_path: Path) 
     ],
 )
 def test_module_routed_owner_selects_only_its_own_inline_member(
-    tmp_path: Path, use: str, error: type[AglError]
+    libraries: Path, use: str, error: type[AglError]
 ) -> None:
     entry = "import review\nimport dup\nimport funcs\nlet p: review::Review = review::Pass\n" + use
     with pytest.raises(error):
-        _check(tmp_path, entry)
+        _check(libraries, entry)
 
 
 _OWNER_TAILS = "import a/lib::*\nimport c/lib::*\n"
@@ -1158,7 +1177,7 @@ _OWNER_TAILS = "import a/lib::*\nimport c/lib::*\n"
     ],
 )
 def test_ambiguous_constructor_repair_resolves_where_written(
-    tmp_path: Path, header: str, spelling: str, subject: str, region: str | None
+    libraries: Path, header: str, spelling: str, subject: str, region: str | None
 ) -> None:
     """*region*, when given, opens a scope region declaring it around the uses."""
 
@@ -1169,10 +1188,10 @@ def test_ambiguous_constructor_repair_resolves_where_written(
         return f"{header}scope R\n{region}{body}end R\n()"
 
     with pytest.raises(AmbiguousConstructorError) as caught:
-        _check(tmp_path / "ambiguous", entry(f"let probe = {spelling}"))
+        _check(libraries, entry(f"let probe = {spelling}"))
     repair = caught.value.repair
     _check(
-        tmp_path / "repaired",
+        libraries,
         entry(f"let probe: {subject} = {repair}", f"let tested = probe is {repair}"),
     )
 
@@ -1195,64 +1214,62 @@ def test_ambiguous_constructor_repair_keeps_the_route_written(
     assert caught.value.repair == repair
 
 
-_AMBIGUOUS_BARE_REPORT = """\
+def ambiguous_bare_report(root: Path) -> str:
+    """The repair and message of an ambiguous bare member, for a program written in *root*."""
+    modules = {
+        "a/lib": "enum Color = Red | Green",
+        "b/lib": "enum Color = Red | Blue",
+        "entry": "import a/lib::*\nimport b/lib::*\nlet probe = Red\n()",
+    }
+    with pytest.raises(AmbiguousConstructorError) as caught:
+        check_agl_program(root, modules, default_stdlib=False)
+    return f"{caught.value.repair}\n{caught.value}\n"
+
+
+_PRINT_AMBIGUOUS_BARE_REPORT = """\
 import sys
 from pathlib import Path
-
-from agnette.agl.scope.symbols import AmbiguousConstructorError
-from tests._agl_helpers import check_agl_program
-
-modules = {
-    "a/lib": "enum Color = Red | Green",
-    "b/lib": "enum Color = Red | Blue",
-    "entry": "import a/lib::*\\nimport b/lib::*\\nlet probe = Red\\n()",
-}
-try:
-    check_agl_program(Path(sys.argv[1]), modules, default_stdlib=False)
-except AmbiguousConstructorError as error:
-    print(error.repair)
-    print(error)
+from tests.test_agl_enum_owner_selection import ambiguous_bare_report
+print(ambiguous_bare_report(Path(sys.argv[1])), end="")
 """
 
 
 def test_ambiguous_constructor_report_is_independent_of_hash_seed(tmp_path: Path) -> None:
     """The reported candidates and repair never follow set iteration order."""
-    reports = {
-        subprocess.run(
-            [sys.executable, "-c", _AMBIGUOUS_BARE_REPORT, str(tmp_path / f"seed-{seed}")],
-            cwd=Path(__file__).resolve().parent.parent,
-            env={**os.environ, "PYTHONHASHSEED": str(seed)},
-            capture_output=True,
-            text=True,
-            check=True,
-        ).stdout
-        for seed in range(2)
-    }
+    other_seed = "1" if os.environ.get("PYTHONHASHSEED") == "0" else "0"
+    other = subprocess.run(
+        [sys.executable, "-c", _PRINT_AMBIGUOUS_BARE_REPORT, str(tmp_path / "other")],
+        cwd=Path(__file__).resolve().parent.parent,
+        env={**os.environ, "PYTHONHASHSEED": other_seed},
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
 
-    assert len(reports) == 1
-    assert next(iter(reports)).strip()
+    assert other.strip()
+    assert ambiguous_bare_report(tmp_path / "own") == other
 
 
 def test_ambiguous_constructor_repair_of_an_unrouted_member_offers_no_repair(
-    tmp_path: Path,
+    libraries: Path,
 ) -> None:
     """No spelling of a member its module does not route reaches it, so none is offered."""
     with pytest.raises(AmbiguousConstructorError) as caught:
         _check(
-            tmp_path,
+            libraries,
             "import middle::*\nimport shade::*\nlet probe = Shared\n()",
         )
     assert caught.value.repair is None
 
 
-def test_ambiguous_constructor_repair_of_a_routed_member_writes_back(tmp_path: Path) -> None:
+def test_ambiguous_constructor_repair_of_a_routed_member_writes_back(libraries: Path) -> None:
     header = "import other\nimport middle::*\nimport shade::*\n"
     with pytest.raises(AmbiguousConstructorError) as caught:
-        _check(tmp_path / "ambiguous", f"{header}let probe = Shared\n()")
+        _check(libraries, f"{header}let probe = Shared\n()")
     repair = caught.value.repair
     assert repair is not None
     entry = f"{header}let probe: middle::Mixed = {repair}(id = 1)\nprobe is {repair}"
-    _check(tmp_path / "repaired", entry)
+    _check(libraries, entry)
 
 
 @pytest.mark.parametrize(
@@ -1276,14 +1293,14 @@ def test_ambiguous_constructor_repair_of_a_routed_member_writes_back(tmp_path: P
     ],
 )
 def test_bare_member_spelling_needs_a_visible_constructor(
-    tmp_path: Path, use: str, header: str, accepted: bool
+    libraries: Path, use: str, header: str, accepted: bool
 ) -> None:
     """The scrutinee's type directs a bare spelling only among visible constructors."""
     if accepted:
-        _check(tmp_path, header + use)
+        _check(libraries, header + use)
         return
     with pytest.raises(NoVisibleConstructorError):
-        _check(tmp_path, header + use)
+        _check(libraries, header + use)
 
 
 @pytest.mark.parametrize(
@@ -1296,17 +1313,16 @@ def test_bare_member_spelling_needs_a_visible_constructor(
     ],
 )
 def test_bare_spelling_of_only_other_types_constructors_is_a_type_error(
-    tmp_path: Path, use: str
+    libraries: Path, use: str
 ) -> None:
     """Visible candidates of other types leave the rejection to the matched type."""
     header = (
         "import picker::{pick}\nimport raiser::{boom}\nenum Local = Red | Blue\nexception Other\n"
     )
     with pytest.raises(AglTypeError):
-        _check(tmp_path, header + use)
+        _check(libraries, header + use)
 
 
-@pytest.mark.parametrize("position", ["value", "pattern", "is", "type"])
 @pytest.mark.parametrize(
     ("header", "owner", "route"),
     [
@@ -1340,32 +1356,29 @@ def test_bare_spelling_of_only_other_types_constructors_is_a_type_error(
         ),
     ],
 )
-@pytest.mark.parametrize(("member", "hidden"), [("Red", True), ("Green", False)])
 def test_hidden_member_is_unreachable_through_its_owner_in_every_position(
-    tmp_path: Path, header: str, owner: str, route: str, member: str, hidden: bool, position: str
+    libraries: Path, header: str, owner: str, route: str
 ) -> None:
     """``hiding`` removes the member's declaration from every spelling through its owner.
 
     Hiding subtracts the declaration, so an alias whose target is spelled
     through the hiding import cannot reach it either.
     """
-    spelling = f"{owner}::{member}"
     pick = f"{route}::pick()" if route else "pick()"
-    arguments, binders = ("(shade = 1)", "(shade)") if member == "Green" else ("", "")
-    program = (
-        header
-        + {
-            "value": f"let probe: {owner} = {spelling}{arguments}\n()",
-            "pattern": f"case {pick} of | {spelling}{binders} => 0 | _ => 1",
-            "is": f"{pick} is {spelling}",
-            "type": f"def probe(x: {spelling}) -> int = 1\n()",
-        }[position]
-    )
-    if not hidden:
-        _check(tmp_path, program)
-        return
-    with pytest.raises(HiddenMemberError):
-        _check(tmp_path, program)
+
+    def uses(member: str, arguments: str = "", binders: str = "") -> list[str]:
+        spelling = f"{owner}::{member}"
+        return [
+            f"let probe: {owner} = {spelling}{arguments}\n",
+            f"let matched = case {pick} of | {spelling}{binders} => 0 | _ => 1\n",
+            f"let tested = {pick} is {spelling}\n",
+            f"def typed(x: {spelling}) -> int = 1\n",
+        ]
+
+    _check(libraries, f"{header}{''.join(uses('Green', '(shade = 1)', '(shade)'))}()")
+    for use in uses("Red"):
+        with pytest.raises(HiddenMemberError):
+            _check(libraries, f"{header}{use}()")
 
 
 @pytest.mark.parametrize("position", ["value", "type"])
@@ -1382,7 +1395,7 @@ def test_hidden_member_is_unreachable_through_its_owner_in_every_position(
     ],
 )
 def test_hidden_member_through_an_applied_generic_owner_is_rejected(
-    tmp_path: Path, header: str, owner: str, position: str
+    libraries: Path, header: str, owner: str, position: str
 ) -> None:
     """``hiding`` on a generic enum's member is honoured through an applied owner too.
 
@@ -1400,7 +1413,7 @@ def test_hidden_member_through_an_applied_generic_owner_is_rejected(
         }[position]
     )
     with pytest.raises(HiddenMemberError):
-        _check(tmp_path, program)
+        _check(libraries, program)
 
 
 _SCOPED_INT_FULL = (
@@ -1426,10 +1439,10 @@ _ROUTED_INT_FULL = 'import boxes\nlet b: boxes::Box[text] = boxes::Full(v = "x")
         pytest.param(_ROUTED_INT_FULL + "b is boxes::IntFull", id="module-is"),
     ],
 )
-def test_qualified_member_alias_at_other_arguments_is_rejected(tmp_path: Path, entry: str) -> None:
+def test_qualified_member_alias_at_other_arguments_is_rejected(libraries: Path, entry: str) -> None:
     """A scope- or module-qualified alias selecting a member at other arguments matches nothing."""
     with pytest.raises(AglTypeError):
-        _check(tmp_path, entry)
+        _check(libraries, entry)
 
 
 @pytest.mark.parametrize(
@@ -1457,11 +1470,11 @@ def test_owner_naming_another_enum_is_spelled_where_it_selects(
     assert (error.resolved, error.actual) == (spelled, "Shade")
 
 
-def test_a_region_at_a_referenced_member_path_declares_no_method(tmp_path: Path) -> None:
+def test_a_region_at_a_referenced_member_path_declares_no_method(libraries: Path) -> None:
     """``scope Status::Saved`` names no type when ``Saved`` is only referenced by ``Status``."""
     entry = _LOCAL + "scope Status::Saved\n  def label(self) -> int = self.id\nend Status::Saved"
     with pytest.raises(AglScopeError) as raised:
-        _check(tmp_path, entry)
+        _check(libraries, entry)
     error = raised.value
     assert type(error) is AglScopeError
     assert error.span is not None

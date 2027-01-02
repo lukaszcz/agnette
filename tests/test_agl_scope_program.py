@@ -124,6 +124,7 @@ class TestResolvedProgramShape:
                 "entry": "import mylib::*\n()",
                 "mylib": "def foo() -> int = 1",
             },
+            default_stdlib=False,
         )
         result = resolve_program(graph)
         mylib_id = ModuleId.from_path("mylib")
@@ -146,7 +147,7 @@ class TestResolvedProgramShape:
     )
     def test_preserves_loader_import_sccs(self, tmp_path: Path, modules: dict[str, str]) -> None:
         """Resolved programs retain the loader's ordered import SCCs."""
-        graph = _make_graph_from_files(tmp_path, modules)
+        graph = _make_graph_from_files(tmp_path, modules, default_stdlib=False)
 
         result = resolve_program(graph)
 
@@ -167,6 +168,7 @@ class TestGlobImport:
                 "entry": "import mylib::*\nlet x = foo()",
                 "mylib": "def foo() -> int = 42",
             },
+            default_stdlib=False,
         )
         result = resolve_program(graph)
         entry_resolved = result.modules[ENTRY_ID].resolved
@@ -185,6 +187,7 @@ class TestGlobImport:
                 "entry": "import mylib::{bar}\nlet x = bar()",
                 "mylib": "def foo() -> int = 1\ndef bar() -> int = 2",
             },
+            default_stdlib=False,
         )
         result = resolve_program(graph)
 
@@ -209,6 +212,7 @@ class TestGlobImport:
                 "entry": "import mylib::* hiding foo\nlet x = bar()",
                 "mylib": "def foo() -> int = 1\ndef bar() -> int = 2",
             },
+            default_stdlib=False,
         )
         result = resolve_program(graph)
 
@@ -238,6 +242,7 @@ class TestGlobImport:
                 "entry": "import mylib::{foo as baz}\nlet x = baz()",
                 "mylib": "def foo() -> int = 42",
             },
+            default_stdlib=False,
         )
         result = resolve_program(graph)
 
@@ -261,6 +266,7 @@ class TestGlobImport:
                 "entry": "import mylib::{A::Token as T}\nlet t = T(n = 1)",
                 "mylib": "scope A\n  record Token\n    n: int\nend A",
             },
+            default_stdlib=False,
         )
         result = resolve_program(graph)
         entry_resolved = result.modules[ENTRY_ID].resolved
@@ -285,6 +291,7 @@ class TestGlobImport:
                 "entry": "import mylib::{A::Status::Good as X}\nlet x = X",
                 "mylib": "scope A\n  enum Status\n    | Good\n    | Bad\nend A",
             },
+            default_stdlib=False,
         )
         result = resolve_program(graph)
         entry_resolved = result.modules[ENTRY_ID].resolved
@@ -308,6 +315,7 @@ class TestGlobImport:
                 "entry": "import mylib\nlet x = mylib::foo()",
                 "mylib": "def foo() -> int = 42",
             },
+            default_stdlib=False,
         )
         result = resolve_program(graph)
         assert ENTRY_ID in result.modules
@@ -326,6 +334,7 @@ class TestGlobImport:
                 "entry": "import mylib as M\nlet x = M::foo()",
                 "mylib": "def foo() -> int = 42",
             },
+            default_stdlib=False,
         )
         result = resolve_program(graph)
         assert ENTRY_ID in result.modules
@@ -359,6 +368,7 @@ class TestQualifiedAccess:
                 "entry": "import mylib::{foo}\nlet x = mylib::bar()",
                 "mylib": "def foo() -> int = 1\ndef bar() -> int = 2",
             },
+            default_stdlib=False,
         )
 
         result = resolve_program(graph)
@@ -374,6 +384,7 @@ class TestQualifiedAccess:
                 "entry": "import mylib::{foo}\nlet x = mylib::foo()",
                 "mylib": "def foo() -> int = 42",
             },
+            default_stdlib=False,
         )
         result = resolve_program(graph)
         assert ENTRY_ID in result.modules
@@ -505,6 +516,7 @@ class TestQualifiedAccess:
                 ),
                 "alpha/beta": "def member() -> int = 2",
             },
+            default_stdlib=False,
         )
 
         assert resolve_program(graph).entry_id == ENTRY_ID
@@ -559,6 +571,7 @@ class TestQualifiedAccess:
                 ),
                 "alpha/beta/Color": "def red() -> int = 2",
             },
+            default_stdlib=False,
         )
 
         assert resolve_program(graph).entry_id == ENTRY_ID
@@ -580,6 +593,7 @@ class TestQualifiedAccess:
                 ),
                 "mylib": "def foo() -> int = 2",
             },
+            default_stdlib=False,
         )
 
         assert resolve_program(graph).entry_id == ENTRY_ID
@@ -600,6 +614,7 @@ class TestClashDeferred:
                 "libA": "def foo() -> int = 1",
                 "libB": "def foo() -> int = 2",
             },
+            default_stdlib=False,
         )
         with pytest.raises(AmbiguousQualificationError):
             resolve_program(graph)
@@ -613,6 +628,7 @@ class TestClashDeferred:
                 "libA": "def foo() -> int = 1",
                 "libB": "def foo() -> int = 2",
             },
+            default_stdlib=False,
         )
         with pytest.raises(AmbiguousQualificationError) as exc_info:
             resolve_program(graph)
@@ -644,6 +660,7 @@ class TestClashDeferred:
                 "core": "scope S\n  def member() -> int = 1\nend S",
                 "facade": "export core::{S}",
             },
+            default_stdlib=False,
         )
 
         result = resolve_program(graph)
@@ -660,6 +677,7 @@ class TestClashDeferred:
                 "core": "enum E\n  | A",
                 "facade": "export core::{E as X}",
             },
+            default_stdlib=False,
         )
 
         result = resolve_program(graph)
@@ -678,6 +696,7 @@ class TestClashDeferred:
                 "core": "scope S\nend S",
                 "facade": "export core::{S}",
             },
+            default_stdlib=False,
         )
 
         assert ENTRY_ID in resolve_program(graph).modules
@@ -690,6 +709,7 @@ class TestClashDeferred:
                 "core": ("scope S\n  def alpha() -> int = 1\n  def beta() -> int = 2\nend S"),
                 "facade": "export core hiding S::beta",
             },
+            default_stdlib=False,
         )
 
         assert ENTRY_ID in resolve_program(graph).modules
@@ -702,6 +722,7 @@ class TestClashDeferred:
                 "entry": "import mylib\nimport mylib::{foo}\nlet x = foo()",
                 "mylib": "def foo() -> int = 42",
             },
+            default_stdlib=False,
         )
         # Should not raise — same QName from same module
         result = resolve_program(graph)
@@ -727,6 +748,7 @@ class TestMultipleImportsMerge:
                 "entry": ("import mylib::{foo}\nimport mylib::{bar}\nlet a = foo()\nlet b = bar()"),
                 "mylib": "def foo() -> int = 1\ndef bar() -> int = 2",
             },
+            default_stdlib=False,
         )
         result = resolve_program(graph)
         assert ENTRY_ID in result.modules
@@ -754,6 +776,7 @@ class TestStaticImportErrors:
                 "libA": "def foo() -> int = 1",
                 "libB": "def bar() -> int = 2",
             },
+            default_stdlib=False,
         )
         assert resolve_program(graph).entry_id == graph.entry_id
 
@@ -766,6 +789,7 @@ class TestStaticImportErrors:
                 "libA": "def foo() -> int = 1",
                 "libB": "def bar() -> int = 2",
             },
+            default_stdlib=False,
         )
         assert resolve_program(graph).entry_id == graph.entry_id
 
@@ -774,7 +798,7 @@ class TestStaticImportErrors:
     ) -> None:
         source = "import lib::{present, missing}\n()"
         graph = _make_graph_from_files(
-            tmp_path, {"entry": source, "lib": "def present() -> int = 1"}
+            tmp_path, {"entry": source, "lib": "def present() -> int = 1"}, default_stdlib=False
         )
         with pytest.raises(UnknownMemberError) as caught:
             resolve_program(graph)
@@ -800,6 +824,7 @@ class TestSelfReference:
             {
                 "entry": "def foo() -> int = 1\nlet x = ::foo()",
             },
+            default_stdlib=False,
         )
         result = resolve_program(graph)
 
@@ -816,6 +841,7 @@ class TestSelfReference:
                 "entry": "import mylib::*\n()",
                 "mylib": "def bar() -> int = 1\ndef baz() -> int = ::bar()",
             },
+            default_stdlib=False,
         )
         result = resolve_program(graph)
         mylib_id = ModuleId.from_path("mylib")
@@ -843,6 +869,7 @@ class TestSelfReference:
             {
                 "entry": "def foo() -> int = 1\ndef g(foo: int) -> int = ::foo()",
             },
+            default_stdlib=False,
         )
         result = resolve_program(graph)
 
@@ -869,7 +896,7 @@ class TestSelfReference:
         """``::x := e`` selects its target exactly as the read ``::x`` does, past a local ``x``."""
         library = f"{binding}\ndef touch() -> unit =\n  let x = 5\n  {statement}\n  ()\n"
         graph = _make_graph_from_files(
-            tmp_path, {"entry": "import lib\nlib::touch()", "lib": library}
+            tmp_path, {"entry": "import lib\nlib::touch()", "lib": library}, default_stdlib=False
         )
         if error is not None:
             with pytest.raises(error) as caught:
@@ -920,6 +947,7 @@ class TestQualifiedMemberDiagnostics:
                 "libA": "def pub() -> int = 1",
                 "libB": "def other() -> int = 2\ndef secret() -> int = 99",
             },
+            default_stdlib=False,
         )
         with pytest.raises(UnknownMemberError) as exc_info:
             resolve_program(graph)
@@ -982,6 +1010,7 @@ class TestExportedVarBindings:
                 "entry": "import mylib\n()",
                 "mylib": "var total: int = 0",
             },
+            default_stdlib=False,
         )
         result = resolve_program(graph)
         mylib_id = ModuleId.from_path("mylib")
@@ -994,6 +1023,7 @@ class TestExportedVarBindings:
                 "entry": "import mylib\n()",
                 "mylib": "scope Review\n  var attempts: int = 0\nend Review",
             },
+            default_stdlib=False,
         )
         result = resolve_program(graph)
         mylib_id = ModuleId.from_path("mylib")
@@ -1006,6 +1036,7 @@ class TestExportedVarBindings:
                 "entry": "import mylib\n()",
                 "mylib": "var total = 0",
             },
+            default_stdlib=False,
         )
         result = resolve_program(graph)
         mylib_id = ModuleId.from_path("mylib")
@@ -1018,6 +1049,7 @@ class TestExportedVarBindings:
                 "entry": "import mylib::*\ntotal := 1",
                 "mylib": "var total: int = 0",
             },
+            default_stdlib=False,
         )
         result = resolve_program(graph)
         mylib_id = ModuleId.from_path("mylib")
@@ -1050,6 +1082,7 @@ class TestStaticModuleRoots:
                     "end Review"
                 ),
             },
+            default_stdlib=False,
         )
 
         assert ModuleId.from_path("mylib") in resolve_program(graph).modules
@@ -1064,7 +1097,7 @@ class TestStaticModuleRoots:
             else {"entry": "import mylib\nprogram def main() -> unit = ()", "mylib": "42"}
         )
 
-        graph = make_file_graph_from_files(tmp_path, modules)
+        graph = make_file_graph_from_files(tmp_path, modules, default_stdlib=False)
         assert _graph_rejection(graph, modules) == (AglScopeError, "42")
 
     @pytest.mark.parametrize("module", ("entry", "library"))
@@ -1080,7 +1113,7 @@ class TestStaticModuleRoots:
             }
         )
 
-        graph = make_file_graph_from_files(tmp_path, modules)
+        graph = make_file_graph_from_files(tmp_path, modules, default_stdlib=False)
         assert _graph_rejection(graph, modules) == (AglScopeError, "value := 2")
 
 
@@ -1097,7 +1130,7 @@ class TestHeaderOnlyImports:
             "mylib": "def foo() -> int = 1\nimport libB::*",
             "libB": "def bar() -> int = 2",
         }
-        graph = _make_graph_from_files(tmp_path, modules)
+        graph = _make_graph_from_files(tmp_path, modules, default_stdlib=False)
         assert _graph_rejection(graph, modules) == (AglScopeError, "import libB::*")
 
     def test_import_after_infix_decl_in_non_entry_errors(self, tmp_path: Path) -> None:
@@ -1117,6 +1150,7 @@ class TestHeaderOnlyImports:
                 "mylib": "import libB::*\ndef foo() -> int = bar()",
                 "libB": "def bar() -> int = 42",
             },
+            default_stdlib=False,
         )
         result = resolve_program(graph)
         assert ENTRY_ID in result.modules
@@ -1145,6 +1179,7 @@ class TestHeaderOnlyImports:
                 ),
                 "libB": "def bar() -> int = 42",
             },
+            default_stdlib=False,
         )
         result = resolve_program(graph)
         assert ENTRY_ID in result.modules
@@ -1159,6 +1194,7 @@ class TestHeaderOnlyImports:
                 "entry": "import mylib::*\ndef helper() -> int = foo()\n()",
                 "mylib": "def foo() -> int = 42",
             },
+            default_stdlib=False,
         )
         result = resolve_program(graph)
         assert ENTRY_ID in result.modules
@@ -1172,7 +1208,7 @@ class TestHeaderOnlyImports:
         """An import after a def at the entry module's root is also an error."""
         entry = "def helper() -> int = 1\nimport mylib::*"
         graph = make_file_graph_from_files(
-            tmp_path, {"entry": entry, "mylib": "def foo() -> int = 42"}
+            tmp_path, {"entry": entry, "mylib": "def foo() -> int = 42"}, default_stdlib=False
         )
         with pytest.raises(AglScopeError) as exc_info:
             resolve_program(graph)
@@ -1370,6 +1406,7 @@ class TestRegionImportExportHeaderPlacement:
                     "mylib": f"scope A\ndef local() -> int = 1\n{item}\nend A",
                     "libB": "def bar() -> int = 2",
                 },
+                default_stdlib=False,
             )
             resolve_program(graph)
 
@@ -1384,6 +1421,7 @@ class TestRegionImportExportHeaderPlacement:
                     "entry": f"scope A\ndef local() -> int = 1\n{item}\nend A",
                     "libB": "def bar() -> int = 2",
                 },
+                default_stdlib=False,
             )
             resolve_program(graph)
 
@@ -1412,6 +1450,7 @@ class TestScopedImportBareNarrowing:
                 "pkg/one": "def alpha() -> int = 1",
                 "pkg/two": "def alpha() -> int = 2",
             },
+            default_stdlib=False,
         )
         resolve_program(graph)
 
@@ -1425,7 +1464,7 @@ class TestScopedImportBareNarrowing:
             "pkg/one": "def alpha() -> int = 1",
             "pkg/two": "def alpha() -> int = 2",
         }
-        graph = _make_graph_from_files(tmp_path, modules)
+        graph = _make_graph_from_files(tmp_path, modules, default_stdlib=False)
         assert _graph_rejection(graph, modules) == (AmbiguousQualificationError, "alpha")
 
     def test_bare_name_resolves_inside_its_own_region(self, tmp_path: Path) -> None:
@@ -1437,6 +1476,7 @@ class TestScopedImportBareNarrowing:
                 ),
                 "mylib": "def foo() -> int = 1",
             },
+            default_stdlib=False,
         )
         result = resolve_program(graph)
         assert _origin(result, "foo") == (ModuleId.from_path("mylib"), ())
@@ -1446,7 +1486,7 @@ class TestScopedImportBareNarrowing:
             "entry": ("scope A\n  import mylib::*\nend A\n\nfoo()"),
             "mylib": "def foo() -> int = 1",
         }
-        graph = _make_graph_from_files(tmp_path, modules)
+        graph = _make_graph_from_files(tmp_path, modules, default_stdlib=False)
         assert _graph_rejection(graph, modules) == (AglScopeError, "foo")
 
     def test_bare_name_does_not_leak_to_a_sibling_region(self, tmp_path: Path) -> None:
@@ -1458,7 +1498,7 @@ class TestScopedImportBareNarrowing:
             ),
             "mylib": "def foo() -> int = 1",
         }
-        graph = _make_graph_from_files(tmp_path, modules)
+        graph = _make_graph_from_files(tmp_path, modules, default_stdlib=False)
         assert _graph_rejection(graph, modules) == (AglScopeError, "foo")
 
     def test_qualifier_route_resolves_module_wide_regardless_of_nesting(
@@ -1471,6 +1511,7 @@ class TestScopedImportBareNarrowing:
                 "entry": ("scope A\n  import mylib\nend A\n\nlet x = mylib::foo()"),
                 "mylib": "def foo() -> int = 1",
             },
+            default_stdlib=False,
         )
         result = resolve_program(graph)
         assert _origin(result, "foo") == (ModuleId.from_path("mylib"), ())
@@ -1481,7 +1522,7 @@ class TestScopedImportBareNarrowing:
             "entry": ("scope A\n  import mylib\n  def show() -> int = foo()\nend A\n\nA::show()"),
             "mylib": "def foo() -> int = 1",
         }
-        graph = _make_graph_from_files(tmp_path, modules)
+        graph = _make_graph_from_files(tmp_path, modules, default_stdlib=False)
         assert _graph_rejection(graph, modules) == (AglScopeError, "foo")
 
     def test_brace_tail_narrows_a_renamed_bare_name(self, tmp_path: Path) -> None:
@@ -1498,6 +1539,7 @@ class TestScopedImportBareNarrowing:
                 ),
                 "mylib": "def foo() -> int = 1",
             },
+            default_stdlib=False,
         )
         result = resolve_program(graph)
         assert _origin(result, "f") == (ModuleId.from_path("mylib"), ())
@@ -1512,6 +1554,7 @@ class TestScopedImportBareNarrowing:
                 ),
                 "mylib": "def foo() -> int = 1\ndef secret() -> int = 2",
             },
+            default_stdlib=False,
         )
         result = resolve_program(graph)
         assert _origin(result, "foo") == (ModuleId.from_path("mylib"), ())
@@ -1529,6 +1572,7 @@ class TestScopedImportBareNarrowing:
                 ),
                 "mylib": "def foo() -> int = 1",
             },
+            default_stdlib=False,
         )
         result = resolve_program(graph)
         entry = result.modules[ENTRY_ID]
@@ -1548,6 +1592,7 @@ class TestScopedImportBareNarrowing:
                 ),
                 "mylib": "scope Geo\n  record Point\n    x: int\nend Geo",
             },
+            default_stdlib=False,
         )
         result = resolve_program(graph)
         assert _constructor(result, "Point") == (ModuleId.from_path("mylib"), ("Geo",), "Point")
@@ -1569,6 +1614,7 @@ class TestScopedImportBareNarrowing:
                 ),
                 "lib2": "enum Color\n  | Red\n  | Green",
             },
+            default_stdlib=False,
         )
         result = resolve_program(graph)
         assert _constructor(result, "Green") == (ModuleId.from_path("lib2"), ("Color",), "Green")
@@ -1588,6 +1634,7 @@ class TestScopedImportBareNarrowing:
                 ),
                 "lib2": "enum Color\n  | Red\n  | Green",
             },
+            default_stdlib=False,
         )
         result = resolve_program(graph)
         assert _constructor(result, "Green") == (ModuleId.from_path("lib2"), ("Color",), "Green")
@@ -1603,6 +1650,7 @@ class TestScopedImportBareNarrowing:
                 ),
                 "lib2": "enum Color\n  | Red\n  | Green",
             },
+            default_stdlib=False,
         )
         result = resolve_program(graph)
         assert _constructor(result, "Green") == (ModuleId.from_path("lib2"), ("Color",), "Green")
@@ -1618,6 +1666,7 @@ class TestScopedImportBareNarrowing:
                 ),
                 "lib2": "enum Color\n  | Red\n  | Green",
             },
+            default_stdlib=False,
         )
         with pytest.raises(HiddenMemberError):
             resolve_program(graph)
@@ -1638,6 +1687,7 @@ class TestScopedImportBareNarrowing:
                 "entry": ('scope A\n  import lib4::*\n  let e = Red(msg = "boom")\nend A'),
                 "lib4": "enum Status\n  | Red\n  | Green\n\nexception Red\n  msg: text",
             },
+            default_stdlib=False,
         )
         result = resolve_program(graph)
         assert _constructor(result, "Red") == (ModuleId.from_path("lib4"), (), "Red")
@@ -1655,6 +1705,7 @@ class TestScopedImportBareNarrowing:
                 ),
                 "libg": "scope Geo\n  def dist() -> int = 5\nend Geo",
             },
+            default_stdlib=False,
         )
         result = resolve_program(graph)
         assert _origin(result, "dist") == (ModuleId.from_path("libg"), ("Geo",))
@@ -1683,6 +1734,7 @@ class TestScopedImportBareNarrowing:
                 "otherlib": "def helper() -> int = 9",
                 "thirdlib": "def unused() -> int = 0",
             },
+            default_stdlib=False,
         )
         result = resolve_program(graph)
         assert _origin(result, "dist") == (ModuleId.from_path("libg"), ("Geo",))
@@ -1703,6 +1755,7 @@ class TestWildcardImports:
                 "foo/alpha": "def alpha() -> int = 1",
                 "foo/beta": "def beta() -> int = 2",
             },
+            default_stdlib=False,
         )
         result = resolve_program(graph)
         assert ENTRY_ID in result.modules
@@ -1720,6 +1773,7 @@ class TestWildcardImports:
                 "entry": "import foo/* as F\nlet a = F::alpha()",
                 "foo/alpha": "def alpha() -> int = 1",
             },
+            default_stdlib=False,
         )
         result = resolve_program(graph)
         assert ENTRY_ID in result.modules
@@ -1749,6 +1803,7 @@ class TestWildcardImports:
                 "pkg/right": "export core::{shared}",
                 "core": "def shared() -> int = 1",
             },
+            default_stdlib=False,
         )
 
         result = resolve_program(graph)
@@ -1820,6 +1875,7 @@ class TestWildcardImports:
                 "entry": "import lib\nenum E | value\n::E::missing",
                 "lib": "def ignored() -> int = 1",
             },
+            default_stdlib=False,
         )
         with pytest.raises(UnknownMemberError):
             resolve_program(graph)
@@ -1832,6 +1888,7 @@ class TestWildcardImports:
                 "entry": "import foo/*::*\nimport foo/alpha::*\nlet x = alpha()",
                 "foo/alpha": "def alpha() -> int = 1",
             },
+            default_stdlib=False,
         )
         result = resolve_program(graph)
         assert ENTRY_ID in result.modules
@@ -1850,6 +1907,7 @@ class TestWildcardImports:
                 "entry": "import foo/*::*\nimport foo/alpha::*\nlet x = Ready()",
                 "foo/alpha": "enum State\n  | Ready",
             },
+            default_stdlib=False,
         )
         result = resolve_program(graph)
         ready_var = find_varref(graph.modules[ENTRY_ID].program, "Ready")
@@ -1865,6 +1923,7 @@ class TestWildcardImports:
                 "foo/sub": "def common() -> int = 1",
                 "bar/sub": "def common() -> int = 2",
             },
+            default_stdlib=False,
         )
         with pytest.raises(AmbiguousQualificationError):
             resolve_program(graph)
@@ -1885,6 +1944,7 @@ class TestCrossFileMutualRecursion:
                 "modA": "import modB::*\ndef callA() -> int = callB()",
                 "modB": "def callB() -> int = 42",
             },
+            default_stdlib=False,
         )
         result = resolve_program(graph)
         assert ENTRY_ID in result.modules
@@ -1910,6 +1970,7 @@ class TestCrossFileMutualRecursion:
                 "modA": "import modB::*\ndef funcA() -> int = funcB()",
                 "modB": "import modA::*\ndef funcB() -> int = funcA()",
             },
+            default_stdlib=False,
         )
         result = resolve_program(graph)
         mod_a = ModuleId.from_path("modA")
@@ -1929,6 +1990,7 @@ class TestCrossFileMutualRecursion:
                 "entry": "import modA::*\nmake()",
                 "modA": "def f(x: int) -> int = x\ndef make() -> int = f(?)",
             },
+            default_stdlib=False,
         )
         result = resolve_program(graph)
         mod_a = ModuleId.from_path("modA")
@@ -1949,6 +2011,7 @@ class TestBindingRefModuleId:
             {
                 "entry": "let x = 1\nx",
             },
+            default_stdlib=False,
         )
         result = resolve_program(graph)
 
@@ -1965,6 +2028,7 @@ class TestBindingRefModuleId:
                 "entry": "import mylib::*\nlet y = foo()",
                 "mylib": "def foo() -> int = 1",
             },
+            default_stdlib=False,
         )
         result = resolve_program(graph)
 
@@ -1982,6 +2046,7 @@ class TestBindingRefModuleId:
                 "entry": "import mylib::*\n()",
                 "mylib": "def foo() -> int = 1\ndef bar() -> int = foo()",
             },
+            default_stdlib=False,
         )
         result = resolve_program(graph)
         mylib_id = ModuleId.from_path("mylib")
@@ -2005,6 +2070,7 @@ class TestAssignStmtModuleId:
             {
                 "entry": "var x = 1\nx := 2",
             },
+            default_stdlib=False,
         )
         result = resolve_program(graph)
         # Should not raise
@@ -2025,7 +2091,7 @@ class TestAssignStmtModuleId:
             "entry": "import mylib::*\n()",
             "mylib": "def setup() -> unit = ()\nx := 2",
         }
-        graph = _make_graph_from_files(tmp_path, modules)
+        graph = _make_graph_from_files(tmp_path, modules, default_stdlib=False)
         assert _graph_rejection(graph, modules) == (AglScopeError, "x := 2")
 
     @pytest.mark.parametrize(
@@ -2046,6 +2112,7 @@ class TestAssignStmtModuleId:
                 "entry": f"import lib\n{target} := lib::Color::Blue",
                 "lib": "enum Color =\n  | Red\n  | Blue\ntype Shade = Color",
             },
+            default_stdlib=False,
         )
         resolved = resolve_program(graph).modules[ENTRY_ID].resolved
         assigns: list[AssignStmt] = []
@@ -2073,6 +2140,7 @@ class TestTypeDeclarationsInModules:
                 "entry": "import mylib::*\n()",
                 "mylib": "record Point\n  x: int\n  y: int",
             },
+            default_stdlib=False,
         )
         result = resolve_program(graph)
         mylib_id = ModuleId.from_path("mylib")
@@ -2086,6 +2154,7 @@ class TestTypeDeclarationsInModules:
                 "entry": "import mylib::*\n()",
                 "mylib": "enum Color\n  | Red\n  | Green\n  | Blue",
             },
+            default_stdlib=False,
         )
         result = resolve_program(graph)
         mylib_id = ModuleId.from_path("mylib")
@@ -2099,6 +2168,7 @@ class TestTypeDeclarationsInModules:
                 "entry": "import mylib::*\n()",
                 "mylib": "type MyInt = int",
             },
+            default_stdlib=False,
         )
         result = resolve_program(graph)
         mylib_id = ModuleId.from_path("mylib")
@@ -2114,6 +2184,7 @@ class TestTypeDeclarationsInModules:
                 ),
                 "mylib": "def foo() -> int = 1\ndef bar() -> int = 2",
             },
+            default_stdlib=False,
         )
 
         result = resolve_program(graph)
@@ -2209,6 +2280,7 @@ class TestMethodOrphanRule:
                     "record Box[E]\n  value: E"
                 ),
             },
+            default_stdlib=False,
         )
 
         resolved = resolve_program(graph).modules[ENTRY_ID].resolved
@@ -2227,6 +2299,7 @@ class TestMethodOrphanRule:
                 "entry": "import shapes::*\n\ndef Geo::Point::tag(self) -> int = self.x",
                 "shapes": "scope Geo\n  record Point\n    x: int\nend Geo",
             },
+            default_stdlib=False,
         )
 
         resolved = resolve_program(graph).modules[ENTRY_ID].resolved
@@ -2255,6 +2328,7 @@ class TestMethodOrphanRule:
                 ),
                 "shapes": "enum Tree[E]\n  | Node(value: E)",
             },
+            default_stdlib=False,
         )
 
         resolved = resolve_program(graph).modules[ENTRY_ID].resolved
@@ -2274,6 +2348,7 @@ class TestMethodOrphanRule:
                 "entry": "import kit::*\n\ndef Display::tag(self) -> int = 1",
                 "kit": "trait Display[A]\n  def display(x: A) -> text",
             },
+            default_stdlib=False,
         )
 
         resolved = resolve_program(graph).modules[ENTRY_ID].resolved
@@ -2293,6 +2368,7 @@ class TestMethodOrphanRule:
                 ),
                 "shapes": "scope Geo\n  record Point\n    x: int\nend Geo",
             },
+            default_stdlib=False,
         )
 
         resolved = resolve_program(graph).modules[ENTRY_ID].resolved
@@ -2314,6 +2390,7 @@ class TestMethodOrphanRule:
                 "far": "record Point",
                 "near": "record Point",
             },
+            default_stdlib=False,
         )
 
         resolved = resolve_program(graph).modules[ENTRY_ID].resolved
@@ -2330,7 +2407,7 @@ class TestMethodOrphanRule:
             ),
             "shapes": "record Point\n  x: int",
         }
-        graph = _make_graph_from_files(tmp_path, modules)
+        graph = _make_graph_from_files(tmp_path, modules, default_stdlib=False)
 
         assert _graph_rejection(graph, modules) == (AglScopeError, "self")
 
@@ -2342,6 +2419,7 @@ class TestMethodOrphanRule:
                 "owners": "record Point",
                 "aliases": "scope Geo\n  type Point = int\nend Geo",
             },
+            default_stdlib=False,
         )
 
         resolved = resolve_program(graph).modules[ENTRY_ID].resolved
@@ -2357,6 +2435,7 @@ class TestMethodOrphanRule:
                 "entry": "import shapes::*\ndef Node::tag(self) -> int = 1",
                 "shapes": "record Node\nenum Tree = Node",
             },
+            default_stdlib=False,
         )
 
         resolved = resolve_program(graph).modules[ENTRY_ID].resolved
@@ -2374,6 +2453,7 @@ class TestMethodOrphanRule:
                 ),
                 "shapes": "enum Tree = Node",
             },
+            default_stdlib=False,
         )
 
         with pytest.raises(HiddenMemberError):
@@ -2412,6 +2492,7 @@ class TestMethodOrphanRule:
                     "end A"
                 ),
             },
+            default_stdlib=False,
         )
 
         resolved = resolve_program(graph).modules[ENTRY_ID].resolved
@@ -2430,6 +2511,7 @@ class TestMethodOrphanRule:
                 ),
                 "shapes": "record Point\n  x: int",
             },
+            default_stdlib=False,
         )
 
         resolved = resolve_program(graph).modules[ENTRY_ID].resolved
@@ -2447,7 +2529,9 @@ class TestMethodOrphanRule:
             ),
             "shapes": "enum Tree[E]\n  | Node(value: E)",
         }
-        resolved = resolve_program(_make_graph_from_files(tmp_path, files)).modules[ENTRY_ID]
+        resolved = resolve_program(
+            _make_graph_from_files(tmp_path, files, default_stdlib=False)
+        ).modules[ENTRY_ID]
 
         assert resolved.resolved.method_declarations == {
             (ENTRY_ID, ("Tree", "Node"), "extract"): ReceiverOwner(shapes_id, ("Tree", "Node")),
@@ -2456,7 +2540,7 @@ class TestMethodOrphanRule:
         files["entry"] = (
             "import shapes::{Tree::Node}\n\ndef Node::extract[E](self) -> E = self.value"
         )
-        graph = _make_graph_from_files(tmp_path / "terminal", files)
+        graph = _make_graph_from_files(tmp_path / "terminal", files, default_stdlib=False)
         assert _graph_rejection(graph, files) == (AglScopeError, "self")
 
     def test_plain_scope_named_like_an_imported_type_can_declare_an_orphan(
@@ -2471,6 +2555,7 @@ class TestMethodOrphanRule:
                 ),
                 "shapes": "record Point\n  x: int",
             },
+            default_stdlib=False,
         )
 
         resolved = resolve_program(graph).modules[ENTRY_ID].resolved
@@ -2568,7 +2653,7 @@ class TestMethodOrphanRule:
             "entry": f"import shapes::*\n\ndef {receiver}::tag(self) -> int = 1",
             "shapes": module_source,
         }
-        graph = _make_graph_from_files(tmp_path, modules)
+        graph = _make_graph_from_files(tmp_path, modules, default_stdlib=False)
 
         assert _graph_rejection(graph, modules) == rejection
 
@@ -2622,6 +2707,7 @@ class TestModuleQualifiedCall:
                 "entry": "import modA::*\nmodA::callA()",
                 "modA": "def callA() -> int = 42",
             },
+            default_stdlib=False,
         )
         result = resolve_program(graph)
         assert ENTRY_ID in result.modules
@@ -2649,6 +2735,7 @@ class TestQualifiedConstructorReferences:
                 ),
                 "entry": "import mylib::*\nmylib::getDefault()",
             },
+            default_stdlib=False,
         )
         result = resolve_program(graph)
         assert ENTRY_ID in result.modules
@@ -2663,7 +2750,7 @@ class TestQualifiedConstructorReferences:
             "mylib": "enum Color\n  | Red\n  | Blue",
             "entry": "import mylib::*\nlet x = notimported::Color::Red\nx",
         }
-        graph = _make_graph_from_files(tmp_path, modules)
+        graph = _make_graph_from_files(tmp_path, modules, default_stdlib=False)
         assert _graph_rejection(graph, modules) == (
             UnknownQualifierError,
             "notimported::Color::Red",
@@ -2675,7 +2762,7 @@ class TestQualifiedConstructorReferences:
             "mylib": "enum Color\n  | Red\n  | Blue",
             "entry": "import mylib::*\nlet x = mylib::NonExistent::Red\nx",
         }
-        graph = _make_graph_from_files(tmp_path, modules)
+        graph = _make_graph_from_files(tmp_path, modules, default_stdlib=False)
         assert _graph_rejection(graph, modules) == (UnknownMemberError, "mylib::NonExistent::Red")
 
     @pytest.mark.parametrize(
@@ -2696,6 +2783,7 @@ class TestQualifiedConstructorReferences:
                 "mylib": "type Alias = int",
                 "entry": "import mylib::*\nlet x = mylib::Alias::Ctor\nx",
             },
+            default_stdlib=False,
         )
         with pytest.raises(UnknownMemberError):
             resolve_program(graph)
@@ -2706,7 +2794,7 @@ class TestQualifiedConstructorReferences:
             "mylib": "def compute() -> int = 1",
             "entry": "import mylib::*\nlet x = mylib::compute::Ctor\nx",
         }
-        graph = _make_graph_from_files(tmp_path, modules)
+        graph = _make_graph_from_files(tmp_path, modules, default_stdlib=False)
         assert _graph_rejection(graph, modules) == (UnknownQualifierError, "mylib::compute::Ctor")
 
     def test_non_type_exported_name_in_field_access_falls_through(self, tmp_path: Path) -> None:
@@ -2744,7 +2832,7 @@ class TestQualifiedConstructorReferences:
             "mylib": "def foo() -> int = ::NonExistent::Red",
             "entry": "import mylib::*\n()",
         }
-        graph = _make_graph_from_files(tmp_path, modules)
+        graph = _make_graph_from_files(tmp_path, modules, default_stdlib=False)
         assert _graph_rejection(graph, modules) == (UnknownQualifierError, "::NonExistent::Red")
 
 
@@ -2762,6 +2850,7 @@ class TestExceptionDefInGraph:
                 "entry": "import mylib::*\n()",
                 "mylib": "exception MyErr\n  msg: text",
             },
+            default_stdlib=False,
         )
         result = resolve_program(graph)
         mylib_id = ModuleId.from_path("mylib")
@@ -2775,6 +2864,7 @@ class TestExceptionDefInGraph:
                 "entry": 'import mylib::*\nMyErr(msg = "oops")',
                 "mylib": "exception MyErr\n  msg: text",
             },
+            default_stdlib=False,
         )
         result = resolve_program(graph)
         # The entry resolved correctly (no scope error raised).
@@ -2799,6 +2889,7 @@ class TestExceptionDefInGraph:
                 "entry": entry,
                 "mylib": "scope A\n  enum E | X | Y\nend A\n\nexception X extends Exception",
             },
+            default_stdlib=False,
         )
 
         assert ENTRY_ID in resolve_program(graph).modules
@@ -2840,6 +2931,7 @@ class TestExceptionDefInGraph:
                 "entry": f"import mylib::*\n{entry}",
                 "mylib": "enum Status\n  | Ok\n  | Conflict\nexception Conflict\n  msg: text\n",
             },
+            default_stdlib=False,
         )
         assert graph_verdict(graph)[0] == "accepted"
 
@@ -2999,7 +3091,7 @@ class TestResolveGraphReplSeams:
         session_scope = prior_resolved.root_scope
 
         # New entry references "x" — which is only in the parent scope.
-        graph = _make_graph_from_files(tmp_path, {"entry": "x"})
+        graph = _make_graph_from_files(tmp_path, {"entry": "x"}, default_stdlib=False)
         result = resolve_program(graph, entry_repl_session_scope=session_scope)
         assert ENTRY_ID in result.modules
 
@@ -3022,7 +3114,9 @@ class TestResolveGraphReplSeams:
 
         # mylib references "helper", which exists ONLY in the entry's parent scope.
         library = "def foo() -> int = helper"
-        graph = _make_graph_from_files(tmp_path, {"entry": "import mylib::*\n()", "mylib": library})
+        graph = _make_graph_from_files(
+            tmp_path, {"entry": "import mylib::*\n()", "mylib": library}, default_stdlib=False
+        )
         with pytest.raises(AglScopeError) as exc_info:
             resolve_program(graph, entry_repl_session_scope=session_scope)
         assert type(exc_info.value) is AglScopeError
@@ -3071,7 +3165,7 @@ class TestDuplicateDeclarations:
         self, tmp_path: Path, modules: dict[str, str], duplicate: str
     ) -> None:
         with pytest.raises(DuplicateDeclarationError) as caught:
-            resolve_program(_make_graph_from_files(tmp_path, modules))
+            resolve_program(_make_graph_from_files(tmp_path, modules, default_stdlib=False))
 
         assert type(caught.value) is DuplicateDeclarationError
         assert caught.value.name == duplicate
@@ -3114,6 +3208,7 @@ class TestExportDecl:
                 "facade": "export lib",
                 "lib": "def foo() -> int = 1\ndef bar() -> int = 2",
             },
+            default_stdlib=False,
         )
         result = resolve_program(graph)
         facade_id = ModuleId.from_path("facade")
@@ -3229,6 +3324,7 @@ class TestExportDecl:
                 "b": "export a",
                 "a": "def foo() -> int = 42",
             },
+            default_stdlib=False,
         )
         result = resolve_program(graph)
         b_id = ModuleId.from_path("b")
@@ -3245,6 +3341,7 @@ class TestExportDecl:
                 "facade": "export lib::{foo}",
                 "lib": "def foo() -> int = 1\ndef bar() -> int = 2",
             },
+            default_stdlib=False,
         )
         result = resolve_program(graph)
         facade_id = ModuleId.from_path("facade")
@@ -3263,6 +3360,7 @@ class TestExportDecl:
                 "facade": "export lib::{foo as plus}",
                 "lib": "def foo() -> int = 1",
             },
+            default_stdlib=False,
         )
         result = resolve_program(graph)
         facade_id = ModuleId.from_path("facade")
@@ -3280,6 +3378,7 @@ class TestExportDecl:
                 "facade": "export lib::{foo, foo as first, foo as second}",
                 "lib": "def foo() -> int = 1",
             },
+            default_stdlib=False,
         )
 
         facade_exports = resolve_program(graph).modules[ModuleId.from_path("facade")].exports
@@ -3296,6 +3395,7 @@ class TestExportDecl:
                 "facade": "export lib::{Api as Public, Api::read as fetch}",
                 "lib": "scope Api\n  def read() -> int = 1\n  def write() -> int = 2\nend Api",
             },
+            default_stdlib=False,
         )
 
         facade_exports = resolve_program(graph).modules[ModuleId.from_path("facade")].exports
@@ -3317,6 +3417,7 @@ class TestExportDecl:
                     "def write() -> int = 3"
                 ),
             },
+            default_stdlib=False,
         )
 
         result = resolve_program(graph)
@@ -3418,6 +3519,7 @@ class TestExportDecl:
                 "facade": "export lib hiding secret",
                 "lib": "def foo() -> int = 1\ndef secret() -> int = 0",
             },
+            default_stdlib=False,
         )
         result = resolve_program(graph)
         facade_id = ModuleId.from_path("facade")
@@ -3436,6 +3538,7 @@ class TestExportDecl:
                 "facade": "import lib::*\ndef local() -> int = 1",
                 "lib": "def foo() -> int = 42",
             },
+            default_stdlib=False,
         )
         result = resolve_program(graph)
         facade_id = ModuleId.from_path("facade")
@@ -3452,6 +3555,7 @@ class TestExportDecl:
                 "b": "export a",
                 "c": "def value() -> int = 1",
             },
+            default_stdlib=False,
         )
 
         result = resolve_program(graph)
@@ -3522,6 +3626,7 @@ class TestExportDecl:
                 "b": "export a",
                 "c": "def value() -> int = 1\ndef secret() -> int = 2",
             },
+            default_stdlib=False,
         )
 
         exports = resolve_program(graph).modules[ModuleId.from_path("b")].exports
@@ -3538,6 +3643,7 @@ class TestExportDecl:
                 "b": "scope Loop\n  export a\nend Loop",
                 "c": "def resource() -> int = 1",
             },
+            default_stdlib=False,
         )
 
         with (
@@ -3619,6 +3725,7 @@ class TestExportDecl:
                 "b": "export c",
                 "c": "def foo() -> int = 99",
             },
+            default_stdlib=False,
         )
         result = resolve_program(graph)
         a_id = ModuleId.from_path("a")
@@ -3719,6 +3826,7 @@ class TestExportDecl:
                 "facade": "export lib/*",
                 "lib/ops": "def add() -> int = 1",
             },
+            default_stdlib=False,
         )
         result = resolve_program(graph)
         facade_id = ModuleId.from_path("facade")
@@ -3746,6 +3854,7 @@ class TestExportDecl:
                 "a": library.format(1),
                 "b": library.format(2),
             },
+            default_stdlib=False,
         )
         with pytest.raises(DuplicateDeclarationError) as caught:
             resolve_program(graph)
@@ -3843,6 +3952,7 @@ class TestExportDecl:
                 "b": "export c",
                 "c": "def foo() -> int = 99",
             },
+            default_stdlib=False,
         )
         result = resolve_program(graph)
         a_id = ModuleId.from_path("a")
@@ -3859,6 +3969,7 @@ class TestExportDecl:
                 "facade": "export lib",
                 "lib": "def foo() -> int = 42",
             },
+            default_stdlib=False,
         )
         result = resolve_program(graph)
         entry = result.modules[ENTRY_ID]
@@ -3883,6 +3994,7 @@ class TestExportDecl:
                 "facade": "scope Geo\n  export lib::{foo}\nend Geo",
                 "lib": "def foo() -> int = 1\ndef bar() -> int = 2",
             },
+            default_stdlib=False,
         )
         result = resolve_program(graph)
         facade_id = ModuleId.from_path("facade")
@@ -3901,6 +4013,7 @@ class TestExportDecl:
                 "facade": "scope Geo\n  export lib\nend Geo",
                 "lib": "def foo() -> int = 1\ndef bar() -> int = 2",
             },
+            default_stdlib=False,
         )
         result = resolve_program(graph)
         facade_id = ModuleId.from_path("facade")
@@ -3917,6 +4030,7 @@ class TestExportDecl:
                 "facade": "scope Geo\n  export lib hiding secret\nend Geo",
                 "lib": "def foo() -> int = 1\ndef secret() -> int = 0",
             },
+            default_stdlib=False,
         )
         result = resolve_program(graph)
         facade_id = ModuleId.from_path("facade")
@@ -3934,6 +4048,7 @@ class TestExportDecl:
                 "facade": "scope Geo\n  export lib::{foo as plus}\nend Geo",
                 "lib": "def foo() -> int = 1",
             },
+            default_stdlib=False,
         )
         result = resolve_program(graph)
         facade_id = ModuleId.from_path("facade")
@@ -3953,6 +4068,7 @@ class TestExportDecl:
                 "facade": "scope Geo\n  export lib::{foo}\nend Geo",
                 "lib": "def foo() -> int = 42",
             },
+            default_stdlib=False,
         )
         result = resolve_program(graph)
         entry = result.modules[ENTRY_ID]
@@ -3980,7 +4096,9 @@ def test_imported_nullary_variant_decides_a_bare_pattern_by_the_field_type(
         f"let item = packet({'mark, mark' if field == 'Flag' else '1, 2'})\n"
         f"case item of | {pattern} => mark"
     )
-    graph = _make_graph_from_files(tmp_path, {"library": "enum Flag\n  | mark", "entry": entry})
+    graph = _make_graph_from_files(
+        tmp_path, {"library": "enum Flag\n  | mark", "entry": entry}, default_stdlib=False
+    )
 
     if field == "Flag":
         check_program(resolve_program(graph))
@@ -4009,6 +4127,7 @@ def test_plain_import_retains_qualified_constructor_pattern_candidates(
                 f"case subject of | library::{owner}(value) => value"
             ),
         },
+        default_stdlib=False,
     )
 
     entry = resolve_program(graph).modules[ENTRY_ID].resolved
@@ -4039,6 +4158,7 @@ def test_bare_pattern_constructor_shared_spelling_defers_to_scrutinee(tmp_path: 
                 "case value of | same => 1"
             ),
         },
+        default_stdlib=False,
     )
 
     result = resolve_program(graph)
@@ -4066,6 +4186,7 @@ def test_scoped_invalid_referenced_member_does_not_create_a_constructor_candidat
             "lib": "import target\nenum E = target::NotRecord",
             "target": "enum NotRecord\n  | variant",
         },
+        default_stdlib=False,
     )
 
     result = resolve_program(graph)
@@ -4128,7 +4249,7 @@ class TestDiagnosticSpans:
         files: dict[str, str],
         expected: tuple[int, int, int, int],
     ) -> None:
-        graph = _make_graph_from_files(tmp_path, files)
+        graph = _make_graph_from_files(tmp_path, files, default_stdlib=False)
         with pytest.raises(AglScopeError) as exc_info:
             resolve_program(graph)
         span = exc_info.value.span
@@ -4137,7 +4258,9 @@ class TestDiagnosticSpans:
 
     def test_scope_diagnostic_survives_conversion_to_a_diagnostic(self, tmp_path: Path) -> None:
         """The rendered diagnostic keeps the coordinates the error carried."""
-        graph = _make_graph_from_files(tmp_path, {"entry": "let a = 1\nlet b = notdefined\n()"})
+        graph = _make_graph_from_files(
+            tmp_path, {"entry": "let a = 1\nlet b = notdefined\n()"}, default_stdlib=False
+        )
         with pytest.raises(AglScopeError) as exc_info:
             resolve_program(graph)
         diagnostic = exc_info.value.to_diagnostic()

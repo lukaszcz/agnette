@@ -20,8 +20,6 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-import pytest
-
 from agnette.agl import PipelineDriver
 from agnette.agl.diagnostics import Diagnostic
 from agnette.agl.pipeline import ParsedEntry
@@ -323,7 +321,9 @@ def _statuses(result: dict[str, Any]) -> dict[str, str]:
 # ---------------------------------------------------------------------------
 
 
-_OUTCOMES = """import std/os
+# Files of tests that end in every way, for one run.
+_JUDGED = {
+    "outcomes.agl": """import std/os
 import std/ps
 import std/test::*
 
@@ -331,7 +331,8 @@ def hold() -> unit =
   let _ = exec('exec 3>"$ALIVE"; echo up >&3; echo >"$PONG"; sleep 600')
 
 @test
-def passes() -> unit = ()
+def passes() -> unit =
+  print "quiet"
 
 @test
 def raises() -> unit =
@@ -351,30 +352,228 @@ def exits-nonzero() -> unit =
 def is-killed() -> unit =
   print "before the signal"
   let _ = exec("kill -KILL $PPID")
-"""
+""",
+    # Neither is delayed by the process that it leaves.
+    "forks.agl": """import std/ps
+
+def hold() -> unit =
+  let _ = exec('exec 3>"$ALIVE"; echo up >&3; echo >"$PONG"; read line <"$HOLD"')
+
+@test
+def detaches() -> unit =
+  ps::detach(ps::fork(hold))
+  let _ = exec("cat \\"$PONG\\"")
+
+@test
+def killed-beside-its-fork() -> unit =
+  let _ = ps::fork(hold)
+  let _ = exec("cat \\"$PONG\\"; kill -KILL $PPID")
+""",
+    # The process that a test leaves in its group keeps running, and holds the lock that the
+    # next test needs.
+    "leaves.agl": """extern def start() -> unit
+extern def wait() -> unit
+
+@test
+def leaves-a-process() -> unit = start()
+
+@test
+def needs-its-end() -> unit = wait()
+""",
+    "leaves.py": """import fcntl, os, subprocess
+
+def lock() -> int:
+    descriptor = os.open(os.environ["ORDER"], os.O_CREAT | os.O_RDWR)
+    fcntl.flock(descriptor, fcntl.LOCK_EX)
+    return descriptor
+
+def start() -> None:
+    command = 'exec 3>"$ALIVE"; echo up >&3; echo ready; exec >/dev/null; sleep 600'
+    process = subprocess.Popen(
+        ["sh", "-c", command], stdout=subprocess.PIPE, pass_fds=[lock()]
+    )
+    process.stdout.readline()
+
+def wait() -> None:
+    lock()
+""",
+    "unloadable.agl": """extern def probe() -> unit
+
+@test
+def is-not-set-up() -> unit = probe()
+""",
+    "unloadable.py": "raise RuntimeError('broken companion')\n",
+    "companion.agl": """extern def exhaust() -> unit
+extern def fail() -> unit
+extern def die() -> unit
+extern def interrupt() -> text
+
+exception Deep extends Exception
+  value: json
+
+record Item
+  value: int
+
+instance Show[Item]
+  def show(self) = interrupt()
+
+exception Broken extends Exception
+  item: Item
+
+@test
+def fails-in-python() -> unit = exhaust()
+
+@test
+def raises-a-surrogate() -> unit = fail()
+
+@test
+def raises-a-deep-value() -> unit =
+  var v: json = []
+  var i = 0
+  while i < 20000 do
+    v := [v]
+    i := i + 1
+  raise Deep(message = "deep", value = v)
+
+@test
+def is-signalled-as-it-is-shown() -> unit = raise Broken(message = "original", item = Item(1))
+
+@test
+def dies-within-a-line() -> unit = die()
+""",
+    "companion.py": """import os
+import signal
+import sys
+
+from agl import AglException, nominals
+
+def exhaust() -> None:
+    raise MemoryError('exhausted')
+
+def fail() -> None:
+    raise AglException(nominals.std.errors.RangeError(message='odd \\udcff'))
+
+def die() -> None:
+    sys.stdout.write('partial-out ')
+    sys.stderr.write('partial-err')
+    os.kill(os.getpid(), signal.SIGKILL)
+
+def interrupt() -> str:
+    os.kill(os.getpid(), signal.SIGTERM)
+    return 'unreachable'
+""",
+    "effects.agl": """import std/ps
+import std/test
+import helper::{reach}
+
+def swallow() -> unit =
+  try
+    let _ = ask("hi")
+  catch BlockedEffectError =>
+    ()
+
+def ask-here() -> unit =
+  let _ = ask("hi")
+
+# A fake lasts only as long as the test installing it.
+@test
+def faked() -> unit =
+  let _ = std/test::fake-agent(fn(_) => "faked")
+  let _ = ask("hi")
+
+@test
+def asks() -> unit = ask-here()
+
+@test
+def asks-elsewhere() -> unit = reach()
+
+@test
+def caught() -> unit = swallow()
+
+@test
+def in-a-fork() -> unit = ps::wait(ps::fork(swallow))
+""",
+    "helper.agl": '\n\ndef reach() -> unit =\n  let _ = ask("hi")\n',
+    "u_ill_typed.agl": '@test\ndef t() -> unit = 1 + "a"\n',
+    "v_no_cases.agl": """let none: array[int] = []
+
+@test
+@cases(none)
+def t(n: int) -> unit = ()
+""",
+    "w_binary.agl": "@test\ndef t() -> unit = () # \udcff\n",
+    "refused.agl": "@test\ndef t() -> unit = ()\n",
+}
 
 
-def test_only_a_returning_test_passes(tmp_path: Path) -> None:
-    result = _run(tmp_path, {"suite.agl": _OUTCOMES})
+def test_each_test_is_judged_by_how_it_ends(tmp_path: Path) -> None:
+    targets = [name for name in _JUDGED if name.endswith(".agl") and name != "helper.agl"]
+    result = _run(tmp_path, _JUDGED, *targets, jobs=1)
 
-    assert _statuses(result) == {
-        "passes": "passed",
-        "raises": "failed",
-        "exits-zero": "failed",
-        "exits-nonzero": "failed",
-        "is-killed": "failed",
+    passing = {"passes", "detaches", "leaves-a-process", "needs-its-end", "faked"}
+    assert {name for name, status in _statuses(result).items() if status == "passed"} == passing
+    assert {status for name, status in _statuses(result).items() if name not in passing} == {
+        "failed"
     }
     failures = {name: verdict["failure"] for name, verdict in result["verdicts"].items()}
-    assert failures["passes"] is None
-    kind, text = failures["raises"]
-    assert kind == "Reported"
-    assert "AssertionError" in text and "wrong" in text and "suite.agl:13:" in text
-    # The process exit, not an error of it: the session's teardown ran on the way out.
-    assert failures["exits-zero"] == ["Ended", 0, None]
-    assert result["alive"] == "up\n"
-    assert failures["exits-nonzero"] == ["Ended", 3, None]
-    assert failures["is-killed"] == ["Ended", None, 9]
-    assert "before the signal" in result["verdicts"]["is-killed"]["output"]
+    outputs = {name: verdict["output"] for name, verdict in result["verdicts"].items()}
+    report = result["report"]
+    ended = {
+        name: failure[1:] for name, failure in failures.items() if failure and failure[0] == "Ended"
+    }
+    assert ended == {
+        # The process exit, not an error of it: the session's teardown ran on the way out.
+        "exits-zero": [0, None],
+        "exits-nonzero": [3, None],
+        "is-killed": [None, 9],
+        "killed-beside-its-fork": [None, 9],
+        "dies-within-a-line": [None, 9],
+    }
+    # Every process that the tests started is gone.
+    assert result["alive"] == "up\n" * 4
+
+    # The output of a passing test is kept only to be shown.
+    assert outputs["passes"] == ""
+    assert "before the signal" in outputs["is-killed"]
+    assert outputs["dies-within-a-line"] == "partial-out partial-err"
+
+    reported = {
+        "raises": ["AssertionError", "wrong", "outcomes.agl:14:"],
+        "is-not-set-up": ["broken companion"],
+        "fails-in-python": ["ExternError", "MemoryError: exhausted"],
+        "raises-a-surrogate": ["RangeError", "odd", "companion.agl:22:"],
+        "raises-a-deep-value": ["Deep", "deep", "companion.agl:"],
+        "is-signalled-as-it-is-shown": ["Broken", "original"],
+        "asks": ["BlockedEffectError"],
+        "asks-elsewhere": ["BlockedEffectError"],
+    }
+    for name, parts in reported.items():
+        kind, text = failures[name]
+        assert kind == "Reported", (name, text)
+        assert [part for part in parts if part not in text or part not in report] == [], name
+
+    # A refused effect fails a test that caught it.
+    for name in ("caught", "in-a-fork"):
+        assert failures[name] is None
+        assert result["verdicts"][name]["blocked"] == [["agent", 7]]
+    # It is placed as the exception is, in whatever module.
+    for name, place in {
+        "asks": r"effects\.agl:12:\d+",
+        "asks-elsewhere": r"helper\.agl:4:\d+",
+    }.items():
+        [place] = re.findall(r"\S*" + place, failures[name][1])
+        lines = [line for line in report.splitlines() if "is blocked" in line and place in line]
+        assert len(lines) == 2, (name, report)
+
+    # Files that do not compile fail alone.
+    assert set(result["files"]) == {
+        "u_ill_typed.agl",
+        "v_no_cases.agl",
+        "w_binary.agl",
+        "refused.agl",
+    }
+    assert [name for name in result["files"] if name not in report] == []
+    assert "refused by the host" in report
 
 
 def test_a_test_that_overruns_is_ended_with_the_processes_it_started(tmp_path: Path) -> None:
@@ -404,103 +603,6 @@ def passes() -> unit = ()
     assert result["alive"] == "up\nup\n"
 
 
-def test_a_passing_test_leaves_nothing_in_its_process_group(tmp_path: Path) -> None:
-    # The companion's process stays in the test's process group and keeps running.
-    command = 'exec 3>"$ALIVE"; echo up >&3; echo ready; exec >/dev/null; sleep 600'
-    companion = f"""import subprocess
-
-def start() -> None:
-    process = subprocess.Popen(["sh", "-c", {command!r}], stdout=subprocess.PIPE)
-    process.stdout.readline()
-"""
-    source = """extern def start() -> unit
-
-@test
-def leaves-a-process() -> unit = start()
-"""
-
-    result = _run(tmp_path, {"suite.agl": source, "suite.py": companion}, "suite.agl")
-
-    assert _statuses(result) == {"leaves-a-process": "passed"}
-    assert result["alive"] == "up\n"
-
-
-def test_what_a_test_leaves_running_is_ended_while_the_run_goes_on(tmp_path: Path) -> None:
-    # The process left behind holds the lock the next test needs.
-    companion = """import fcntl, os, subprocess
-
-def lock() -> int:
-    descriptor = os.open(os.environ["ORDER"], os.O_CREAT | os.O_RDWR)
-    fcntl.flock(descriptor, fcntl.LOCK_EX)
-    return descriptor
-
-def start() -> None:
-    subprocess.Popen(["sleep", "600"], pass_fds=[lock()])
-
-def wait() -> None:
-    lock()
-"""
-    source = """extern def start() -> unit
-extern def wait() -> unit
-
-@test
-def leaves-a-process() -> unit = start()
-
-@test
-def needs-its-end() -> unit = wait()
-"""
-
-    result = _run(tmp_path, {"suite.agl": source, "suite.py": companion}, "suite.agl", jobs=1)
-
-    assert _statuses(result) == {"leaves-a-process": "passed", "needs-its-end": "passed"}
-
-
-def test_a_file_that_does_not_compile_fails_alone(tmp_path: Path) -> None:
-    files = {
-        "a_broken.agl": '@test\ndef t() -> unit = 1 + "a"\n',
-        "b_empty.agl": "let none: array[int] = []\n\n@test\n@cases(none)\ndef t(n: int) -> "
-        "unit = ()\n",
-        "c_binary.agl": "@test\ndef t() -> unit = () # \udcff\n",
-        "d_good.agl": "@test\ndef good() -> unit = ()\n",
-        "refused.agl": "@test\ndef t() -> unit = ()\n",
-    }
-
-    result = _run(tmp_path, files)
-
-    assert result["files"] == ["a_broken.agl", "b_empty.agl", "c_binary.agl", "refused.agl"]
-    assert _statuses(result) == {"good": "passed"}
-    for name in result["files"]:
-        assert name in result["report"]
-    assert "refused by the host" in result["report"]
-
-
-def test_a_test_that_cannot_be_set_up_fails(tmp_path: Path) -> None:
-    files = {
-        "suite.agl": "extern def probe() -> unit\n\n@test\ndef t() -> unit = probe()\n",
-        "suite.py": "raise RuntimeError('broken companion')\n",
-    }
-
-    result = _run(tmp_path, files, "suite.agl")
-
-    kind, text = result["verdicts"]["t"]["failure"]
-    assert kind == "Reported"
-    assert "broken companion" in text
-    assert "broken companion" in result["report"]
-
-
-def test_a_python_error_of_a_companion_is_reported_as_an_exception(tmp_path: Path) -> None:
-    files = {
-        "suite.agl": "extern def probe() -> unit\n\n@test\ndef t() -> unit = probe()\n",
-        "suite.py": "def probe() -> None:\n    raise MemoryError('exhausted')\n",
-    }
-
-    result = _run(tmp_path, files, "suite.agl")
-
-    kind, text = result["verdicts"]["t"]["failure"]
-    assert kind == "Reported"
-    assert "ExternError" in text and "MemoryError: exhausted" in text
-
-
 def test_an_internal_error_fails_the_test_with_its_traceback(tmp_path: Path) -> None:
     source = "@test\ndef t() -> unit = ()\n"
 
@@ -513,94 +615,32 @@ def test_an_internal_error_fails_the_test_with_its_traceback(tmp_path: Path) -> 
     assert "Traceback" in verdict["output"]
 
 
-@pytest.mark.parametrize(
-    ("companion", "body", "present"),
-    [
-        (
-            "from agl import AglException, nominals\n\ndef fail() -> None:\n"
-            "    raise AglException(nominals.std.errors.RangeError(message='odd \\udcff'))\n",
-            "  fail()\n",
-            ["RangeError", "odd", "suite.agl:6:"],
-        ),
-        (
-            "def fail() -> None:\n    pass\n",
-            "  var v: json = []\n  var i = 0\n  while i < 20000 do\n    v := [v]\n"
-            '    i := i + 1\n  raise Deep(message = "deep", value = v)\n',
-            ["Deep", "deep", "suite.agl:"],
-        ),
-    ],
-    ids=["lone-surrogate", "deeply-nested-field"],
-)
-def test_an_awkward_exception_keeps_its_type_and_location(
-    tmp_path: Path, companion: str, body: str, present: list[str]
-) -> None:
-    source = (
-        "extern def fail() -> unit\nexception Deep extends Exception\n  value: json\n"
-        f"@test\ndef t() -> unit =\n{body}"
-    )
-
-    result = _run(tmp_path, {"suite.agl": source, "suite.py": companion}, "suite.agl")
-
-    kind, text = result["verdicts"]["t"]["failure"]
-    assert kind == "Reported", text
-    assert all(part in text for part in present), text
-    assert all(part in result["report"] for part in present)
-
-
-def test_signal_showing_exception_field_preserves_failure(tmp_path: Path) -> None:
-    files = {
-        "suite.agl": """extern def interrupt() -> text
-record Item
-  value: int
-instance Show[Item]
-  def show(self) = interrupt()
-exception Broken extends Exception
-  item: Item
-@test
-def t() -> unit = raise Broken(message = "original", item = Item(1))
-""",
-        "suite.py": "import os\nimport signal\ndef interrupt() -> str:\n"
-        "    os.kill(os.getpid(), signal.SIGTERM)\n    return 'unreachable'\n",
-    }
-    result = _run(tmp_path, files, "suite.agl")
-    kind, text = result["verdicts"]["t"]["failure"]
-    assert kind == "Reported"
-    assert "Broken" in text and "original" in text
-
-
-def test_an_unterminated_line_survives_a_kill(tmp_path: Path) -> None:
-    files = {
-        "suite.agl": "extern def die() -> unit\n\n@test\ndef t() -> unit = die()\n",
-        "suite.py": "import os\nimport signal\nimport sys\n\ndef die() -> None:\n"
-        "    sys.stdout.write('partial-out ')\n    sys.stderr.write('partial-err')\n"
-        "    os.kill(os.getpid(), signal.SIGKILL)\n",
-    }
-
-    result = _run(tmp_path, files, "suite.agl")
-
-    assert result["verdicts"]["t"]["output"] == "partial-out partial-err"
-
-
-def test_the_output_of_a_passing_test_is_kept_only_to_be_shown(tmp_path: Path) -> None:
-    files = {"suite.agl": '@test\ndef t() -> unit =\n  print "quiet"\n'}
-
-    result = _run(tmp_path, files)
-
-    assert result["verdicts"]["t"]["output"] == ""
-
-
 # ---------------------------------------------------------------------------
 # Output, isolation and effects
 # ---------------------------------------------------------------------------
 
 
-def test_output_is_captured_from_every_writer_in_order(tmp_path: Path) -> None:
-    source = """import std/env
+_FRESH = """  count := count + 1
+  assert-eq(count, 1)
+  assert-eq(shell("ls -A . \\"$TMPDIR\\" | grep -v : | grep . || true").stdout, "")
+  assert-eq(env::environ.vars["TMPDIR"], "%{os::temp-dir()}")
+  let _ = exec("touch mine \\"$TMPDIR/mine\\"")
+  print os::cwd()
+  print os::temp-dir()
+"""
+_ORDERED = """  let _ = exec("echo start-{name} >>\\"$ORDER\\"; echo end-{name} >>\\"$ORDER\\"")
+"""
+_SHOWN = f"""import std/env
 import std/os
 import std/ps
+import std/test::*
+
+var count = 0
 
 def shout() -> unit =
   print "from a fork"
+
+def fail() -> unit = raise Abort(message = "child")
 
 @test
 def writes() -> unit =
@@ -611,119 +651,81 @@ def writes() -> unit =
   os::edit("note")
   print shell("echo from-exec").stdout
   ps::wait(ps::fork(shout))
-"""
-
-    result = _run(tmp_path, {"suite.agl": source}, show_output=True)
-
-    output = result["verdicts"]["writes"]["output"]
-    expected = ["from AgL", "from-a-subprocess", "to-stderr", "bad:\ufffd", "from-exec"]
-    positions = [output.index(part) for part in [*expected, "from a fork"]]
-    assert positions == sorted(positions)
-
-
-def test_the_environment_names_the_working_directory_of_the_test(tmp_path: Path) -> None:
-    source = """import std/env
-import std/os
-import std/test::*
 
 @test
-def agrees() -> unit =
-  assert-eq(env::getenv("PWD"), os::cwd())
-  assert-eq(env::getenv?("OLDPWD"), None)
-  assert-eq(exec::[text]("pwd -L; pwd -P").lines(), [os::cwd(), os::cwd()])
-"""
-
-    result = _run(tmp_path, {"suite.agl": source}, sabotage="old-pwd")
-
-    assert _statuses(result) == {"agrees": "passed"}, result["report"]
-
-
-def test_a_forked_process_nobody_awaits_is_warned_of_by_its_place(tmp_path: Path) -> None:
-    source = """import std/ps
-
-def fail() -> unit = raise Abort(message = "child")
-
-@test
-def forgets() -> unit =
+def forgets-a-fork() -> unit =
   let _ = ps::fork(fail)
-"""
-
-    result = _run(tmp_path, {"suite.agl": source}, show_output=True)
-
-    assert "suite.agl:7:" in result["verdicts"]["forgets"]["output"]
-
-
-def test_each_test_starts_from_fresh_state(tmp_path: Path) -> None:
-    body = """  count := count + 1
-  assert-eq(count, 1)
-  assert-eq(shell("ls -A . \\"$TMPDIR\\" | grep -v : | grep . || true").stdout, "")
-  assert-eq(env::environ.vars["TMPDIR"], "%{os::temp-dir()}")
-  let _ = exec("touch mine \\"$TMPDIR/mine\\"")
-  print os::cwd()
-  print os::temp-dir()
-"""
-    source = f"""import std/env
-import std/os
-import std/test::*
-
-var count = 0
 
 @test
 def first() -> unit =
-{body}
+{_FRESH}
 @test
 def second() -> unit =
-{body}"""
+{_FRESH}
+@test
+def c() -> unit =
+{_ORDERED.format(name="c")}
+@test
+def a() -> unit =
+{_ORDERED.format(name="a")}
+@test
+def b() -> unit =
+{_ORDERED.format(name="b")}
+@test
+def prints-the-order() -> unit =
+  print shell("cat \\"$ORDER\\"").stdout
 
-    result = _run(tmp_path, {"suite.agl": source}, jobs=1, show_output=True)
+@test
+def names-its-directory() -> unit =
+  assert-eq(env::getenv("PWD"), os::cwd())
+  assert-eq(env::getenv?("OLDPWD"), None)
+  assert-eq(exec::[text]("pwd -L; pwd -P").lines(), [os::cwd(), os::cwd()])
+  # No test needs the directory that the run was invoked from.
+  let _ = exec("rmdir \\"$INVOKED\\"")
 
-    assert _statuses(result) == {"first": "passed", "second": "passed"}, result["report"]
-    first, second = (result["verdicts"][n]["output"].split() for n in ("first", "second"))
+@test
+def passes-without-it() -> unit = ()
+
+@test
+def fails-without-it() -> unit =
+  assert(false, "wrong")
+"""
+
+
+def test_tests_run_one_by_one_in_fresh_state_and_show_their_output(tmp_path: Path) -> None:
+    result = _run(
+        tmp_path,
+        {"suite.agl": _SHOWN},
+        jobs=1,
+        show_output=True,
+        invoked_from="invoked",
+        sabotage="old-pwd",
+    )
+
+    assert {name for name, status in _statuses(result).items() if status != "passed"} == {
+        "fails-without-it"
+    }, result["report"]
+    kind, text = result["verdicts"]["fails-without-it"]["failure"]
+    assert kind == "Reported"
+    assert "wrong" in text
+    outputs = {name: verdict["output"] for name, verdict in result["verdicts"].items()}
+
+    # Every writer's output is captured, in order.
+    expected = ["from AgL", "from-a-subprocess", "to-stderr", "bad:\ufffd", "from-exec"]
+    positions = [outputs["writes"].index(part) for part in [*expected, "from a fork"]]
+    assert positions == sorted(positions)
+    # A forked process nobody awaits is warned of by its place.
+    assert "suite.agl:25:" in outputs["forgets-a-fork"]
+
+    first, second = (outputs[name].split() for name in ("first", "second"))
     assert [Path(path).name for path in first] == ["work", "tmp"]
     assert [Path(path).name for path in second] == ["work", "tmp"]
     assert not set(first) & set(second)
 
-
-def test_a_refused_effect_fails_the_test_even_when_caught(tmp_path: Path) -> None:
-    source = """import std/ps
-import std/test
-
-def swallow() -> unit =
-  try
-    let _ = ask("hi")
-  catch BlockedEffectError =>
-    ()
-
-# A fake lasts only as long as the test installing it.
-@test
-def faked() -> unit =
-  let _ = std/test::fake-agent(fn(_) => "faked")
-  let _ = ask("hi")
-
-@test
-def raised() -> unit =
-  let _ = ask("hi")
-
-@test
-def caught() -> unit = swallow()
-
-@test
-def in-a-fork() -> unit = ps::wait(ps::fork(swallow))
-"""
-
-    result = _run(tmp_path, {"suite.agl": source})
-
-    assert _statuses(result) == {
-        "faked": "passed",
-        "raised": "failed",
-        "caught": "failed",
-        "in-a-fork": "failed",
-    }
-    verdicts = result["verdicts"]
-    assert "BlockedEffectError" in verdicts["raised"]["failure"][1]
-    assert verdicts["caught"]["failure"] is None
-    assert verdicts["caught"]["blocked"] == [["agent", 6]]
-    assert verdicts["in-a-fork"]["blocked"] == [["agent", 6]]
+    # With one job, no two tests run at a time, and they start in the order written.
+    assert outputs["prints-the-order"].split() == [
+        f"{step}-{name}" for name in "cab" for step in ("start", "end")
+    ]
 
 
 def test_a_packages_companion_is_loaded_and_runs_in_the_working_directory(
@@ -779,29 +781,6 @@ def second() -> unit =
     assert _statuses(result) == {"first": "passed", "second": "passed"}
 
 
-def test_no_more_tests_than_jobs_run_at_a_time_and_they_start_in_order(tmp_path: Path) -> None:
-    case = """@test
-def {name}() -> unit =
-  let _ = exec("echo start-{name} >>\\"$ORDER\\"; echo end-{name} >>\\"$ORDER\\"")
-"""
-    check = """@test
-def check() -> unit =
-  print shell("cat \\"$ORDER\\"").stdout
-"""
-    source = "\n".join([case.format(name=name) for name in ("c", "a", "b")] + [check])
-
-    result = _run(tmp_path, {"suite.agl": source}, jobs=1, show_output=True)
-
-    assert result["verdicts"]["check"]["output"].split() == [
-        "start-c",
-        "end-c",
-        "start-a",
-        "end-a",
-        "start-b",
-        "end-b",
-    ]
-
-
 def test_fail_fast_terminates_the_running_and_starts_nothing_more(tmp_path: Path) -> None:
     source = f"""import std/test::*
 
@@ -844,15 +823,6 @@ def test_fail_fast_counts_a_file_that_does_not_compile(tmp_path: Path) -> None:
     assert result["files"] == ["a.agl"]
 
 
-def test_without_fail_fast_every_test_runs(tmp_path: Path) -> None:
-    source = "import std/test::*\n\n@test\ndef a() -> unit = assert(false)\n\n@test\n"
-    source += "def b() -> unit = ()\n"
-
-    result = _run(tmp_path, {"suite.agl": source}, jobs=1)
-
-    assert _statuses(result) == {"a": "failed", "b": "passed"}
-
-
 def test_a_termination_signal_ends_the_tests_and_removes_their_files(tmp_path: Path) -> None:
     source = """@test
 def interrupts() -> unit =
@@ -875,41 +845,6 @@ def interrupts() -> unit =
 
     assert result["interrupted"] == ["KeyboardInterrupt"]
     assert result["alive"] == "up\n"
-
-
-def test_a_detached_process_that_outlives_its_test_does_not_delay_it(tmp_path: Path) -> None:
-    source = """import std/ps
-
-def hold() -> unit =
-  let _ = exec('exec 3>"$ALIVE"; echo up >&3; echo >"$PONG"; read line <"$HOLD"')
-
-@test
-def detaches() -> unit =
-  ps::detach(ps::fork(hold))
-  let _ = exec("cat \\"$PONG\\"")
-"""
-
-    result = _run(tmp_path, {"suite.agl": source})
-
-    assert _statuses(result) == {"detaches": "passed"}, result["report"]
-    assert result["alive"] == "up\n"
-
-
-def test_a_test_killed_while_its_fork_lives_is_reported_by_the_signal(tmp_path: Path) -> None:
-    source = """import std/ps
-
-def hold() -> unit =
-  let _ = exec('exec 3>"$ALIVE"; echo up >&3; echo >"$PONG"; read line <"$HOLD"')
-
-@test
-def killed() -> unit =
-  let _ = ps::fork(hold)
-  let _ = exec("cat \\"$PONG\\"; kill -KILL $PPID")
-"""
-
-    result = _run(tmp_path, {"suite.agl": source})
-
-    assert result["verdicts"]["killed"]["failure"] == ["Ended", None, 9]
 
 
 def test_a_test_slow_to_terminate_does_not_hold_up_the_others(tmp_path: Path) -> None:
@@ -1099,29 +1034,6 @@ def later() -> unit = ()
     assert result["order"] == "gone"
 
 
-def test_the_tests_do_not_need_the_directory_they_were_invoked_from(tmp_path: Path) -> None:
-    source = """import std/test::*
-
-@test
-def removes-it() -> unit =
-  let _ = exec("rmdir \\"$INVOKED\\"")
-
-@test
-def passes() -> unit = ()
-
-@test
-def fails() -> unit =
-  assert(false, "wrong")
-"""
-
-    result = _run(tmp_path, {"suite.agl": source}, jobs=1, invoked_from="invoked")
-
-    assert _statuses(result) == {"removes-it": "passed", "passes": "passed", "fails": "failed"}
-    kind, text = result["verdicts"]["fails"]["failure"]
-    assert kind == "Reported"
-    assert "wrong" in text
-
-
 def test_a_signal_during_the_removal_of_the_files_leaves_none(tmp_path: Path) -> None:
     source = "@test\ndef t() -> unit = ()\n"
 
@@ -1137,20 +1049,3 @@ def test_files_that_cannot_be_removed_do_not_lose_the_results(tmp_path: Path) ->
 
     assert _statuses(result) == {"t": "passed"}
     assert result["interrupted"] == []
-
-
-@pytest.mark.parametrize("module", ["entry", "imported"])
-def test_a_blocked_effect_is_placed_as_exceptions_are(tmp_path: Path, module: str) -> None:
-    body = 'def reach() -> unit =\n  let _ = ask("hi")\n'
-    test = "@test\ndef t() -> unit =\n  reach()\n"
-    files = (
-        {"suite.agl": f"{body}\n{test}"}
-        if module == "entry"
-        else {"suite.agl": f"import helper::{{reach}}\n{test}", "helper.agl": body}
-    )
-
-    report = _run(tmp_path, files, "suite.agl")["report"]
-
-    raised, blocked = (line for line in report.splitlines() if "is blocked" in line)
-    [place] = re.findall(r"\S+\.agl:2:\d+", raised)
-    assert place in blocked

@@ -17,7 +17,6 @@ from pathlib import Path
 
 import pytest
 from click.testing import CliRunner
-from typer.main import get_command
 
 import agnette.agm.cli as cli
 import agnette.agm.cli_support.args as cli_args
@@ -26,6 +25,7 @@ from agnette.agl.parser import parser
 from agnette.agl.syntax.spans import SourceId
 from tests._agl_helpers import write_sandbox_home
 from tests._agl_testing_helpers import fake_claude
+from tests._cli_command import agm_command
 from tests._package_helpers import write_file, write_installed_package
 from tests._timeouts import DEADLOCK_TIMEOUT
 from tests.agl.isolated_runner import run_callable
@@ -225,16 +225,20 @@ def later(item: Item) -> unit = assert(item.value == 2)
         assert ran.code == 0, ran
         assert _verdicts(ran) == [f"PASS {last}"]
 
-    @pytest.mark.parametrize("target", ["nowhere", "tests/a.agl::", "src/main.agl"])
     def test_a_target_naming_no_tests_is_a_command_line_error(
-        self, demo: Path, target: str
+        self, demo: Path, subtests: pytest.Subtests
     ) -> None:
         write_file(demo / "tests" / "a.agl", _PASSING)
         write_file(demo / "src" / "main.agl", "def f() -> int = 1\n")
+        for target in (
+            "nowhere",
+            "tests/a.agl::",
+            "src/main.agl",
+        ):
+            with subtests.test(target=target):
+                ran = _main(["test", target])
 
-        ran = _main(["test", target])
-
-        assert (ran.code, ran.out) == (2, "")
+                assert (ran.code, ran.out) == (2, "")
 
     def test_a_missing_target_is_told_from_one_of_the_wrong_kind(self, demo: Path) -> None:
         write_file(demo / "notes.txt", "notes\n")
@@ -366,9 +370,11 @@ class TestRunning:
         assert ran.code == 0, ran
         assert log.read_text().split() == [name for name in names for _ in range(entries)]
 
-    @pytest.mark.parametrize(
-        "option",
-        [
+    def test_an_invalid_option_is_a_command_line_error(
+        self, demo: Path, subtests: pytest.Subtests
+    ) -> None:
+        write_file(demo / "tests" / "a.agl", _PASSING)
+        for option in (
             ["--jobs", "0"],
             ["--jobs", "many"],
             ["--timeout", "0"],
@@ -380,14 +386,11 @@ class TestRunning:
             ["--timeout", "9999999999h"],
             ["--warning", "nonsense"],
             ["--unknown"],
-        ],
-    )
-    def test_an_invalid_option_is_a_command_line_error(self, demo: Path, option: list[str]) -> None:
-        write_file(demo / "tests" / "a.agl", _PASSING)
+        ):
+            with subtests.test(option=option):
+                ran = _main(["test", *option])
 
-        ran = _main(["test", *option])
-
-        assert (ran.code, ran.out) == (2, "")
+                assert (ran.code, ran.out) == (2, "")
 
 
 class TestModules:
@@ -719,30 +722,36 @@ def test_arguments_reach_the_command(
     recorded: list[object] = []
     monkeypatch.setattr(test_command, "run", lambda args, **_: recorded.append(args))
 
-    result = CliRunner().invoke(get_command(cli.app), ["test", *argv], catch_exceptions=False)
+    result = CliRunner().invoke(agm_command(), ["test", *argv], catch_exceptions=False)
 
     assert result.exit_code == 0, result.output
     assert recorded == [expected]
 
 
-@pytest.mark.parametrize("closing", ["<&-", ">&-", "<&- >&- 2>&-"])
-def test_closed_standard_descriptors_do_not_disturb_a_run(demo: Path, closing: str) -> None:
+def test_closed_standard_descriptors_do_not_disturb_a_run(
+    demo: Path, subtests: pytest.Subtests
+) -> None:
     write_file(
         demo / "tests" / "a.agl",
         _PRINTS + '\n@test\ndef execs() -> unit =\n  let _ = exec "true"\n',
     )
     command = [sys.executable, "-c", "from agnette.agm.main import main; main()", "test"]
+    for closing in (
+        "<&-",
+        ">&-",
+        "<&- >&- 2>&-",
+    ):
+        with subtests.test(closing=closing):
+            ran = subprocess.run(
+                ["sh", "-c", f'exec "$@" {closing}', "sh", *command], timeout=DEADLOCK_TIMEOUT
+            )
 
-    ran = subprocess.run(
-        ["sh", "-c", f'exec "$@" {closing}', "sh", *command], timeout=DEADLOCK_TIMEOUT
-    )
-
-    assert ran.returncode == 0
+            assert ran.returncode == 0
 
 
 @pytest.mark.parametrize("argv", [["help", "test"], ["test", "--help"]])
 def test_help_is_available(argv: list[str]) -> None:
-    result = CliRunner().invoke(get_command(cli.app), argv, catch_exceptions=False)
+    result = CliRunner().invoke(agm_command(), argv, catch_exceptions=False)
 
     assert result.exit_code == 0
     assert "agm test" in result.output

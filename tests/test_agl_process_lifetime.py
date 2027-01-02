@@ -1,8 +1,8 @@
 """Process lifetime in AgL hosts: runs settle or terminate forked children, REPL entries scope them.
 
 Every scenario runs in the isolated runner (a single-threaded subprocess), because the process
-host refuses to fork otherwise. A subprocess is costly, so a module-scoped fixture runs a whole
-family of scenarios in one, and each test asserts its own scenario's results and output.
+host refuses to fork otherwise. A subprocess is costly, so a test runs a whole family of scenarios
+in one.
 Companions fork through ``agl.runtime.processes``; a child announces its end on fd 1, so the
 captured output shows what ended and in which order.
 """
@@ -20,8 +20,6 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
-
-import pytest
 
 from agnette.agl import PipelineDriver
 from agnette.agl.program_host import ArgumentPreflightFailure
@@ -281,15 +279,9 @@ class _Scenarios:
     output: dict[str, str]
 
 
-def _run_scenarios(
-    function: Callable[..., Any],
-    tmp_path_factory: pytest.TempPathFactory,
-    name: str,
-    cases: list[str] | None = None,
-) -> _Scenarios:
-    """Run *function* (given *cases*, the scenarios to run, if any) in one isolated run."""
-    args = None if cases is None else {"cases": cases}
-    run = run_callable(function, tmp_path_factory.mktemp(name), args)
+def _run_scenarios(function: Callable[[Path], dict[str, Any]], workdir: Path) -> _Scenarios:
+    """Run all the scenarios of *function* in one isolated run."""
+    run = run_callable(function, workdir)
     sections = re.split(r"^==(\w+)==\n", run.stdout, flags=re.MULTILINE)
     return _Scenarios(run.value, dict(zip(sections[1::2], sections[2::2], strict=True)))
 
@@ -336,10 +328,8 @@ instance Parse[Tag]
     return {"program": program_failed, "repl": not entry.ok and bool(entry.diagnostics)}
 
 
-def test_rejected_readings_terminate_attached_children(
-    tmp_path_factory: pytest.TempPathFactory,
-) -> None:
-    scenarios = _run_scenarios(_rejected_readings, tmp_path_factory, "rejected_readings")
+def test_rejected_readings_terminate_attached_children(tmp_path: Path) -> None:
+    scenarios = _run_scenarios(_rejected_readings, tmp_path)
     assert scenarios.results == {"program": True, "repl": True}
     assert scenarios.output["program"] == "reader child terminated\n"
     assert scenarios.output["repl"] == "reader child terminated\n"
@@ -411,7 +401,7 @@ def _unconsumed_failures(workdir: Path, name: str, trace_file: Path | None) -> d
     }
 
 
-def _run_scenario_family(workdir: Path, cases: list[str]) -> dict[str, Any]:
+def _run_scenario_family(workdir: Path) -> dict[str, Any]:
     _write_library(workdir)
     survivor = workdir / "survivor"
     plans: dict[str, tuple[str, dict[str, Any]]] = {
@@ -426,82 +416,47 @@ def _run_scenario_family(workdir: Path, cases: list[str]) -> dict[str, Any]:
     }
     traces = {"traced": workdir / "trace.jsonl", "untraced": None}
     results: dict[str, Any] = {}
-    for name in cases:
+    for name, (body, options) in plans.items():
         _begin_case(name)
-        if name in traces:
-            results[name] = _unconsumed_failures(workdir, name, traces[name])
-        else:
-            body, options = plans[name]
-            results[name] = _run_program(workdir, body, **options)
-    if "detached" in cases:
-        results["survived"] = _wait_for(survivor)
+        results[name] = _run_program(workdir, body, **options)
+    for name, trace in traces.items():
+        _begin_case(name)
+        results[name] = _unconsumed_failures(workdir, name, trace)
+    results["survived"] = _wait_for(survivor)
     return results
 
 
-# Few scenarios per isolated run, so that no test's run outgrows the CPU budget.
+def test_a_run_ends_children_before_sessions_and_companion_state(tmp_path: Path) -> None:
+    runs = _run_scenarios(_run_scenario_family, tmp_path)
+    results, output = runs.results, runs.output
 
+    # A normal end settles the children, an abnormal one terminates them.
+    assert results["normal"]["ok"]
+    assert output["normal"] == "child finished\n" + _RUN_END_CLEANUP
+    for name, (_, expected) in _ABNORMAL_ENDS.items():
+        assert {key: results[name][key] for key in expected} == expected, name
+        assert output[name] == "child terminated\n" + _RUN_END_CLEANUP, name
 
-@pytest.fixture(scope="module")
-def ends(tmp_path_factory: pytest.TempPathFactory) -> _Scenarios:
-    cases = ["normal", *_ABNORMAL_ENDS]
-    return _run_scenarios(_run_scenario_family, tmp_path_factory, "ends", cases)
-
-
-@pytest.fixture(scope="module")
-def runs(tmp_path_factory: pytest.TempPathFactory) -> _Scenarios:
-    cases = ["detached", "child_teardown", "noisy_hook", "traced", "untraced"]
-    return _run_scenarios(_run_scenario_family, tmp_path_factory, "runs", cases)
-
-
-def test_a_normal_end_settles_children_before_sessions_and_companion_state(
-    ends: _Scenarios,
-) -> None:
-    assert ends.results["normal"]["ok"]
-    assert ends.output["normal"] == "child finished\n" + _RUN_END_CLEANUP
-
-
-@pytest.mark.parametrize("name", sorted(_ABNORMAL_ENDS))
-def test_an_abnormal_end_terminates_children_before_sessions_and_companion_state(
-    ends: _Scenarios, name: str
-) -> None:
-    expected = _ABNORMAL_ENDS[name][1]
-    report = ends.results[name]
-    assert {key: report[key] for key in expected} == expected
-    assert ends.output[name] == "child terminated\n" + _RUN_END_CLEANUP
-
-
-def test_an_unconsumed_failure_at_a_normal_end_is_warned_and_traced(runs: _Scenarios) -> None:
-    value = runs.results["traced"]
-    kept_pid, _ = value["pids"]
-    [record] = value["records"]
-    assert record["child_pid"] == kept_pid
-    assert record["pid"] == value["writer"]
-    # The warning names the call that forked the kept child (line 3), not the consumed one.
-    assert "process forked at <code>:3:12 " in value["report"]["stderr"]
-    assert ":4:" not in value["report"]["stderr"]
-
-
-def test_an_unconsumed_failure_is_warned_without_a_trace_file(runs: _Scenarios) -> None:
-    value = runs.results["untraced"]
-    assert "process forked at <code>:3:12 " in value["report"]["stderr"]
-
-
-def test_a_detached_child_survives_the_run_end(runs: _Scenarios) -> None:
-    assert runs.results["detached"]["ok"]
-    assert runs.results["survived"]
-
-
-def test_a_child_closes_its_sessions_before_its_companion_state(runs: _Scenarios) -> None:
+    # A detached child survives the run's end.
+    assert results["detached"]["ok"]
+    assert results["survived"]
     # The child's own state is closed last in the child; the run's sessions, then its state.
-    assert runs.output["child_teardown"] == (
+    assert output["child_teardown"] == (
         "child sessions closed\nchild state closed\n" + _RUN_END_CLEANUP
     )
+    # The child does not repeat output a fork hook left buffered.
+    assert output["noisy_hook"] == "hook ran;\nsessions closed\n"
 
-
-def test_output_a_fork_hook_leaves_buffered_is_not_repeated_by_the_child(
-    runs: _Scenarios,
-) -> None:
-    assert runs.output["noisy_hook"] == "hook ran;\nsessions closed\n"
+    # An unconsumed failure at a normal end is warned of, and traced if there is a trace.
+    for name in ("traced", "untraced"):
+        # The warning names the call that forked the kept child (line 3), not the consumed one.
+        warned = results[name]["report"]["stderr"]
+        assert "process forked at <code>:3:12 " in warned, name
+        assert ":4:" not in warned, name
+    kept_pid, _ = results["traced"]["pids"]
+    [record] = results["traced"]["records"]
+    assert record["child_pid"] == kept_pid
+    assert record["pid"] == results["traced"]["writer"]
 
 
 # ---------------------------------------------------------------------------
@@ -562,21 +517,17 @@ def _drive_repl(
 _Plans = dict[str, tuple[list[str], dict[str, Any]]]
 
 
-def _run_plans(workdir: Path, plans: _Plans, cases: list[str]) -> dict[str, Any]:
-    """Drive each plan of *cases* in a session of its own; the results are its entries' successes.
-
-    An isolated run drives few sessions, so that no test's run outgrows the CPU budget.
-    """
+def _run_plans(workdir: Path, plans: _Plans) -> dict[str, Any]:
+    """Drive each plan in a session of its own; the results are its entries' successes."""
     _write_library(workdir)
     results: dict[str, Any] = {}
-    for name in cases:
-        steps, options = plans[name]
+    for name, (steps, options) in plans.items():
         _begin_case(name)
         results[name] = _drive_repl(workdir, steps, **options)
     return results
 
 
-def _entry_scope_family(workdir: Path, cases: list[str]) -> dict[str, Any]:
+def _entry_scope_family(workdir: Path) -> dict[str, Any]:
     survivor = workdir / "survivor"
 
     def failing_entry(trigger: str) -> list[str]:
@@ -612,21 +563,13 @@ def _entry_scope_family(workdir: Path, cases: list[str]) -> dict[str, Any]:
             {},
         ),
     }
-    results = _run_plans(workdir, plans, cases)
-    if "close" in cases:
-        results["survived"] = _wait_for(survivor)
-    return results
-
-
-def _loaded_entry_scope_family(workdir: Path, cases: list[str]) -> dict[str, Any]:
     entries = [
         'let kept = spawn("loaded")',
         'def fail() -> unit =\n  let failed = spawn("failed")\n  raise Abort(message = "boom")',
         "fail()",
         'spawn("unreached")',
     ]
-    plans: _Plans = {}
-    for name in cases:
+    for name in ("plain", "transcript"):
         path = workdir / f"{name}.agl"
         text = "\n".join(entries) + "\n"
         if name == "transcript":
@@ -644,10 +587,12 @@ def _loaded_entry_scope_family(workdir: Path, cases: list[str]) -> dict[str, Any
             ],
             {},
         )
-    return _run_plans(workdir, plans, cases)
+    results = _run_plans(workdir, plans)
+    results["survived"] = _wait_for(survivor)
+    return results
 
 
-def _reset_family(workdir: Path, cases: list[str]) -> dict[str, Any]:
+def _reset_family(workdir: Path) -> dict[str, Any]:
     pids = workdir / "pids"
     trace = workdir / "trace.jsonl"
     survivor = workdir / "survivor"
@@ -675,106 +620,64 @@ def _reset_family(workdir: Path, cases: list[str]) -> dict[str, Any]:
         ),
         "nested_failure": ([_IMPORT, f'nested-failure("{pids}")', "!close"], {"trace": trace}),
     }
-    results = _run_plans(workdir, plans, cases)
-    if "reset" in cases:
-        results["survived"] = _wait_for(survivor)
-    if "nested_failure" in cases:
-        results["pids"] = [int(line) for line in pids.read_text().split()]
-        results["records"] = _trace_records(trace, "process_unconsumed")
+    results = _run_plans(workdir, plans)
+    results["survived"] = _wait_for(survivor)
+    results["pids"] = [int(line) for line in pids.read_text().split()]
+    results["records"] = _trace_records(trace, "process_unconsumed")
     return results
 
 
-# One REPL session per isolated run: sessions cost the most.
-
-
-@pytest.fixture(scope="module")
-def closes(tmp_path_factory: pytest.TempPathFactory) -> _Scenarios:
-    return _run_scenarios(_entry_scope_family, tmp_path_factory, "closes", ["close"])
-
-
-@pytest.fixture(scope="module")
-def resets(tmp_path_factory: pytest.TempPathFactory) -> _Scenarios:
-    return _run_scenarios(_reset_family, tmp_path_factory, "resets", ["reset"])
-
-
-@pytest.mark.parametrize("name", ["raise", "interrupt", "sigint"])
-def test_a_failed_entry_terminates_only_its_own_children(
-    tmp_path_factory: pytest.TempPathFactory, name: str
+def test_a_repl_entry_or_close_terminates_only_the_children_it_is_over_for(
+    tmp_path: Path,
 ) -> None:
-    failed = _run_scenarios(_entry_scope_family, tmp_path_factory, name, [name])
-    assert failed.results[name] == [True, True, False]
-    assert failed.output[name] == (
-        "failed terminated\n--after the failed entry--\nearlier terminated\n"
-    )
+    sessions = _run_scenarios(_entry_scope_family, tmp_path)
+    results, output = sessions.results, sessions.output
 
+    for name in ("raise", "interrupt", "sigint"):
+        assert results[name] == [True, True, False], name
+        assert output[name] == (
+            "failed terminated\n--after the failed entry--\nearlier terminated\n"
+        ), name
 
-@pytest.mark.parametrize("name", ["plain", "transcript"])
-def test_a_failed_load_terminates_only_the_failing_entrys_children(
-    tmp_path_factory: pytest.TempPathFactory, name: str
-) -> None:
-    loaded = _run_scenarios(_loaded_entry_scope_family, tmp_path_factory, name, [name])
-    assert loaded.results[name] == [True, True, True, True, False]
-    failed, after, *survivors = loaded.output[name].splitlines()
-    assert failed == "failed terminated"
-    assert after == "--after load--"
-    assert sorted(survivors) == ["earlier terminated", "loaded terminated"]
+    for name in ("plain", "transcript"):
+        assert results[name] == [True, True, True, True, False], name
+        failed, after, *survivors = output[name].splitlines()
+        assert (failed, after) == ("failed terminated", "--after load--"), name
+        assert sorted(survivors) == ["earlier terminated", "loaded terminated"], name
 
-
-def test_close_terminates_the_children_of_every_entry_then_closes_sessions_and_state(
-    closes: _Scenarios,
-) -> None:
-    before, *children, sessions, state = closes.output["close"].splitlines()
+    # Closing terminates the children of every entry, but for a detached one.
+    before, *children, sessions_closed, state_closed = output["close"].splitlines()
     assert before == "--before--"
     assert sorted(children) == ["one terminated", "two terminated"]
-    assert (sessions, state) == ("sessions closed", "state closed")
+    assert (sessions_closed, state_closed) == ("sessions closed", "state closed")
+    assert results["survived"]
+
+    # A child carries the companion state hooks and the entry's debug setting.
+    assert results["debug"] == [True, True, True]
+    assert output["debug"] == "closed parent>child\n"
 
 
-def test_a_detached_child_survives_repl_close(closes: _Scenarios) -> None:
-    assert closes.results["survived"]
+def test_a_reset_ends_processes_then_sessions_then_state(tmp_path: Path) -> None:
+    sessions = _run_scenarios(_reset_family, tmp_path)
+    results, output = sessions.results, sessions.output
 
-
-def test_a_repl_child_carries_the_companion_state_hooks_and_the_entrys_debug_setting(
-    tmp_path_factory: pytest.TempPathFactory,
-) -> None:
-    debug = _run_scenarios(_entry_scope_family, tmp_path_factory, "debug", ["debug"])
-    assert debug.results["debug"] == [True, True, True]
-    assert debug.output["debug"] == "closed parent>child\n"
-
-
-def test_reset_ends_processes_then_sessions_then_state_and_the_session_stays_usable(
-    resets: _Scenarios,
-) -> None:
-    assert resets.results["reset"][-2:] == [True, True]
-    assert resets.output["reset"] == (
+    # The session stays usable.
+    assert results["reset"][-2:] == [True, True]
+    assert output["reset"] == (
         "before terminated\n" + _RUN_END_CLEANUP + "--reset done--\nafter terminated\n"
     )
+    # The handle of a process is known before, and forgotten after.
+    assert results["reset"][5:7] == [True, False]
+    # A detached child survives.
+    assert results["survived"]
 
+    # An interrupt while the processes end escapes, yet the sessions and companion state closed
+    # and the session cleared.
+    assert results["interrupted_reset"] == [True, True, True, True, True, False]
+    assert output["interrupted_reset"] == _RUN_END_CLEANUP
 
-def test_reset_forgets_the_handles_of_the_processes_it_ended(resets: _Scenarios) -> None:
-    known_before, known_after = resets.results["reset"][5:7]
-    assert (known_before, known_after) == (True, False)
-
-
-def test_a_detached_child_survives_a_reset(resets: _Scenarios) -> None:
-    assert resets.results["survived"]
-
-
-def test_reset_completes_when_ending_the_processes_is_interrupted_again(
-    tmp_path_factory: pytest.TempPathFactory,
-) -> None:
-    name = "interrupted_reset"
-    interrupted = _run_scenarios(_reset_family, tmp_path_factory, name, [name])
-    # The interrupt escapes, yet the sessions and companion state closed and the session cleared.
-    assert interrupted.results[name] == [True, True, True, True, True, False]
-    assert interrupted.output[name] == _RUN_END_CLEANUP
-
-
-def test_a_repl_child_traces_the_failure_of_a_grandchild_nobody_consumed(
-    tmp_path_factory: pytest.TempPathFactory,
-) -> None:
-    name = "nested_failure"
-    nested = _run_scenarios(_reset_family, tmp_path_factory, name, [name])
-    child_pid, grandchild_pid = nested.results["pids"]
-    [record] = nested.results["records"]
+    # A child traces the failure of a grandchild that nobody consumed.
+    child_pid, grandchild_pid = results["pids"]
+    [record] = results["records"]
     assert record["child_pid"] == grandchild_pid
     assert record["pid"] == child_pid

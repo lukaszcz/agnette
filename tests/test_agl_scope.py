@@ -218,9 +218,8 @@ class TestScopeRegions:
             resolved.declarations[(ENTRY_ID, ("A",), "f")].decl_node_id
         )
 
-    @pytest.mark.parametrize(
-        ("source", "name", "line"),
-        (
+    def test_same_path_declaration_collisions_are_rejected(self) -> None:
+        for source, name, line in [
             (
                 "scope Point\n  def distance() -> int = 0\nend Point\n"
                 "\n"
@@ -231,17 +230,13 @@ class TestScopeRegions:
             ("scope Point\nend Point\n\ndef Point() -> int = 0", "Point", 4),
             ("record Point\ndef Point() -> int = 0", "Point", 2),
             ("enum Point = one | one", "one", 1),
-        ),
-    )
-    def test_same_path_declaration_collisions_are_rejected(
-        self, source: str, name: str, line: int
-    ) -> None:
-        err = reject_scope(source)
+        ]:
+            err = reject_scope(source)
 
-        reported_line, message = diag(err)
-        assert name in message
-        # The complaint locates the later declaration, not the first one.
-        assert reported_line == line
+            reported_line, message = diag(err)
+            assert name in message, source
+            # The complaint locates the later declaration, not the first one.
+            assert reported_line == line, source
 
     def test_enum_member_spelling_can_be_claimed_in_its_enclosing_scope(self) -> None:
         resolved = parse_and_resolve("enum Point = origin\ndef origin() -> int = 0\norigin()")
@@ -313,22 +308,18 @@ class TestScopedBindings:
         )
         assert set(resolved.scope_nodes[("A",)].members) == {"x", "y"}
 
-    @pytest.mark.parametrize(
-        ("source", "name"),
-        (
+    def test_binding_duplicate_at_the_same_path_is_rejected(self) -> None:
+        for source, name in [
             ("scope A\n  def f() -> int = 0\n  let f = 1\nend A\n\n()", "f"),
             ("scope A\n  let x = 1\n  let x = 2\nend A\n\n()", "x"),
             ("scope A\n  record R\n  let R = 1\nend A\n\n()", "R"),
             ("scope A\n  var x = 1\n  var x = 2\nend A\n\n()", "x"),
-        ),
-        ids=("binding-vs-def", "binding-vs-binding", "binding-vs-type", "binding-vs-binding-var"),
-    )
-    def test_binding_duplicate_at_the_same_path_is_rejected(self, source: str, name: str) -> None:
-        err = reject_scope(source)
-        line, message = diag(err)
-        assert name in message
-        # The complaint locates the second declaration, on the third line.
-        assert line == 3
+        ]:
+            err = reject_scope(source)
+            line, message = diag(err)
+            assert name in message, source
+            # The complaint locates the second declaration, on the third line.
+            assert line == 3, source
 
     @pytest.mark.parametrize(
         "source",
@@ -1305,9 +1296,8 @@ class TestScopedBuiltinDeclarations:
         assert isinstance(call.callee, VarRef)
         assert resolved.resolution[call.callee.node_id].scope_path == ("Host",)
 
-    @pytest.mark.parametrize(
-        ("source", "name"),
-        (
+    def test_duplicate_at_the_same_path_is_rejected(self) -> None:
+        for source, name in [
             (
                 "scope A\n  builtin def print[T](@arg-pos value: T) -> unit\n"
                 "  builtin def print[T](@arg-pos value: T) -> unit\nend A\n\n()",
@@ -1339,19 +1329,10 @@ class TestScopedBuiltinDeclarations:
                 "  builtin exception RangeError extends Exception\nend A\n\n()",
                 "RangeError",
             ),
-        ),
-        ids=(
-            "def-vs-def",
-            "record-vs-let",
-            "record-vs-record",
-            "enum-vs-enum",
-            "exception-vs-exception",
-        ),
-    )
-    def test_duplicate_at_the_same_path_is_rejected(self, source: str, name: str) -> None:
-        err = reject_scope(source)
-        message = err.to_diagnostic().message
-        assert name in message
+        ]:
+            err = reject_scope(source)
+            message = err.to_diagnostic().message
+            assert name in message, source
 
 
 class TestScopedBuiltinUsedAsValue:
@@ -1931,9 +1912,8 @@ class TestMethodReceiverClassification:
             (ENTRY_ID, ("Point",), name): ReceiverOwner(ENTRY_ID, ("Point",)),
         }
 
-    @pytest.mark.parametrize(
-        ("source", "later"),
-        (
+    def test_a_method_beneath_an_own_alias_is_rejected_where_the_pair_completes(self) -> None:
+        for source, later in [
             ("type Count = int -> int\ndef Count::value(self) -> int = 1", "Count"),
             (
                 "def Count::value(self) -> int = 1\ntype Count = int -> int",
@@ -1949,18 +1929,15 @@ class TestMethodReceiverClassification:
                 "def Alias::value(self) -> int = 1",
                 "Alias",
             ),
-        ),
-        ids=("structural-above", "structural-below", "above", "below", "chain"),
-    )
-    def test_a_method_beneath_an_own_alias_is_rejected_where_the_pair_completes(
-        self, source: str, later: str
-    ) -> None:
-        err = reject_scope(source)
+        ]:
+            err = reject_scope(source)
 
-        assert type(err) is AglScopeError
-        assert err.span is not None
-        start = source.rindex(later)
-        assert (err.span.start_offset, err.span.end_offset) == (start, start + len(later))
+            assert type(err) is AglScopeError, source
+            assert err.span is not None, source
+            start = source.rindex(later)
+            assert (err.span.start_offset, err.span.end_offset) == (start, start + len(later)), (
+                source
+            )
 
     def test_receiver_is_bound_in_method_body_and_nested_lambda(self) -> None:
         resolved = parse_and_resolve(
@@ -2457,9 +2434,8 @@ class TestExpressionScoping:
 
     # --- Type declarations outside root rejected ---
 
-    @pytest.mark.parametrize(
-        ("source", "declaration"),
-        (
+    def test_root_declaration_in_a_nested_block_is_rejected(self) -> None:
+        for source, declaration in [
             ("if true =>\n  record R\n    n: int\n| else =>\n  ()\n", "record R\n    n: int"),
             ("do[2]\n  enum E\n    | A\nuntil true\n", "enum E\n    | A"),
             ("try\n  type T = text\ncatch _ =>\n  ()\n", "type T = text"),
@@ -2470,13 +2446,8 @@ class TestExpressionScoping:
             ("if true =>\n  infixl |> at 12\n| else =>\n  ()\n", "infixl |> at 12"),
             ("if true =>\n  import foo\n  ()\n()\n", "import foo"),
             ("if true =>\n  export foo\n  ()\n()\n", "export foo"),
-        ),
-        ids=("record", "enum", "type", "program", "infix", "import", "export"),
-    )
-    def test_root_declaration_in_a_nested_block_is_rejected(
-        self, source: str, declaration: str
-    ) -> None:
-        assert rejection(source) == (AglScopeError, declaration)
+        ]:
+            assert rejection(source) == (AglScopeError, declaration), source
 
     def test_multiple_program_definitions_are_allowed(self) -> None:
         parse_and_resolve("program def first() = ()\nprogram def second() = ()\n")
@@ -3074,9 +3045,9 @@ class TestFinallyScope:
         with pytest.raises(FinallyExitError):
             parse_and_resolve(source)
 
-    @pytest.mark.parametrize("source", _FINALLY_ACCEPTED)
-    def test_exit_with_its_target_inside_the_finally_body_is_accepted(self, source: str) -> None:
-        parse_and_resolve(source)
+    def test_exit_with_its_target_inside_the_finally_body_is_accepted(self) -> None:
+        for source in _FINALLY_ACCEPTED:
+            parse_and_resolve(source)
 
     def test_exit_outside_any_target_keeps_its_own_diagnostic(self) -> None:
         err = reject_scope("try 1 finally => 2\nbreak\n")

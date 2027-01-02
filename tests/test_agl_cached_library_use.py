@@ -5,13 +5,19 @@ from __future__ import annotations
 import io
 import os
 import re
+from collections.abc import Mapping
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
 import pytest
 
 from agnette.agl import artifact_storage
+from agnette.agl.artifact_cache import clear_retained_artifacts
+from agnette.agl.modules.parsed_module_cache import clear_parsed_module_cache
+from agnette.agl.repl import ReplSession
+from agnette.agl.semantics.values import TextValue
 from agnette.agm.commands import exec as exec_command
+from tests._agl_helpers import eval_ok
 from tests._compiler_cache_helpers import become_new_process, cache_files, file_versions
 from tests._exec_helpers import exec_args_no_trace
 from tests.agl.isolated_runner import run_callable
@@ -82,6 +88,8 @@ exception Detailed extends Problem
   detail: text
 
 def is-detailed(e: Problem) -> bool = e is Detailed
+def detail-of(e: Problem) -> Option[Detailed] = e as? Detailed
+def code-raised-by(f: () -> int) -> int = try f() catch Problem as p => p.code
 
 @opaque
 record Token
@@ -180,6 +188,31 @@ def label[A]{Namer[A]}(x: A) -> text = name(x)
 def labels() -> text = label([1]) ++ label::{named-text}("q") ++ tag(5) ++ pick(5, "z")
 def made() -> Namer[int] = Namer(name = fn(x) => "made")
 """,
+    "showing.agl": """\
+record Celsius
+  degrees: int
+
+instance Show[Celsius]
+  def show(self) = "C"
+
+trait Named[T]
+  def name(self) -> text = show(self)
+  def pick[U](x: U) -> text = show(x)
+
+instance Named[Celsius]
+
+def shown() -> text = Celsius(1).name() ++ Named::pick::[Celsius, Celsius](Celsius(1))
+""",
+    "ping.agl": """\
+import pong
+
+def start(n: int) -> int = if n <= 0 => 0 else => 1 + pong::next(n)
+""",
+    "pong.agl": """\
+import ping
+
+def next(n: int) -> int = ping::start(n - 1)
+""",
 }
 
 _EVERY_LIBRARY = "".join(
@@ -227,10 +260,11 @@ _RUNNING = {
             "choices",
             'let e = Worse(message = "m", code = 1, detail = "d", hint = "h")',
             "print(is-detailed(e))",
-            "try raise e catch Problem as p => print(p.code)",
+            'print(case detail-of(e) of | Some(value) => value.detail | None => "none")',
+            "print(code-raised-by(fn() => raise e))",
             declarations="exception Worse extends Detailed\n  hint: text\n",
         ),
-        "true\n1\n",
+        "true\nd\n1\n",
     ),
     "externs": (
         _main(
@@ -289,6 +323,8 @@ _RUNNING = {
         ),
         "[i1]qi5!i5z\n[flag]i3!\nmade\nhello 5\n",
     ),
+    "instances-of-a-library-used-by-it": (_main("showing", "print(shown())"), "CC\n"),
+    "libraries-importing-each-other": (_main("ping", "print(start(3))"), "3\n"),
     "exempt-command-argument": (
         _main(
             "commands",
@@ -372,6 +408,21 @@ def _run(workdir: Path, cache: str, *programs: str) -> list[list[object]]:
     return results
 
 
+def _exec_from_files(workdir: Path, cache: str, programs: list[str]) -> list[list[object]]:
+    """Run *programs* as `_exec_each` does, in a process that kept nothing in memory before."""
+    clear_parsed_module_cache()
+    clear_retained_artifacts()
+    return _exec_each(workdir, cache, programs)
+
+
+def _run_from_files(workdir: Path, cache: str, programs: list[str]) -> list[list[object]]:
+    """Run *programs* one after another over the files of *cache* alone."""
+    arguments = {"cache": cache, "programs": programs}
+    results = run_callable(_exec_from_files, workdir, arguments).value
+    assert isinstance(results, list)
+    return results
+
+
 @pytest.fixture
 def workdir(tmp_path: Path) -> Path:
     for name, source in _LIBRARIES.items():
@@ -381,52 +432,60 @@ def workdir(tmp_path: Path) -> Path:
     return tmp_path
 
 
-def _use_cached_library(workdir: Path, source: str) -> list[object]:
-    """Run *source* cold, then with the libraries left on disk or in memory; all runs agree.
+def _write_programs(workdir: Path, sources: Mapping[str, str]) -> list[str]:
+    programs = [f"main-{name}.agl" for name in sources]
+    for program, source in zip(programs, sources.values(), strict=True):
+        (workdir / program).write_text(source)
+    return programs
 
-    On disk they are complete, or lack the code generated from them. In memory they are left
-    by a program that ran, or by one refused for its own mistake.
-    """
-    (workdir / "main.agl").write_text(source)
-    [cold] = _run(workdir, "cold", "main.agl")
+
+def _run_over_library_files(workdir: Path, programs: list[str]) -> list[list[object]]:
+    """Run *programs*, each reading the libraries from the files an earlier command left."""
     assert _run(workdir, "cache", "filler.agl") == [[0, "", ""]]
     # A file without a suffix belongs to the cache's clean-up.
     libraries = {path: found for path, found in file_versions(workdir).items() if path.suffix}
-
-    [disk] = _run(workdir, "cache", "main.agl")
+    found = _run_from_files(workdir, "cache", programs)
     assert libraries
     # The libraries were read from their files: one compiled again replaces them.
     assert libraries.items() <= file_versions(workdir).items()
+    return found
+
+
+def _write_running(workdir: Path) -> tuple[list[str], list[list[object]]]:
+    """Write the programs that run; return them, each with its outcome."""
+    programs = _write_programs(workdir, {name: source for name, (source, _) in _RUNNING.items()})
+    return programs, [[0, output, ""] for _, output in _RUNNING.values()]
+
+
+def test_programs_run_over_library_files_with_or_without_generated_code(workdir: Path) -> None:
+    programs, expected = _write_running(workdir)
+    assert _run_over_library_files(workdir, programs) == expected
     for path in cache_files(workdir):
         if path.suffix == ".ir":
             path.unlink()
-    [checked_only] = _run(workdir, "cache", "main.agl")
-    [_, memory] = _run(workdir, "memory", "filler.agl", "main.agl")
-    [refused, retried] = _run(workdir, "retried", "broken.agl", "main.agl")
+    assert _run_from_files(workdir, "cache", programs) == expected
 
-    assert disk == cold
-    assert checked_only == cold
-    assert memory == cold
+
+def test_programs_run_over_libraries_left_in_memory(workdir: Path) -> None:
+    """A program that ran leaves them, and so does one refused for its own mistake."""
+    programs, expected = _write_running(workdir)
+    [_, *memory] = _run(workdir, "memory", "filler.agl", *programs)
+    assert memory == expected
+    [refused, *retried] = _run(workdir, "retried", "broken.agl", *programs)
     assert refused[0] == 1
-    assert retried == cold
-    return cold
+    assert retried == expected
 
 
-@pytest.mark.parametrize(("source", "expected"), _RUNNING.values(), ids=_RUNNING)
-def test_a_program_runs_alike_over_cached_libraries(
-    workdir: Path, source: str, expected: str
-) -> None:
-    assert _use_cached_library(workdir, source) == [0, expected, ""]
-
-
-@pytest.mark.parametrize(("source", "lines"), _REPORTED.values(), ids=_REPORTED)
-def test_a_program_gets_the_same_reports_over_cached_libraries(
-    workdir: Path, source: str, lines: list[int]
-) -> None:
-    _code, _out, reports = _use_cached_library(workdir, source)
-
-    found = re.findall(r"^\S*main\.agl:(\d+):\S+ (?:error|warning): ", str(reports), re.MULTILINE)
-    assert [int(line) for line in found] == lines
+def test_mistakes_are_reported_alike_over_cached_libraries(workdir: Path) -> None:
+    programs = _write_programs(workdir, {name: source for name, (source, _) in _REPORTED.items()})
+    found = _run_over_library_files(workdir, programs)
+    report = re.compile(r"^\S*\.agl:(\d+):\S+ (?:error|warning): ", re.MULTILINE)
+    assert {
+        name: [int(line) for line in report.findall(str(result[2]))]
+        for name, result in zip(_REPORTED, found, strict=True)
+    } == {name: lines for name, (_, lines) in _REPORTED.items()}
+    [_, *memory] = _run(workdir, "memory", "filler.agl", *programs)
+    assert memory == found
 
 
 @pytest.mark.parametrize("keep", [False, True], ids=["one-lost", "one-kept"])
@@ -453,3 +512,31 @@ def test_a_library_never_sees_the_names_of_a_cached_one_it_does_not_import(workd
     assert _run(workdir, "cache", "earlier.agl") == [earlier]
     assert _run(workdir, "cache", "main.agl") == [[0, expected, ""]]
     assert _run(workdir, "memory", "earlier.agl", "main.agl") == [earlier, [0, expected, ""]]
+
+
+def _extend_a_cached_trait(workdir: Path) -> str:
+    """Import ``kit`` into a session that has only the files of the cache, and extend it."""
+    clear_parsed_module_cache()
+    clear_retained_artifacts()
+    become_new_process(workdir)
+    session = ReplSession(cwd=workdir)
+    assert session.open() == ()
+    for entry in (
+        "import kit::*",
+        "let saved-labels = labels",
+        "record Flag\n  on: bool",
+        'instance Namer[Flag]\n  def name(x) = "b"',
+    ):
+        eval_ok(session, entry)
+    value = eval_ok(session, "saved-labels() ++ label(Flag(on = true))").value
+    session.close()
+    artifact_storage.finish_prune()
+    assert isinstance(value, TextValue)
+    return value.value
+
+
+def test_a_session_can_extend_an_imported_trait_from_the_cache(workdir: Path) -> None:
+    (workdir / "main.agl").write_text(_main("kit", "print(labels())"))
+    assert _run(workdir, "cache", "main.agl") == [[0, "[i1]qi5!i5z\n", ""]]
+
+    assert run_callable(_extend_a_cached_trait, workdir).value == "[i1]qi5!i5zb"

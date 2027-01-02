@@ -27,28 +27,28 @@ def _non_layout_tokens(source: str) -> list[tuple[str, str]]:
     ]
 
 
-@pytest.mark.parametrize("word", OPERATOR_WORDS)
-def test_operator_word_after_a_dot_is_a_name(word: str) -> None:
+def test_operator_word_after_a_dot_is_a_name() -> None:
     """A member name is the only thing that can follow `.`, so no operator is meant."""
-    assert ("NAME", word) in _non_layout_tokens(f"value.{word}")
+    for word in OPERATOR_WORDS:
+        assert ("NAME", word) in _non_layout_tokens(f"value.{word}"), word
 
 
-@pytest.mark.parametrize("word", OPERATOR_WORDS)
-def test_operator_word_after_a_qualifier_is_a_name(word: str) -> None:
+def test_operator_word_after_a_qualifier_is_a_name() -> None:
     """`Type::word` declares or references a member, never applies an operator."""
-    assert ("NAME", word) in _non_layout_tokens(f"def Box::{word}(self) -> int = 1")
+    for word in OPERATOR_WORDS:
+        assert ("NAME", word) in _non_layout_tokens(f"def Box::{word}(self) -> int = 1"), word
 
 
-@pytest.mark.parametrize("word", OPERATOR_WORDS)
-def test_operator_word_as_a_named_argument_label_is_a_name(word: str) -> None:
+def test_operator_word_as_a_named_argument_label_is_a_name() -> None:
     """A label is followed by `=`, which no operand can start."""
-    assert ("NAME", word) in _non_layout_tokens(f"f({word} = 1)")
+    for word in OPERATOR_WORDS:
+        assert ("NAME", word) in _non_layout_tokens(f"f({word} = 1)"), word
 
 
-@pytest.mark.parametrize("word", OPERATOR_WORDS)
-def test_operator_word_as_a_field_declaration_is_a_name(word: str) -> None:
+def test_operator_word_as_a_field_declaration_is_a_name() -> None:
     """A field declaration is followed by `:`, which no operand can start."""
-    assert ("NAME", word) in _non_layout_tokens(f"record R\n  {word}: int\n")
+    for word in OPERATOR_WORDS:
+        assert ("NAME", word) in _non_layout_tokens(f"record R\n  {word}: int\n"), word
 
 
 def test_infix_words_after_an_operand_are_operators() -> None:
@@ -67,9 +67,9 @@ def test_not_before_an_operand_is_an_operator() -> None:
     assert [token for token in tokens if token[1] == "not"] == [("NOT", "not"), ("NOT", "not")]
 
 
-@pytest.mark.parametrize(
-    "source",
-    [
+def test_not_before_no_operand_is_a_name() -> None:
+    """Nothing follows for `not` to negate, so it can only name a value."""
+    for source in [
         "[not]",
         "f(not)",
         "f(not, 1)",
@@ -80,12 +80,9 @@ def test_not_before_an_operand_is_an_operator() -> None:
         "let a = not\nlet b = 1",
         "for not in flags do",
         "fn not => 1",
-    ],
-)
-def test_not_before_no_operand_is_a_name(source: str) -> None:
-    """Nothing follows for `not` to negate, so it can only name a value."""
-    assert ("NAME", "not") in _non_layout_tokens(source)
-    assert ("NOT", "not") not in _non_layout_tokens(source)
+    ]:
+        assert ("NAME", "not") in _non_layout_tokens(source), source
+        assert ("NOT", "not") not in _non_layout_tokens(source), source
 
 
 @pytest.mark.parametrize("source", ["print not", "print not(true)", "f not[0]"])
@@ -94,17 +91,22 @@ def test_not_after_an_operand_is_a_name(source: str) -> None:
     assert ("NAME", "not") in _non_layout_tokens(source)
 
 
-@pytest.mark.parametrize(
-    "source", ["not x", "not(x)", "not[0]", "not - 1", "not.size", "not and x", "not |> f"]
-)
-def test_not_before_an_operand_start_is_the_operator_whatever_it_names(source: str) -> None:
+def test_not_before_an_operand_start_is_the_operator_whatever_it_names() -> None:
     """Both readings parse, so the neighbouring token decides for the operator."""
-    assert _non_layout_tokens(source)[0] == ("NOT", "not")
+    for source in [
+        "not x",
+        "not(x)",
+        "not[0]",
+        "not - 1",
+        "not.size",
+        "not and x",
+        "not |> f",
+    ]:
+        assert _non_layout_tokens(source)[0] == ("NOT", "not"), source
 
 
-@pytest.mark.parametrize(
-    ("source", "word"),
-    [
+def test_parentheses_make_an_operator_word_a_name() -> None:
+    for source, word in [
         ("(not)(x)", "not"),
         ("(not)[0]", "not"),
         ("(not) - 1", "not"),
@@ -112,10 +114,8 @@ def test_not_before_an_operand_start_is_the_operator_whatever_it_names(source: s
         ("(not) and x", "not"),
         ("(not) |> f", "not"),
         ("f(step)", "step"),
-    ],
-)
-def test_parentheses_make_an_operator_word_a_name(source: str, word: str) -> None:
-    assert ("NAME", word) in _non_layout_tokens(source)
+    ]:
+        assert ("NAME", word) in _non_layout_tokens(source), source
 
 
 def test_operator_words_after_a_loop_bound_open_the_body() -> None:
@@ -132,10 +132,9 @@ def test_not_ending_the_input_awaits_its_operand(source: str) -> None:
     assert is_incomplete(source)
 
 
-@pytest.mark.parametrize("word", OPERATOR_WORDS)
-@pytest.mark.parametrize(
-    "header",
-    [
+def test_operator_word_in_a_header_or_region_path_is_a_name() -> None:
+    """A header spells a path, where no operator can stand."""
+    for header in [
         "import lib/{word}",
         "import {word}",
         "import {word}/lib",
@@ -151,11 +150,11 @@ def test_not_ending_the_input_awaits_its_operand(source: str) -> None:
         "scope outer::{word}",
         "scope {word}\nend {word}",
         "scope {word}::inner\nend {word}::inner",
-    ],
-)
-def test_operator_word_in_a_header_or_region_path_is_a_name(header: str, word: str) -> None:
-    """A header spells a path, where no operator can stand."""
-    assert word.upper() not in [token.type for token in tokenize(header.format(word=word))]
+    ]:
+        for word in OPERATOR_WORDS:
+            assert word.upper() not in [
+                token.type for token in tokenize(header.format(word=word))
+            ], (word, header)
 
 
 @pytest.mark.parametrize("word", OPERATOR_WORDS)
@@ -166,11 +165,17 @@ def test_operator_word_names_a_scope_region(word: str) -> None:
     )
 
 
-@pytest.mark.parametrize("word", OPERATOR_WORDS)
-@pytest.mark.parametrize("source", ["{word}::member", "print {word}::member", "a + {word}::member"])
-def test_operator_word_attached_to_a_qualifier_separator_is_a_name(source: str, word: str) -> None:
+def test_operator_word_attached_to_a_qualifier_separator_is_a_name() -> None:
     """`word::member` is a qualifier chain; a detached `::` anchors the current module."""
-    assert word.upper() not in [token.type for token in tokenize(source.format(word=word))]
+    for source in [
+        "{word}::member",
+        "print {word}::member",
+        "a + {word}::member",
+    ]:
+        for word in OPERATOR_WORDS:
+            assert word.upper() not in [
+                token.type for token in tokenize(source.format(word=word))
+            ], source
 
 
 def test_operator_word_before_a_detached_anchor_is_an_operator() -> None:
@@ -185,30 +190,26 @@ def test_operator_words_apply_on_a_line_opening_with_an_undeclared_use() -> None
     assert ("AND", "and") in _non_layout_tokens("use and (ready)")
 
 
-@pytest.mark.parametrize(
-    "declaration",
-    [
+def test_not_names_a_trait_in_type_positions() -> None:
+    for declaration in [
         "trait Child[T] extends not[T]",
         "trait Child[T] extends Other[T], not[T]",
         "def id[T]{not[T]}(x: T) -> T = x",
         "def id[T]{Other[T], not[T]}(x: T) -> T = x",
-    ],
-)
-def test_not_names_a_trait_in_type_positions(declaration: str) -> None:
-    resolve_and_check_entry(f"trait not[T]\ntrait Other[T]\n{declaration}", default_stdlib=False)
+    ]:
+        resolve_and_check_entry(
+            f"trait not[T]\ntrait Other[T]\n{declaration}", default_stdlib=False
+        )
 
 
-@pytest.mark.parametrize(
-    "source",
-    [
+def test_not_names_a_type_parameter() -> None:
+    for source in [
         "trait Mark[not]\n  def mark(value: not) -> not",
         "trait Mark[T]\ninstance[not] Mark[not]",
         "trait Mark[T, not]\ninstance[T, not] Mark[T, not]",
         "trait Mark[T]\ninstance mark[not]: Mark[not]",
-    ],
-)
-def test_not_names_a_type_parameter(source: str) -> None:
-    resolve_and_check_entry(source, default_stdlib=False)
+    ]:
+        resolve_and_check_entry(source, default_stdlib=False)
 
 
 def test_operator_words_name_record_fields_and_arguments(

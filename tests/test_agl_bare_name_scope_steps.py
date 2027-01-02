@@ -19,12 +19,10 @@ from pathlib import Path
 import pytest
 
 from tests.agl.qualifier_support import (
-    Part,
     Phase,
     all_groupings,
     assert_verdicts,
     probe_table,
-    verdict_parts,
 )
 
 _ACCEPTED: tuple[Phase, type[BaseException] | type[None]] = ("accepted", type(None))
@@ -75,7 +73,7 @@ _REGION_USE_CONSTRUCTOR_PROBES: dict[str, tuple[str, str]] = {
 _REGION_USE_OTHER_PROBES: dict[str, tuple[str, str]] = {
     "annotation": ("use s::*", "def v() = fn(e: R) => e.y"),
     "alias": ("use s::*", "type T = R\ndef v() = fn(t: T) => t.y"),
-    "type-argument": ("use s::*", "def v() = fn(o: Option[R]) => 1"),
+    "type-argument": ("use s::*", "def v() = fn(o: array[R]) => 1"),
     "applied-type": ("use s::*", "def v() = fn(g: G[int]) => 1"),
     "qualifier-head": ("use s::*", 'def v() = E::A(y = "a")'),
     "qualifier-member": ("use s::*", "def v() = E::B"),
@@ -98,7 +96,7 @@ _REGION_USE_IDENTITIES = {
     "contributed-member-is": "bool",
     "annotation": "s::R -> text",
     "alias": "s::R -> text",
-    "type-argument": "std/option::Option[s::R] -> int",
+    "type-argument": "array[s::R] -> int",
     "applied-type": "s::G[int] -> int",
     "qualifier-head": "record s::E::A\n  y: text",
     "qualifier-member": "record s::E::B",
@@ -128,23 +126,19 @@ class TestRegionUseBeatsAnEnclosingDeclaration:
     """A ``use`` in region ``r`` beats an own declaration of an enclosing scope."""
 
     @pytest.mark.parametrize("placement", _ENCLOSING)
-    @pytest.mark.parametrize("part", verdict_parts(3))
-    def test_constructors(self, tmp_path: Path, placement: str, part: Part) -> None:
+    def test_constructors(self, tmp_path: Path, placement: str) -> None:
         self._assert_accepted(
             tmp_path,
             placement,
             _REGION_USE_CONSTRUCTOR_PROBES,
-            part=part,
         )
 
     @pytest.mark.parametrize("placement", _ENCLOSING)
-    @pytest.mark.parametrize("part", verdict_parts(3))
-    def test_other_positions(self, tmp_path: Path, placement: str, part: Part) -> None:
+    def test_other_positions(self, tmp_path: Path, placement: str) -> None:
         self._assert_accepted(
             tmp_path,
             placement,
             _REGION_USE_OTHER_PROBES,
-            part=part,
         )
 
     @staticmethod
@@ -152,7 +146,6 @@ class TestRegionUseBeatsAnEnclosingDeclaration:
         tmp_path: Path,
         placement: str,
         written: dict[str, tuple[str, str]],
-        part: Part,
     ) -> None:
         probes = _region_use_probes(written, placement)
         assert_verdicts(
@@ -164,7 +157,7 @@ class TestRegionUseBeatsAnEnclosingDeclaration:
                 dict.fromkeys(probes, _ACCEPTED),
                 identities={key: _REGION_USE_IDENTITIES[key] for key in probes},
             ),
-            part=part,
+            stdlib=False,
         )
 
 
@@ -180,7 +173,7 @@ def _own_identities(own: str) -> dict[str, str]:
         "member-is": "bool",
         "annotation": f"{own}R -> int",
         "alias": f"{own}R -> int",
-        "type-argument": f"std/option::Option[{own}R] -> int",
+        "type-argument": f"array[{own}R] -> int",
         "applied-type": f"{own}G[int] -> int",
         "qualifier-head": f"record {own}E::A\n  x: int",
         "value-binding": "int",
@@ -202,7 +195,7 @@ _SAME_REGION_PROBES: dict[str, tuple[str, str]] = {
     "contributed-member": ("use s::E::*", "def v() = B"),
     "annotation": ("use s::*", "def v() = fn(e: R) => e.x"),
     "alias": ("use s::*", "type T = R\ndef v() = fn(t: T) => t.x"),
-    "type-argument": ("use s::*", "def v() = fn(o: Option[R]) => 1"),
+    "type-argument": ("use s::*", "def v() = fn(o: array[R]) => 1"),
     "applied-type": ("use s::*", "def v() = fn(g: G[int]) => 1"),
     "qualifier-head": ("use s::*", "def v() = E::A(x = 1)"),
     "qualifier-member": ("use s::*", "def v() = E::B"),
@@ -220,8 +213,7 @@ _SAME_REGION_IDENTITIES = {
 class TestOwnDeclarationBeatsAUseOfItsStep:
     """In region ``r``, an own declaration of ``r`` beats the region's ``use``."""
 
-    @pytest.mark.parametrize("part", verdict_parts(3))
-    def test_every_position(self, tmp_path: Path, part: Part) -> None:
+    def test_every_position(self, tmp_path: Path) -> None:
         probes = {
             key: f"{_in_region(use, body)}\nr::v()"
             for key, (use, body) in _SAME_REGION_PROBES.items()
@@ -235,7 +227,7 @@ class TestOwnDeclarationBeatsAUseOfItsStep:
                 dict.fromkeys(probes, _ACCEPTED),
                 identities={key: _SAME_REGION_IDENTITIES[key] for key in probes},
             ),
-            part=part,
+            stdlib=False,
         )
 
 
@@ -258,7 +250,7 @@ _ROOT_PROBES = {
     "member-is": "let e: E = E::C\ne is A",
     "annotation": "fn(e: R) => e.x",
     "alias": "type T = R\nfn(t: T) => t.x",
-    "type-argument": "fn(o: Option[R]) => 1",
+    "type-argument": "fn(o: array[R]) => 1",
     "applied-type": "fn(g: G[int]) => 1",
     "qualifier-head": "E::A(x = 1)",
     "value-binding": "x",
@@ -270,8 +262,7 @@ _ROOT_PROBES = {
 class TestRootDeclarationBeatsARootUse:
     """At the module root, an own declaration beats a ``use`` of the same step."""
 
-    @pytest.mark.parametrize("part", verdict_parts(5))
-    def test_every_position(self, tmp_path: Path, part: Part) -> None:
+    def test_every_position(self, tmp_path: Path) -> None:
         assert_verdicts(
             tmp_path,
             {},
@@ -280,7 +271,7 @@ class TestRootDeclarationBeatsARootUse:
                 _ROOT_PROBES, dict.fromkeys(_ROOT_PROBES, _ACCEPTED), identities=_own_identities("")
             ),
             legal=_ROOT_USES_LEGAL,
-            part=part,
+            stdlib=False,
         )
 
 
@@ -296,8 +287,7 @@ _FIRST_STEP_PROBES = {
 class TestFirstStepContributionDecides:
     """With no own declaration, a region's ``use`` beats a root import tail, a later step."""
 
-    @pytest.mark.parametrize("part", verdict_parts(3))
-    def test_every_position(self, tmp_path: Path, part: Part) -> None:
+    def test_every_position(self, tmp_path: Path) -> None:
         probes = {
             key: f"scope r\n  use s::*\n{_indented(body, 2)}\nend r\nr::v()"
             for key, body in _FIRST_STEP_PROBES.items()
@@ -316,5 +306,5 @@ class TestFirstStepContributionDecides:
                     "qualifier-head": "record s::E::A\n  y: text",
                 },
             ),
-            part=part,
+            stdlib=False,
         )

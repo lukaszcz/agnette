@@ -16,14 +16,13 @@ from pathlib import Path
 
 import pytest
 from click.testing import CliRunner, Result
-from typer.main import get_command
 
-import agnette.agm.cli as cli
 import agnette.agm.commands.pkg.init as init_command
 from agnette.agm.cli_support.args import PkgInitArgs
 from agnette.packages.layout import MODULE_TREE_DIRNAME
+from tests._cli_command import agm_command
 
-_AGM_COMMAND = get_command(cli.app)
+_AGM_COMMAND = agm_command()
 
 
 @pytest.fixture()

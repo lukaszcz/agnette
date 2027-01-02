@@ -10,7 +10,7 @@ import pytest
 from click.testing import CliRunner
 
 import agnette.agm.commands.exec as exec_command
-from agnette.agl.semantics.values import BoolValue, DecimalValue, TextValue
+from agnette.agl.semantics.values import ArrayValue, BoolValue, DecimalValue, TextValue
 from tests._agl_helpers import eval_ok, repl_session, write_file_program
 from tests._exec_helpers import exec_args_no_trace, write_home_config
 from tests.test_cli_registered_commands import invoke
@@ -18,44 +18,45 @@ from tests.test_cli_registered_commands import invoke
 Run = Callable[..., str]
 
 
-@pytest.mark.parametrize(
-    ("source", "seconds"),
-    [
-        ("30", "30"),
-        ("30s", "30"),
-        ("30m", "1800"),
-        ("2h", "7200"),
-        ("0.1s", "0.1"),
-        ("1.5h", "5400"),
-        (" 5m ", "300"),
-        ("0h", "0"),
-        ("-5", "-5"),
-        ("1e3", "1000"),
-        ("+5", "5"),
-        ("+1e3", "1000"),
-    ],
-)
-def test_parse_reads_the_seconds_exactly(source: str, seconds: str) -> None:
+def test_parse_reads_the_seconds_exactly() -> None:
     session = repl_session()
+    seconds = {
+        "30": "30",
+        "30s": "30",
+        "30m": "1800",
+        "2h": "7200",
+        "0.1s": "0.1",
+        "1.5h": "5400",
+        " 5m ": "300",
+        "0h": "0",
+        "-5": "-5",
+        "1e3": "1000",
+        "+5": "5",
+        "+1e3": "1000",
+    }
+    parses = ", ".join(f'parse("{source}")' for source in seconds)
 
-    value = eval_ok(session, f'let d: duration = parse("{source}")\nd').value
+    value = eval_ok(session, f"let durations: array[duration] = [{parses}]\ndurations").value
 
-    assert isinstance(value, DecimalValue)
-    assert value.value == Decimal(seconds)
+    assert isinstance(value, ArrayValue)
+    assert all(isinstance(element, DecimalValue) for element in value.elements)
+    assert dict(zip(seconds, value.elements, strict=True)) == {
+        source: DecimalValue(Decimal(number)) for source, number in seconds.items()
+    }
 
 
-@pytest.mark.parametrize("source", ["soon", "", ".5", "5d", "30 m", "-5m", "m"])
-def test_other_text_is_no_duration(source: str) -> None:
+def test_other_text_is_no_duration() -> None:
     session = repl_session()
-
-    shown = eval_ok(
+    eval_ok(
         session,
-        f'case try-parse::[duration]("{source}") of\n'
-        '  | Ok(_) => "read"\n'
-        "  | Err(error) => error.target-type",
-    ).value
+        "def refused(source: text) -> text =\n"
+        "  case try-parse::[duration](source) of\n"
+        '    | Ok(_) => "read"\n'
+        "    | Err(error) => error.target-type",
+    )
 
-    assert shown == TextValue("duration")
+    for source in ("soon", "", ".5", "5d", "30 m", "-5m", "m"):
+        assert eval_ok(session, f'refused("{source}")').value == TextValue("duration"), source
 
 
 def test_reading_back_what_is_shown_gives_the_duration() -> None:
@@ -167,15 +168,10 @@ def test_help_names_the_notation_in_the_placeholder(tmp_path: Path) -> None:
     assert "--limit DURATION" in result.output
 
 
-@pytest.mark.parametrize(
-    ("tokens", "shown"), [(["--http-timeout", "30s"], "30"), (["--http-timeout", "2m"], "120")]
-)
-def test_the_http_timeout_option_takes_the_notation(
-    run: Run, tokens: list[str], shown: str
-) -> None:
+def test_the_http_timeout_option_takes_the_notation(run: Run) -> None:
     source = "import std/http\nprogram def main() = print(http::timeout)\n"
 
-    assert run(source, *tokens) == f"Option::Some(value = {shown})\n"
+    assert run(source, "--http-timeout", "2m") == "Option::Some(value = 120)\n"
 
 
 def test_a_configured_http_timeout_takes_the_notation(

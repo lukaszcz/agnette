@@ -47,7 +47,7 @@ def test_retry_after_partial_library_initialization_keeps_closures_and_locals(
         "  plus(1)\n"
     )
     source = "import worker\nworker::add(20, 21)"
-    compiled = _compiled(tmp_path, source)
+    compiled = _compiled(tmp_path, source, default_stdlib=False)
     image = LinkImage()
     initial = lower_repl_program(compiled, image=image, source_text=source).program
     snapshot = image.snapshot_state()
@@ -167,7 +167,7 @@ def test_cached_library_functions_contracts_defaults_and_mutables_are_independen
 def test_new_checked_owner_does_not_reuse_session_ir(tmp_path: Path) -> None:
     (tmp_path / "worker.agl").write_text("def answer() -> int = 42\n")
     source = "import worker\nworker::answer()"
-    compiled = _compiled(tmp_path, source)
+    compiled = _compiled(tmp_path, source, default_stdlib=False)
     worker = ModuleId(("worker",))
     first = lower_repl_program(compiled, image=LinkImage(), source_text=source).program
     modules = dict(compiled.checked.modules)
@@ -237,11 +237,11 @@ def test_dependency_retry_handles_are_part_of_the_cache_context(
     (tmp_path / "dependency.agl").write_text(dependency_body)
     (tmp_path / "worker.agl").write_text("import dependency\n" + worker_body)
     source = "import worker\nworker::answer()"
-    compiled = _compiled(tmp_path, source)
+    compiled = _compiled(tmp_path, source, default_stdlib=False)
     cached = lower_repl_program(compiled, image=LinkImage(), source_text=source).program
     image = LinkImage()
     dependency_source = "import dependency"
-    dependency = _compiled(tmp_path, dependency_source)
+    dependency = _compiled(tmp_path, dependency_source, default_stdlib=False)
     lower_repl_program(dependency, image=image, source_text=dependency_source)
     # Keep a retried dependency but not its original allocation handles.
     retried = lower_repl_program(dependency, image=image, source_text=dependency_source).program
@@ -284,11 +284,11 @@ def test_dependency_retry_default_body_handles_are_part_of_the_cache_context(
     )
     (tmp_path / "worker.agl").write_text("import dependency\n" + worker_body)
     source = f"import worker\n{call}"
-    compiled = _compiled(tmp_path, source)
+    compiled = _compiled(tmp_path, source, default_stdlib=False)
     cached = lower_repl_program(compiled, image=LinkImage(), source_text=source).program
     image = LinkImage()
     dependency_source = "import dependency"
-    dependency = _compiled(tmp_path, dependency_source)
+    dependency = _compiled(tmp_path, dependency_source, default_stdlib=False)
     lower_repl_program(dependency, image=image, source_text=dependency_source)
     # Keep a retried dependency but not its original allocation handles.
     retried = lower_repl_program(dependency, image=image, source_text=dependency_source).program
@@ -354,7 +354,7 @@ def test_new_import_after_entries_and_reset_does_not_share_library_values(
         "  count\n"
     )
     module.write_text(source)
-    sessions = [ReplSession(cwd=tmp_path) for _ in range(2)]
+    sessions = [ReplSession(cwd=tmp_path, default_stdlib=False) for _ in range(2)]
     try:
         for index, session in enumerate(sessions):
             assert session.open() == ()

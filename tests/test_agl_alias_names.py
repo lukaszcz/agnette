@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from agnette.agl import PipelineDriver
 from agnette.agl.diagnostics import AglTypeError
 from agnette.agl.ir.type_terms import render_term
 from agnette.agl.modules.ids import ENTRY_ID
@@ -15,80 +16,92 @@ from agnette.agl.semantics.type_table import AliasDef, TypeTable
 from agnette.agl.semantics.types import AliasRef, ExceptionType, RecordType, with_aliases
 from agnette.agl.typecheck.builtin_contracts import contract_for_typedef
 from tests._agl_helpers import (
+    agl_roots,
     check_agl_program,
     eval_ok,
     record_type,
     repl_session,
+    run_inline_code,
     type_table_for,
 )
 from tests.agl.ir_harness import (
-    evaluate_ir_graph_raises,
     evaluate_ir_raises_with_externs,
     lower_modules,
 )
 from tests.agl.module_graph import resolve_and_check_repl_entry
 
 
-def _rejection(tmp_path: Path, **modules: str) -> str:
+def _rejection(tmp_path: Path, *, default_stdlib: bool = True, **modules: str) -> str:
     with pytest.raises(AglTypeError) as caught:
-        check_agl_program(tmp_path, modules)
+        check_agl_program(tmp_path, modules, default_stdlib=default_stdlib)
     return str(caught.value)
 
 
-@pytest.mark.parametrize(
-    ("declarations", "value", "named"),
-    [
-        pytest.param("type Count = int", "let v: Count = 1", "Count", id="plain"),
-        pytest.param("type A = int\ntype B = A", "let v: B = 1", "B", id="chain"),
-        pytest.param(
-            "type Items[T] = array[T]", "let v: Items[int] = []", "Items[int]", id="generic"
-        ),
-        pytest.param("type Count = int", "let v: array[Count] = []", "array[Count]", id="nested"),
-        pytest.param(
-            "type Count = int",
-            "let v = fn(x: Count) -> Count => x",
-            "Count -> Count",
-            id="function",
-        ),
-        pytest.param(
-            "record Box[T]\n  value: T\ntype IntBox = Box[int]",
-            "let v = IntBox(value = 1)",
-            "IntBox",
-            id="constructor",
-        ),
-        pytest.param(
-            "record Box[T]\n  value: T\ntype Crate[T] = Box[T]",
-            "let v = Crate(value = 1)",
-            "Crate[int]",
-            id="generic-constructor",
-        ),
-        pytest.param(
-            "record Tag[T]\n  name: text\ntype Named[T] = Tag[int]",
-            'let v = Named(name = "a")',
-            "Tag[int]",
-            id="phantom-parameter",
-        ),
-        pytest.param(
-            "record Tag[T]\n  name: text\ntype Named[T] = Tag[int]",
-            "let v = Named",
-            "text -> Tag[int]",
-            id="phantom-parameter-unapplied",
-        ),
-        pytest.param(
-            "enum Choice\n  | Yes(n: int)\n  | No\ntype Pick = Choice",
-            "let v = Pick::Yes(n = 1)",
-            "Choice::Yes",
-            id="enum-member",
-        ),
-        pytest.param("", 'let v: path = "a"', "path", id="builtin-alias"),
-    ],
-)
-def test_a_mismatch_names_the_alias(
-    tmp_path: Path, declarations: str, value: str, named: str
-) -> None:
-    source = f"{declarations}\nprogram def main() -> unit =\n  {value}\n  let n: unit = v\n  ()\n"
-
-    assert f"got '{named}'" in _rejection(tmp_path, entry=source)
+def test_a_mismatch_names_the_alias(tmp_path: Path) -> None:
+    for index, (declarations, value, named) in enumerate(
+        [
+            (
+                "type Count = int",
+                "let v: Count = 1",
+                "Count",
+            ),
+            (
+                "type A = int\ntype B = A",
+                "let v: B = 1",
+                "B",
+            ),
+            (
+                "type Items[T] = array[T]",
+                "let v: Items[int] = []",
+                "Items[int]",
+            ),
+            (
+                "type Count = int",
+                "let v: array[Count] = []",
+                "array[Count]",
+            ),
+            (
+                "type Count = int",
+                "let v = fn(x: Count) -> Count => x",
+                "Count -> Count",
+            ),
+            (
+                "record Box[T]\n  value: T\ntype IntBox = Box[int]",
+                "let v = IntBox(value = 1)",
+                "IntBox",
+            ),
+            (
+                "record Box[T]\n  value: T\ntype Crate[T] = Box[T]",
+                "let v = Crate(value = 1)",
+                "Crate[int]",
+            ),
+            (
+                "record Tag[T]\n  name: text\ntype Named[T] = Tag[int]",
+                'let v = Named(name = "a")',
+                "Tag[int]",
+            ),
+            (
+                "record Tag[T]\n  name: text\ntype Named[T] = Tag[int]",
+                "let v = Named",
+                "text -> Tag[int]",
+            ),
+            (
+                "enum Choice\n  | Yes(n: int)\n  | No\ntype Pick = Choice",
+                "let v = Pick::Yes(n = 1)",
+                "Choice::Yes",
+            ),
+            (
+                "",
+                'let v: path = "a"',
+                "path",
+            ),
+        ]
+    ):
+        source = (
+            f"{declarations}\nprogram def main() -> unit =\n  {value}\n  let n: unit = v\n  ()\n"
+        )
+        message = _rejection(tmp_path / str(index), default_stdlib=False, entry=source)
+        assert f"got '{named}'" in message, source
 
 
 def test_an_open_remainder_of_a_match_names_the_alias(tmp_path: Path) -> None:
@@ -288,65 +301,102 @@ exception Bad
 """
 
 
-@pytest.mark.parametrize(
-    ("result", "returned", "expected"),
-    [
-        pytest.param("Rows[Key]", 'agl.array(["x"])', "lib::Key", id="aliased-container"),
-        pytest.param("array[Rows[Key]]", 'agl.array([agl.array(["x"])])', "lib::Key", id="nested"),
-        pytest.param("Table", 'agl.dict({"a": "x"})', "lib::Key", id="dict-behind-alias"),
-        pytest.param("Row", 'agl.Row(n="x")', "lib::Key", id="field"),
-        pytest.param("Row", "1", "lib::Row", id="record"),
-        pytest.param("Cell[Key]", 'agl.Cell(value="x")', "lib::Key", id="generic-field"),
-        pytest.param(
+def test_an_extern_return_mismatch_names_each_part_by_its_alias(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    returns = [
+        (
+            "Rows[Key]",
+            'agl.array(["x"])',
+            "lib::Key",
+        ),
+        (
+            "array[Rows[Key]]",
+            'agl.array([agl.array(["x"])])',
+            "lib::Key",
+        ),
+        (
+            "Table",
+            'agl.dict({"a": "x"})',
+            "lib::Key",
+        ),
+        (
+            "Row",
+            'agl.Row(n="x")',
+            "lib::Key",
+        ),
+        (
+            "Row",
+            "1",
+            "lib::Row",
+        ),
+        (
+            "Cell[Key]",
+            'agl.Cell(value="x")',
+            "lib::Key",
+        ),
+        (
             "Holder",
             'agl.Holder(cells=agl.array([agl.Cell(value="x")]))',
             "lib::Key",
-            id="field-at-an-aliased-argument",
         ),
-        pytest.param(
-            "Wrapper[Key]", 'agl.Wrapper(value="x")', "lib::Rows[lib::Key]", id="aliased-field"
+        (
+            "Wrapper[Key]",
+            'agl.Wrapper(value="x")',
+            "lib::Rows[lib::Key]",
         ),
-        pytest.param(
+        (
             "Wrapper[Key]",
             'agl.Wrapper(value=agl.array(["x"]))',
             "lib::Key",
-            id="inside-an-aliased-field",
         ),
-        pytest.param(
+        (
             "Tagged",
             'agl.Tagged(plain="x", inner=agl.array([]), twice=agl.array([]))',
             "lib::Hidden[lib::Key]",
-            id="phantom-argument",
         ),
-        pytest.param(
+        (
             "Tagged",
             'agl.Tagged(plain=1, inner=agl.array(["x"]), twice=agl.array([]))',
             "lib::Hidden[lib::Other]",
-            id="nominal-only-in-a-target",
         ),
-        pytest.param(
+        (
             "Tagged",
             "agl.Tagged(plain=1, inner=agl.array([]), twice=agl.array([1]))",
             "lib::Rows[lib::Key]",
-            id="chain-of-parameterised-aliases",
         ),
-        pytest.param("Item", 'agl.Item.One(n="x")', "lib::Key", id="member-field"),
-        pytest.param("Bad", 'agl.Bad(message="m", n="x")', "lib::Key", id="exception-field"),
-    ],
-)
-def test_an_extern_return_mismatch_names_each_part_by_its_alias(
-    tmp_path: Path, result: str, returned: str, expected: str
-) -> None:
-    (tmp_path / "root").mkdir()
-    (tmp_path / "root" / "lib.py").write_text(f"import agl\ndef bad(): return {returned}\n")
-
-    error = evaluate_ir_graph_raises(
-        "import lib\nlet v = lib::bad()\nv\n",
-        {"lib": f"{_RETURN_LIB}extern def bad() -> {result}\n"},
-        tmp_path,
+        (
+            "Item",
+            'agl.Item.One(n="x")',
+            "lib::Key",
+        ),
+        (
+            "Bad",
+            'agl.Bad(message="m", n="x")',
+            "lib::Key",
+        ),
+    ]
+    externs = "".join(
+        f"extern def bad{i}() -> {result}\n" for i, (result, _, _) in enumerate(returns)
     )
+    companion = "".join(
+        f"def bad{i}(): return {returned}\n" for i, (_, returned, _) in enumerate(returns)
+    )
+    (tmp_path / "lib.agl").write_text(_RETURN_LIB + externs)
+    (tmp_path / "lib.py").write_text(f"import agl\n{companion}")
+    calls = "".join(
+        f'try\n  let _ = lib::bad{i}()\n  print("accepted")\n'
+        "catch Exception as error => print(error.message)\n"
+        for i in range(len(returns))
+    )
+    runtime = PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None)
 
-    assert f"expected {expected}, " in str(error.fields)
+    ran = run_inline_code(runtime, f"import lib\n{calls}", roots=agl_roots(tmp_path))
+
+    assert ran.ok, ran.error or ran.diagnostics
+    messages = capsys.readouterr().out.splitlines()
+    for (result, returned, expected), message in zip(returns, messages, strict=True):
+        assert f"expected {expected}, " in message, (result, returned)
 
 
 _DEPTH = 40
@@ -381,7 +431,7 @@ def test_an_extern_return_through_nested_aliases_names_an_element(tmp_path: Path
 
 @pytest.fixture
 def session() -> Iterator[ReplSession]:
-    yield repl_session()
+    yield repl_session(default_stdlib=False)
 
 
 @pytest.mark.parametrize(
@@ -449,24 +499,12 @@ def test_a_type_query_of_an_alias_shows_its_target_name(session: ReplSession) ->
     assert session.type_of("c") == "Counts"
 
 
-@pytest.mark.parametrize(
-    ("entry", "shown"),
-    [
-        pytest.param("Count", "int", id="alias"),
-        pytest.param("Chain", "Count", id="chain"),
-        pytest.param("path", "text", id="builtin-alias"),
-        pytest.param("array[Count]", "array[Count]", id="compound"),
-    ],
-)
-def test_a_bare_type_entry_shows_an_alias_declaration_by_its_target(
-    session: ReplSession, entry: str, shown: str
-) -> None:
+def test_a_bare_type_entry_shows_an_alias_declaration_by_its_target(session: ReplSession) -> None:
     eval_ok(session, "type Count = int")
     eval_ok(session, "type Chain = Count")
 
-    echoed = eval_ok(session, entry)
-
-    assert repr(echoed.value_type) == shown
+    shown = {"Count": "int", "Chain": "Count", "path": "text", "array[Count]": "array[Count]"}
+    assert {entry: repr(eval_ok(session, entry).value_type) for entry in shown} == shown
 
 
 def test_a_redefined_alias_names_the_earlier_one_apart(session: ReplSession) -> None:
@@ -586,25 +624,24 @@ def test_a_failed_declaration_is_not_counted_among_the_earlier_ones(
     assert "#2" in session.type_of("[k]")
 
 
-@pytest.mark.parametrize(
-    ("entry", "query", "shown"),
-    [
-        pytest.param("let c: Count = 1", "evidence(c)", "Show[Count]", id="derived"),
-        pytest.param("let c: Count = 1", "evidence([c])", "Show[array[Count]]", id="nested"),
-        pytest.param("let p: Pair = P(n = 1)", "evidence(p)", "Show[Pair]", id="nominal"),
-        pytest.param(
-            'let s = Show[Count]::Show(show = fn(x) => "a")', "s", "Show[Count]", id="constructed"
-        ),
-        pytest.param("let c: Count = 1", "evidence(c).show", "Count -> text", id="member"),
-    ],
-)
-def test_show_evidence_and_trait_values_name_the_alias(
-    session: ReplSession, entry: str, query: str, shown: str
-) -> None:
-    eval_ok(session, "type Count = int")
-    eval_ok(session, "record P\n  n: Count")
-    eval_ok(session, "type Pair = P")
-    eval_ok(session, "def evidence[T]{s: Show[T]}(value: T) -> Show[T] = s")
-    eval_ok(session, entry)
+def test_show_evidence_and_trait_values_name_the_alias() -> None:
+    session = repl_session()
+    for entry in (
+        "type Count = int",
+        "record P\n  n: Count",
+        "type Pair = P",
+        "def evidence[T]{s: Show[T]}(value: T) -> Show[T] = s",
+        "let c: Count = 1",
+        "let p: Pair = P(n = 1)",
+        'let s = Show[Count]::Show(show = fn(x) => "a")',
+    ):
+        eval_ok(session, entry)
 
-    assert session.type_of(query) == shown
+    shown = {
+        "evidence(c)": "Show[Count]",
+        "evidence([c])": "Show[array[Count]]",
+        "evidence(p)": "Show[Pair]",
+        "s": "Show[Count]",
+        "evidence(c).show": "Count -> text",
+    }
+    assert {query: session.type_of(query) for query in shown} == shown

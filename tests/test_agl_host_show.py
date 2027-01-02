@@ -8,7 +8,7 @@ import json
 import os
 import select
 import signal
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from pathlib import Path
 
 import pytest
@@ -356,33 +356,35 @@ def check() -> unit =
     assert error.to_message().startswith("AgL exception: oops 7 at ")
 
 
-def _labels(workdir: Path, source: str, **companions: tuple[str, str]) -> tuple[str, ...]:
+def _labels(
+    workdir: Path, source: str, **companions: tuple[str, str]
+) -> dict[str, tuple[str, ...]]:
     listing = list_cases(workdir, source, **companions)
     assert (listing.code, listing.err) == (0, "")
     return listing.labels
 
 
-def _table(declarations: str, type_name: str, cases: str) -> str:
-    return f"{declarations}\n@cases([{cases}])\n@test\ndef check(case_: {type_name}) -> unit = ()\n"
+def _table(declarations: str, type_name: str, cases: str, test: str = "check") -> str:
+    return (
+        f"{declarations}\n@cases([{cases}])\n@test\ndef {test}(case_: {type_name}) -> unit = ()\n"
+    )
 
 
-def test_case_labels_use_the_parameter_types_show(tmp_path: Path) -> None:
-    labels = _labels(tmp_path, _table(_TAG, "Tag", 'Tag("a"), Tag("b")'))
-
-    assert labels == ("#a", "#b")
-
-
-def test_case_labels_of_a_record_shown_derived_name_its_text_field(tmp_path: Path) -> None:
-    declarations = f"{_TAG}\nrecord Case\n  name: text\n  tag: Tag\n"
-
-    source = _table(declarations, "Case", 'Case("first", Tag("a"))')
-
-    assert _labels(tmp_path, source) == ("first",)
-
-
-def test_a_case_label_shows_the_fields_of_an_exception_by_their_instances(tmp_path: Path) -> None:
-    declarations = f"""\
-{_TAG}
+def test_case_labels_use_the_show_of_the_parameters_type(tmp_path: Path) -> None:
+    source = "\n".join(
+        [
+            "import std/config",
+            "import std/http",
+            _table(_QUIT, "Quit", 'Quit("hidden")', "exiting"),
+            _table(_TAG, "Tag", 'Tag("a"), Tag("b")', "own-show"),
+            _table(
+                "record Named\n  name: text\n  tag: Tag\n",
+                "Named",
+                'Named("first", Tag("a"))',
+                "derived-show",
+            ),
+            _table(
+                """\
 exception Oops extends Exception
   tag: Tag
 
@@ -390,36 +392,81 @@ record Failed
   error: Exception
 
 instance Show[Failed]
-  def show(self) = "%{{self.error}}"
-"""
+  def show(self) = "%{self.error}"
+""",
+                "Failed",
+                'Failed(Oops(message = "m", tag = Tag("a")))',
+                "exception-fields",
+            ),
+            _table(_BROKEN, "Secret", 'Secret("hidden"), Secret("too")', "raising"),
+            _table(
+                """\
+record Asked
+  key: text
 
-    source = _table(declarations, "Failed", 'Failed(Oops(message = "m", tag = Tag("a")))')
+instance Show[Asked]
+  def show(self) = ask("hidden")
+""",
+                "Asked",
+                'Asked("hidden")',
+                "asking",
+            ),
+            _table(
+                """\
+record Fetched
+  key: text
+
+instance Show[Fetched]
+  def show(self) = std/http::get("http://example.invalid").body
+""",
+                "Fetched",
+                'Fetched("hidden")',
+                "fetching",
+            ),
+            _table(
+                """\
+record Retries
+  key: text
+
+instance Show[Retries]
+  def show(self) = "%{self.key} %{std/config::parse-error-retries}"
+""",
+                "Retries",
+                'Retries("a")',
+                "default-setting",
+            ),
+            _table(
+                """\
+record Model
+  name: text
+
+instance Show[Model]
+  def show(self) =
+    std/config::agent := AgentPi("provider", self.name, "")
+    show(Session::default().agent)
+""",
+                "Model",
+                'Model("first"), Model("second")',
+                "default-session",
+            ),
+        ]
+    )
 
     labels = _labels(tmp_path, source)
 
-    assert labels == ('Oops(message = "m", tag = "#a")',)
-
-
-def test_a_case_label_of_a_raising_show_is_the_type_name(tmp_path: Path) -> None:
-    labels = _labels(tmp_path, _table(_BROKEN, "Secret", 'Secret("hidden"), Secret("too")'))
-
-    assert labels == ("<Secret>#1", "<Secret>#2")
-
-
-@pytest.mark.parametrize(
-    "body",
-    [
-        'ask("hidden")',
-        'std/http::get("http://example.invalid").body',
-    ],
-)
-def test_a_case_label_of_a_show_needing_a_refused_effect_is_the_type_name(
-    tmp_path: Path, body: str
-) -> None:
-    record = "import std/http\nrecord Secret\n  key: text\n"
-    declarations = f"{record}\ninstance Show[Secret]\n  def show(self) = {body}\n"
-
-    assert _labels(tmp_path, _table(declarations, "Secret", 'Secret("hidden")')) == ("<Secret>",)
+    first, second = labels.pop("default-session")
+    assert 'model = "first"' in first
+    assert 'model = "second"' in second
+    assert labels == {
+        "own-show": ("#a", "#b"),
+        "derived-show": ("first",),
+        "exception-fields": ('Oops(message = "m", tag = "#a")',),
+        "raising": ("<Secret>#1", "<Secret>#2"),
+        "asking": ("<Asked>",),
+        "fetching": ("<Fetched>",),
+        "exiting": ("<Quit>",),
+        "default-setting": ("a 4",),
+    }
 
 
 _SHOWN = """\
@@ -432,117 +479,95 @@ instance Show[Secret]
   def show(self) = mask(self.key)
 """
 
-_SHOWN_TEST = (
-    'import shown\n@cases([shown::Secret("a"), shown::Secret("b"), shown::Secret("c")])\n'
-    "@test\ndef check(case_: shown::Secret) -> unit = ()\n"
-)
+
+def _shown_test(*modules: str) -> str:
+    """A suite testing three values of each of *modules*, in a function of the module's name."""
+    imports = "".join(f"import {module}\n" for module in modules)
+    return imports + "".join(
+        _table("", f"{name}::Secret", ", ".join(f'{name}::Secret("{key}")' for key in "abc"), name)
+        for name in modules
+    )
 
 
-def _shown_labels(tmp_path: Path, companion: str) -> tuple[str, ...]:
-    return _labels(tmp_path, _SHOWN_TEST, shown=(_SHOWN, companion))
+def _shown_labels(tmp_path: Path, companions: Mapping[str, str]) -> dict[str, tuple[str, ...]]:
+    modules = {name: (_SHOWN, companion) for name, companion in companions.items()}
+    return _labels(tmp_path, _shown_test(*companions), **modules)
 
 
-@pytest.mark.parametrize(
-    ("companion", "expected"),
-    [
-        ("return value.upper()", ("A", "B", "C")),
-        ("os.system('echo noise')\n    return value", ("a", "b", "c")),
-        (
-            "if value == 'b':\n"
+def test_each_case_label_is_made_apart(tmp_path: Path) -> None:
+    (tmp_path / "fixture").write_text("loaded")
+    clock = "import os, pathlib, time\nfrom tests._case_label_listing import pass_time\n\n"
+    companions = {
+        "calling": "def mask(value):\n    return value.upper()\n",
+        "printing": (
+            "import os\n\ndef mask(value):\n    os.system('echo noise')\n    return value\n"
+        ),
+        "hanging": (
+            f"{clock}def mask(value):\n"
+            "    if value == 'b':\n"
+            "        with pathlib.Path(__file__).with_name('attempts').open('a') as attempts:\n"
+            "            attempts.write('x')\n"
             f"        pass_time({2 * DEADLOCK_TIMEOUT})\n"
             f"        time.sleep({OUTLIVES_DEADLOCK})\n"
-            "    return value",
-            ("a", "<shown::Secret>", "c"),
+            "    return value\n"
         ),
-        (
-            "if value == 'b':\n        os._exit(3)\n    return value",
-            ("a", "<shown::Secret>", "c"),
+        "exiting": (
+            "import os\n\ndef mask(value):\n"
+            "    if value == 'b':\n        os._exit(3)\n    return value\n"
         ),
-    ],
-    ids=["companion", "printing", "hanging", "exiting"],
-)
-def test_a_case_label_of_a_show_is_made_apart(
-    tmp_path: Path, companion: str, expected: tuple[str, ...]
-) -> None:
-    source = (
-        "import os, time\nfrom tests._case_label_listing import pass_time\n\n"
-        f"def mask(value: str) -> str:\n    {companion}\n"
-    )
+        # The time of one label is not taken from another's.
+        "slow": (
+            f"{clock}def mask(value):\n    pass_time(0.75 * {DEADLOCK_TIMEOUT})\n    return value\n"
+        ),
+        "late": (
+            f"{clock}def mask(value):\n"
+            f"    pass_time((1.25 if value == 'a' else 0.75) * {DEADLOCK_TIMEOUT})\n"
+            "    return value\n"
+        ),
+        "marking": (
+            "import pathlib\n\ndef mask(value):\n"
+            "    marker = pathlib.Path('marker')\n    seen = marker.exists()\n"
+            "    marker.touch()\n    return f'{value} {seen}'\n"
+        ),
+        "looking": (
+            "import os, tempfile\n\ndef mask(value):\n    here = os.getcwd()\n"
+            "    named = [os.environ['PWD'], os.environ['TMPDIR'], tempfile.gettempdir()]\n"
+            "    return f'{value} {named == [here] * 3}'\n"
+        ),
+        "removing": (
+            "import os, shutil\n\ndef mask(value):\n    shutil.rmtree(os.getcwd())\n"
+            "    if value == 'b':\n        os._exit(0)\n    return value\n"
+        ),
+        # Companions load in the directory the command was started in.
+        "reading": (
+            "import pathlib\n\nFIXTURE = pathlib.Path('fixture').read_text()\n\n"
+            "def mask(value):\n    return f'{FIXTURE} {value}'\n"
+        ),
+        "closing": (
+            "import pathlib, time\nfrom agl import runtime\n\n"
+            "CLOSED = pathlib.Path(__file__).with_name('closed')\n\n"
+            "def close(value):\n"
+            # Long enough for the listing to have read the label.
+            "    time.sleep(0.1)\n"
+            "    with CLOSED.open('a') as closed:\n        closed.write(value)\n\n"
+            "def mask(value):\n    return runtime.state('mask', lambda: value, close=close)\n"
+        ),
+    }
 
-    assert _shown_labels(tmp_path, source) == expected
-
-
-@pytest.mark.parametrize(
-    ("taken", "expected"),
-    [
-        pytest.param((0.75, 0.75, 0.75), ("a", "b", "c"), id="each-in-time"),
-        pytest.param((0.75, 1.25, 0.75), ("a", "<shown::Secret>", "c"), id="late-second"),
-        pytest.param((1.25, 0.75, 0.75), ("<shown::Secret>", "b", "c"), id="late-first"),
-    ],
-)
-def test_each_case_label_has_the_whole_limit_to_itself(
-    tmp_path: Path, taken: tuple[float, ...], expected: tuple[str, ...]
-) -> None:
-    limits = dict(zip("abc", taken, strict=True))
-    companion = (
-        "from tests._case_label_listing import pass_time\n\ndef mask(value):\n"
-        f"    pass_time({limits!r}[value] * {DEADLOCK_TIMEOUT})\n    return value\n"
-    )
-
-    assert _shown_labels(tmp_path, companion) == expected
-
-
-def test_case_labels_share_no_files(tmp_path: Path) -> None:
-    companion = (
-        "import pathlib\n\ndef mask(value):\n"
-        "    marker = pathlib.Path('marker')\n    seen = marker.exists()\n    marker.touch()\n"
-        "    return f'{value} {seen}'\n"
-    )
-
-    assert _shown_labels(tmp_path, companion) == ("a False", "b False", "c False")
-
-
-def test_the_environment_of_a_case_label_names_its_own_directory(tmp_path: Path) -> None:
-    companion = (
-        "import os, tempfile\n\ndef mask(value):\n    here = os.getcwd()\n"
-        "    named = [os.environ['PWD'], os.environ['TMPDIR'], tempfile.gettempdir()]\n"
-        "    return f'{value} {named == [here] * 3}'\n"
-    )
-
-    assert _shown_labels(tmp_path, companion) == ("a True", "b True", "c True")
-
-
-def test_a_case_label_may_remove_its_working_directory(tmp_path: Path) -> None:
-    companion = (
-        "import os, shutil\n\ndef mask(value):\n    shutil.rmtree(os.getcwd())\n"
-        "    if value == 'b':\n        os._exit(0)\n    return value\n"
-    )
-
-    assert _shown_labels(tmp_path, companion) == ("a", "<shown::Secret>", "c")
-
-
-def test_case_label_companions_load_in_the_invocation_directory(tmp_path: Path) -> None:
-    (tmp_path / "fixture").write_text("loaded")
-    companion = (
-        "import pathlib\n\nFIXTURE = pathlib.Path('fixture').read_text()\n\n"
-        "def mask(value):\n    return f'{FIXTURE} {value}'\n"
-    )
-
-    assert _shown_labels(tmp_path, companion) == ("loaded a", "loaded b", "loaded c")
-
-
-def test_the_state_of_a_case_label_is_closed(tmp_path: Path) -> None:
-    companion = (
-        "import pathlib, time\nfrom agl import runtime\n\n"
-        "CLOSED = pathlib.Path(__file__).with_name('closed')\n\n"
-        "def close(value):\n"
-        # Long enough for the listing to have read the label.
-        "    time.sleep(0.1)\n"
-        "    with CLOSED.open('a') as closed:\n        closed.write(value)\n\n"
-        "def mask(value):\n    return runtime.state('mask', lambda: value, close=close)\n"
-    )
-
-    assert _shown_labels(tmp_path, companion) == ("a", "b", "c")
+    assert _shown_labels(tmp_path, companions) == {
+        "calling": ("A", "B", "C"),
+        "printing": ("a", "b", "c"),
+        "hanging": ("a", "<hanging::Secret>", "c"),
+        "exiting": ("a", "<exiting::Secret>", "c"),
+        "slow": ("a", "b", "c"),
+        "late": ("<late::Secret>", "b", "c"),
+        "marking": ("a False", "b False", "c False"),
+        "looking": ("a True", "b True", "c True"),
+        "removing": ("a", "<removing::Secret>", "c"),
+        "reading": ("loaded a", "loaded b", "loaded c"),
+        "closing": ("a", "b", "c"),
+    }
+    assert (tmp_path / "attempts").read_text() == "x"
     assert (tmp_path / "closed").read_text() == "abc"
 
 
@@ -563,7 +588,7 @@ def test_case_label_cleanup_stops_detached_descendants(tmp_path: Path) -> None:
 
     fd = os.open(fifo, os.O_RDONLY | os.O_NONBLOCK)
     try:
-        assert _shown_labels(tmp_path, companion) == ("a", "b", "c")
+        assert _shown_labels(tmp_path, {"shown": companion}) == {"shown": ("a", "b", "c")}
         readable, _, _ = select.select([fd], [], [], DEADLOCK_TIMEOUT)
         assert readable == [fd]
         assert os.read(fd, 1) == b""
@@ -571,26 +596,10 @@ def test_case_label_cleanup_stops_detached_descendants(tmp_path: Path) -> None:
         os.close(fd)
 
 
-def test_a_hanging_label_is_not_retried_after_earlier_labels(tmp_path: Path) -> None:
-    companion = (
-        "import pathlib, time\nfrom tests._case_label_listing import pass_time\n\n"
-        "def mask(value):\n"
-        "    if value == 'b':\n"
-        "        with pathlib.Path(__file__).with_name('attempts').open('a') as attempts:\n"
-        "            attempts.write('x')\n"
-        f"        pass_time({2 * DEADLOCK_TIMEOUT})\n"
-        f"        time.sleep({OUTLIVES_DEADLOCK})\n"
-        "    return value\n"
-    )
-
-    assert _shown_labels(tmp_path, companion) == ("a", "<shown::Secret>", "c")
-    assert (tmp_path / "attempts").read_text() == "x"
-
-
 def test_a_companion_that_cannot_load_fails_the_file(tmp_path: Path) -> None:
     companion = "raise RuntimeError('broken companion')\n"
 
-    listing = list_cases(tmp_path, _SHOWN_TEST, shown=(_SHOWN, companion))
+    listing = list_cases(tmp_path, _shown_test("shown"), shown=(_SHOWN, companion))
 
     assert listing.code == 1
     assert "broken companion" in listing.out
@@ -633,7 +642,7 @@ def check(item: Item) -> unit = ()
         assert listing.code == 1
         assert "no such library" in listing.out
     else:
-        assert (listing.code, listing.labels) == (0, expected)
+        assert (listing.code, listing.labels) == (0, {"check": expected})
 
 
 def test_labels_are_type_names_when_loading_a_companion_does_not_end(tmp_path: Path) -> None:
@@ -642,38 +651,9 @@ def test_labels_are_type_names_when_loading_a_companion_does_not_end(tmp_path: P
         f"pass_time({2 * DEADLOCK_TIMEOUT})\ntime.sleep({OUTLIVES_DEADLOCK})\n"
     )
 
-    labels = _shown_labels(tmp_path, companion)
+    labels = _shown_labels(tmp_path, {"shown": companion})
 
-    assert labels == tuple(f"<shown::Secret>#{position}" for position in (1, 2, 3))
-
-
-def test_case_labels_do_not_share_default_agent_session(tmp_path: Path) -> None:
-    declarations = """\
-import std/config
-record Model
-  name: text
-
-instance Show[Model]
-  def show(self) =
-    std/config::agent := AgentPi("provider", self.name, "")
-    show(Session::default().agent)
-"""
-    labels = _labels(tmp_path, _table(declarations, "Model", 'Model("first"), Model("second")'))
-    assert 'model = "first"' in labels[0]
-    assert 'model = "second"' in labels[1]
-
-
-def test_a_case_label_sees_the_declared_defaults_of_settings(tmp_path: Path) -> None:
-    declarations = """\
-import std/config
-record Retries
-  key: text
-
-instance Show[Retries]
-  def show(self) = "%{self.key} %{std/config::parse-error-retries}"
-"""
-
-    assert _labels(tmp_path, _table(declarations, "Retries", 'Retries("a")')) == ("a 4",)
+    assert labels == {"shown": tuple(f"<shown::Secret>#{position}" for position in (1, 2, 3))}
 
 
 def _session(*entries: str) -> ReplSession:
@@ -925,12 +905,6 @@ def test_bindings_use_no_instance_of_a_failed_entry(
     assert "ran" not in capsys.readouterr().out
 
 
-def test_a_case_label_of_a_show_that_exits_is_the_type_name(tmp_path: Path) -> None:
-    source = _table(_QUIT, "Quit", 'Quit("hidden")')
-
-    assert _labels(tmp_path, source) == ("<Quit>",)
-
-
 _SIGNALLED = """\
 extern def stop(number: int) -> text
 
@@ -948,116 +922,133 @@ instance Show[Mark]
 """
 
 
-def _write_signalling_module(workdir: Path) -> None:
-    """A module ``stops`` whose ``show`` of ``Stop`` sends this process that signal."""
+_SIGNALLING = """\
+import signal
+
+def stop(number: int) -> str:
+    signal.raise_signal(number)
+    return 'never'
+"""
+
+
+def _exec_each(workdir: Path, programs: dict[str, list[str]]) -> dict[str, list[object]]:
+    """The exit status, output and error output of ``agm exec`` on each of *programs*.
+
+    They may import ``stops``, whose ``show`` of ``Stop`` sends this process that signal.
+    """
     (workdir / "stops.agl").write_text(_SIGNALLED)
-    (workdir / "stops.py").write_text(
-        "import signal\n\n"
-        "def stop(number: int) -> str:\n"
-        "    signal.raise_signal(number)\n"
-        "    return 'never'\n"
-    )
+    (workdir / "stops.py").write_text(_SIGNALLING)
+    ended: dict[str, list[object]] = {}
+    for name, (source, *arguments) in programs.items():
+        program = workdir / f"{name}.agl"
+        program.write_text(source)
+        status: object = 0
+        with (
+            contextlib.redirect_stdout(io.StringIO()) as out,
+            contextlib.redirect_stderr(io.StringIO()) as err,
+        ):
+            try:
+                exec_command.run(
+                    ExecArgs(
+                        file=str(program), code=None, argument_tokens=["--no-trace", *arguments]
+                    )
+                )
+            except SystemExit as exit_request:
+                status = exit_request.code
+        ended[name] = [status, out.getvalue(), err.getvalue()]
+    return ended
 
 
-def _exec_until_signalled(workdir: Path, number: int) -> list[object]:
-    """The exit status and error output of ``agm exec`` reporting a value signalled on show."""
-    _write_signalling_module(workdir)
-    program = workdir / "main.agl"
-    program.write_text(
+def _reading_parameter(reading: str) -> list[str]:
+    """A program reading a parameter by *reading*, and its argument."""
+    return [
         "import stops\n\n"
-        "exception Oops extends Exception\n"
-        "  first: stops::Stop\n"
-        "  second: stops::Mark\n\n"
-        "program def main() -> unit =\n"
-        f'  raise Oops(message = "m", first = stops::Stop({number}),'
-        ' second = stops::Mark("hidden"))\n'
-    )
-    stderr = io.StringIO()
-    status: object = 0
-    try:
-        with contextlib.redirect_stderr(stderr):
-            exec_command.run(ExecArgs(file=str(program), code=None, argument_tokens=["--no-trace"]))
-    except SystemExit as exit_request:
-        status = exit_request.code
-    return [status, stderr.getvalue()]
+        f"{_MARKED}\n"
+        "record Tag\n  label: text\n\n"
+        "exception Oops extends Exception\n  mark: Marked\n\n"
+        f"instance Parse[Tag]\n  def parse(source, origin) = {reading}\n\n"
+        'program def main(tag: Tag) = print("started")\n',
+        "value",
+    ]
 
 
-def _cast_until_signalled(workdir: Path, number: int) -> object:
-    _write_signalling_module(workdir)
-    program = workdir / "main.agl"
-    program.write_text(
-        "import stops\n\n"
-        "type issue = decimal\n"
-        "instance Show[issue]\n"
-        f"  def show(self) = stops::stop({number})\n\n"
-        "program def main() -> unit =\n"
-        "  let bad: issue = 1.5\n"
-        "  let n = bad as int\n"
-    )
-    try:
-        exec_command.run(ExecArgs(file=str(program), code=None, argument_tokens=["--no-trace"]))
-    except SystemExit as exit_request:
-        return exit_request.code
-    return 0
+def test_a_termination_while_rendering_or_reading_a_value_ends_the_run(tmp_path: Path) -> None:
+    signals = {"terminate": int(signal.SIGTERM), "hang-up": int(signal.SIGHUP)}
+    programs: dict[str, list[str]] = {
+        "raising": _reading_parameter('raise Oops(message = "no tag", mark = "hidden")')
+    }
+    for name, number in signals.items():
+        programs[f"{name}-cast"] = [
+            "import stops\n\n"
+            "type issue = decimal\n"
+            f"instance Show[issue]\n  def show(self) = stops::stop({number})\n\n"
+            "program def main() -> unit =\n  let bad: issue = 1.5\n  let n = bad as int\n"
+        ]
+        programs[f"{name}-report"] = [
+            "import stops\n\n"
+            "exception Oops extends Exception\n  first: stops::Stop\n  second: stops::Mark\n\n"
+            "program def main() -> unit =\n"
+            f'  raise Oops(message = "m", first = stops::Stop({number}),'
+            ' second = stops::Mark("hidden"))\n'
+        ]
+        programs[f"{name}-parameter"] = _reading_parameter(f"Tag(stops::stop({number}))")
 
+    ended = run_callable(_exec_each, tmp_path, {"programs": programs}).value
 
-@pytest.mark.parametrize("number", [signal.SIGTERM, signal.SIGHUP])
-def test_termination_during_failed_cast_rendering_ends_the_run(tmp_path: Path, number: int) -> None:
-    run = run_callable(_cast_until_signalled, tmp_path, {"number": int(number)})
-    assert run.value == 128 + number
-
-
-@pytest.mark.parametrize("number", [signal.SIGTERM, signal.SIGHUP])
-def test_a_termination_during_a_show_ends_the_run_after_its_report(
-    tmp_path: Path, number: int
-) -> None:
-    run = run_callable(_exec_until_signalled, tmp_path, {"number": int(number)})
-
-    status, report = run.value
-    assert status == 128 + number
-    assert "first = <stops::Stop>, second = <stops::Mark>" in report
+    status, _, report = ended.pop("raising")
+    assert status != 0
+    assert "no tag" in report
     assert "hidden" not in report
+    assert {name: status for name, (status, _, _) in ended.items()} == {
+        f"{name}-{kind}": 128 + number
+        for name, number in signals.items()
+        for kind in ("cast", "report", "parameter")
+    }
+    for name in signals:
+        report = ended[f"{name}-report"][2]
+        assert "first = <stops::Stop>, second = <stops::Mark>" in report
+        assert "hidden" not in report
+        assert "started" not in ended[f"{name}-parameter"][1]
 
 
-def _repl_until_signalled(workdir: Path, entries: list[str]) -> list[object]:
-    """The exit status and output of a REPL reading *entries*, then ``print("alive")``."""
-    _write_signalling_module(workdir)
-    (workdir / "saved.agl").write_text(
-        "exception Oops extends Exception\n  stop: stops::Stop\n"
-        f'raise Oops(message = "m", stop = stops::Stop({int(signal.SIGTERM)}))\n'
-    )
-    session = open_session(cwd=workdir)
-    written: list[str] = []
-    saved = str(workdir / "saved.agl")
-    lines = iter(["import stops", *(line.replace("SAVED", saved) for line in entries), '"alive"'])
+def _repls_until_signalled(
+    workdir: Path, sessions: dict[str, list[str]]
+) -> dict[str, list[object]]:
+    """The exit status and output of a REPL reading each of *sessions*, then ``"alive"``."""
+    (workdir / "stops.agl").write_text(_SIGNALLED)
+    (workdir / "stops.py").write_text(_SIGNALLING)
+    ended: dict[str, list[object]] = {}
+    for name, entries in sessions.items():
+        session = open_session(cwd=workdir)
+        written: list[str] = []
+        lines = iter(["import stops", *entries, '"alive"'])
 
-    def read() -> str:
-        for line in lines:
-            return line
-        raise EOFError
+        def read(lines: Iterator[str] = lines) -> str:
+            for line in lines:
+                return line
+            raise EOFError
 
-    status: object = 0
-    try:
-        with terminating_signals_exit():
-            run_repl_loop(session, reader=read, writer=written.append)
-    except SystemExit as exit_request:
-        status = exit_request.code
-    return [status, "\n".join(written)]
+        status: object = 0
+        try:
+            with terminating_signals_exit():
+                run_repl_loop(session, reader=read, writer=written.append)
+        except SystemExit as exit_request:
+            status = exit_request.code
+        ended[name] = [status, "\n".join(written)]
+    return ended
 
 
-@pytest.mark.parametrize(
-    ("entries", "reported"),
-    [
-        ([f"stops::Stop({int(signal.SIGTERM)})"], ""),
-        ([":set echo off", f"let stop = stops::Stop({int(signal.SIGTERM)})", ":bindings"], ""),
-        (
-            [
-                "exception Oops extends Exception\n  stop: stops::Stop",
-                f'raise Oops(message = "m", stop = stops::Stop({int(signal.SIGTERM)}))',
-            ],
-            "Oops(stop = <stops::Stop>)",
-        ),
-        (
+def test_a_termination_during_a_show_ends_the_repl(tmp_path: Path) -> None:
+    stop = f"stops::Stop({int(signal.SIGTERM)})"
+    oops = "exception Oops extends Exception\n  stop: stops::Stop"
+    raised = f'raise Oops(message = "m", stop = {stop})'
+    saved = tmp_path / "saved.agl"
+    saved.write_text(f"{oops}\n{raised}\n")
+    sessions = {
+        "echo": ([stop], ""),
+        "bindings": ([":set echo off", f"let stop = {stop}", ":bindings"], ""),
+        "uncaught": ([oops, raised], "Oops(stop = <stops::Stop>)"),
+        "own-show": (
             [
                 "exception Stopped extends Exception",
                 f"instance Show[Stopped]\n  def show(self) = stops::stop({int(signal.SIGTERM)})",
@@ -1065,19 +1056,16 @@ def _repl_until_signalled(workdir: Path, entries: list[str]) -> list[object]:
             ],
             "<Stopped>",
         ),
-        ([":load SAVED"], "Oops(stop = <stops::Stop>)"),
-    ],
-    ids=["echo", "bindings", "uncaught", "own-show", "load"],
-)
-def test_a_termination_during_a_show_ends_the_repl(
-    tmp_path: Path, entries: list[str], reported: str
-) -> None:
-    run = run_callable(_repl_until_signalled, tmp_path, {"entries": entries})
+        "load": ([f":load {saved}"], "Oops(stop = <stops::Stop>)"),
+    }
+    entries = {name: lines for name, (lines, _) in sessions.items()}
 
-    status, output = run.value
-    assert status == 128 + signal.SIGTERM, output
-    assert reported in output
-    assert "alive" not in output
+    ended = run_callable(_repls_until_signalled, tmp_path, {"sessions": entries}).value
+
+    assert {
+        name: (status, sessions[name][1] in output, "alive" in output)
+        for name, (status, output) in ended.items()
+    } == dict.fromkeys(sessions, (128 + signal.SIGTERM, True, False)), ended
 
 
 # An alias of ``text`` whose ``Show`` adds a marker, so every host message must show it.
@@ -1087,55 +1075,6 @@ type Marked = text
 instance Show[Marked]
   def show(self) = "#" ++ self as text
 """
-
-
-@pytest.mark.parametrize(
-    ("declaration", "type_name", "case", "label"),
-    [
-        ("record Case\n  name: Marked", "Case", 'Case("a")', "#a"),
-        ("record Case\n  id: int\n  key: Marked", "Case", 'Case(1, "a")', "#a"),
-        ("record Case\n  id: Marked\n  name: text", "Case", 'Case("a", "plain")', "plain"),
-        ("record Case[T]\n  name: T", "Case[Marked]", 'Case("a")', "#a"),
-        ("enum Case =\n  | One(name: Marked)\n  | Two", "Case", 'One("a"), Two', "#a"),
-        ("record Case\n  name: text\n  rest: array[Marked]", "Case", 'Case("a", ["b"])', "a"),
-    ],
-)
-def test_a_case_labelled_by_a_field_shows_it_by_its_show(
-    tmp_path: Path, declaration: str, type_name: str, case: str, label: str
-) -> None:
-    source = _table(f"{_MARKED}\n{declaration}\n", type_name, case)
-
-    assert _labels(tmp_path, source)[0] == label
-
-
-def test_a_case_without_a_labelling_field_is_numbered(tmp_path: Path) -> None:
-    source = _table(f"{_MARKED}\nrecord Case\n  tags: array[Marked]\n", "Case", 'Case(["a"])')
-
-    assert _labels(tmp_path, source) == ("#1",)
-
-
-def test_a_case_labelled_by_a_field_with_a_raising_show_is_the_type_name(tmp_path: Path) -> None:
-    declarations = """\
-type Hidden = text
-
-instance Show[Hidden]
-  def show(self) = raise Abort(message = "no")
-
-record Case
-  key: Hidden
-"""
-
-    assert _labels(tmp_path, _table(declarations, "Case", 'Case("hidden")')) == ("<Case>",)
-
-
-@pytest.mark.parametrize(
-    ("type_name", "case", "label"),
-    [("Marked", '"a"', "#a"), ("array[Marked]", '["a"]', "#1")],
-)
-def test_case_labels_of_alias_instance_types(
-    tmp_path: Path, type_name: str, case: str, label: str
-) -> None:
-    assert _labels(tmp_path, _table(_MARKED, type_name, case)) == (label,)
 
 
 def test_an_uncaught_exception_and_its_trace_show_alias_instance_fields(tmp_path: Path) -> None:
@@ -1236,56 +1175,6 @@ def test_a_constrained_instance_shows_what_a_generic_function_built() -> None:
     assert _echo(session, "box(one)") == "<#a>"
 
 
-def _read_parameter(workdir: Path, reading: str) -> list[object]:
-    """The exit status and error output of ``agm exec`` reading a parameter by *reading*."""
-    (workdir / "stops.py").write_text(
-        "import signal\n\n"
-        "def stop(number: int) -> str:\n"
-        "    signal.raise_signal(number)\n"
-        "    return 'never'\n"
-    )
-    (workdir / "stops.agl").write_text("extern def stop(number: int) -> text\n")
-    program = workdir / "main.agl"
-    program.write_text(
-        "import stops\n\n"
-        f"{_MARKED}\n"
-        "record Tag\n  label: text\n\n"
-        "exception Oops extends Exception\n  mark: Marked\n\n"
-        f"instance Parse[Tag]\n  def parse(source, origin) = {reading}\n\n"
-        'program def main(tag: Tag) = print("started")\n'
-    )
-    stderr = io.StringIO()
-    status: object = 0
-    try:
-        with contextlib.redirect_stderr(stderr):
-            exec_command.run(
-                ExecArgs(file=str(program), code=None, argument_tokens=["--no-trace", "value"])
-            )
-    except SystemExit as exit_request:
-        status = exit_request.code
-    return [status, stderr.getvalue()]
-
-
-@pytest.mark.parametrize("number", [signal.SIGTERM, signal.SIGHUP])
-def test_a_termination_while_reading_a_parameter_ends_the_run(tmp_path: Path, number: int) -> None:
-    run = run_callable(_read_parameter, tmp_path, {"reading": f"Tag(stops::stop({int(number)}))"})
-
-    status, _ = run.value
-    assert status == 128 + number
-    assert "started" not in run.stdout
-
-
-def test_a_reading_that_raises_reports_its_message_alone(tmp_path: Path) -> None:
-    run = run_callable(
-        _read_parameter, tmp_path, {"reading": 'raise Oops(message = "no tag", mark = "hidden")'}
-    )
-
-    status, report = run.value
-    assert status != 0
-    assert "no tag" in report
-    assert "hidden" not in report
-
-
 # No constraint is written: ``Show`` is inferred for the instance members and the default body.
 _INFERRED = f"""\
 {_MARKED}
@@ -1329,27 +1218,6 @@ def test_the_repl_echoes_what_inferred_members_built() -> None:
     assert _echo(session, "Box(mark).name()") == '"box of #a"'
     assert session.eval_entry("let box = Box(mark)").ok
     assert "box : Box[Marked] = <#a>" in _meta(session, ":bindings")
-
-
-@pytest.mark.parametrize(
-    ("declaration", "type_name", "case", "label"),
-    [
-        ("", "Box[Marked]", 'Box("a")', "<#a>"),
-        (
-            "record Case\n  mark: Marked\n\n"
-            "instance Show[Case]\n  def show(self) = self.mark.name()",
-            "Case",
-            'Case("a")',
-            "#a",
-        ),
-    ],
-)
-def test_case_labels_use_inferred_members(
-    tmp_path: Path, declaration: str, type_name: str, case: str, label: str
-) -> None:
-    source = _table(f"{_INFERRED}\n{declaration}\n", type_name, case)
-
-    assert _labels(tmp_path, source) == (label,)
 
 
 # ``Tag``'s instance takes the run-time type of its parameter, so ``Sprouting`` has no finite
@@ -1418,21 +1286,72 @@ def test_the_repl_shows_a_value_by_an_instance_taking_a_run_time_type() -> None:
     assert _echo(session, "Tag(item = 1)") == "tag [1]"
 
 
-@pytest.mark.parametrize(
-    ("declaration", "type_name", "case", "label"),
-    [
-        ("", "Sprouting[bool]", _SPROUT, "#1"),
-        (
-            "record Case\n  name: text\n  grown: Sprouting[bool]",
-            "Case",
-            f'Case("first", {_SPROUT})',
-            "<Case>",
-        ),
-    ],
-)
-def test_case_labels_of_a_value_with_no_finite_plan(
-    tmp_path: Path, declaration: str, type_name: str, case: str, label: str
-) -> None:
-    source = _table(f"{_SPROUTING}\n{declaration}\n", type_name, case)
+def test_case_labels_name_cases_by_a_field_shown_by_its_instance(tmp_path: Path) -> None:
+    """A case is named by its type's show, else by its labelling field's, else by its type."""
+    declarations = f"""\
+{_INFERRED}
+{_SPROUTING}
+type Hidden = text
 
-    assert _labels(tmp_path, source) == (label,)
+instance Show[Hidden]
+  def show(self) = raise Abort(message = "no")
+
+record Only
+  name: Marked
+
+record Second
+  id: int
+  key: Marked
+
+record Preferred
+  id: Marked
+  name: text
+
+record Generic[T]
+  name: T
+
+enum Either =
+  | One(name: Marked)
+  | Two
+
+record Listed
+  name: text
+  rest: array[Marked]
+
+record Unlabelled
+  tags: array[Marked]
+
+record Raising
+  key: Hidden
+
+record Calling
+  mark: Marked
+
+instance Show[Calling]
+  def show(self) = self.mark.name()
+
+record Grown
+  name: text
+  grown: Sprouting[bool]
+"""
+    cases = {
+        "only-field": ("Only", 'Only("a")', "#a"),
+        "second-field": ("Second", 'Second(1, "a")', "#a"),
+        "preferred-field": ("Preferred", 'Preferred("a", "plain")', "plain"),
+        "generic-field": ("Generic[Marked]", 'Generic("a")', "#a"),
+        "variant-field": ("Either", 'One("a")', "#a"),
+        "unshown-field": ("Listed", 'Listed("a", ["b"])', "a"),
+        "no-field": ("Unlabelled", 'Unlabelled(["a"])', "#1"),
+        "raising-field": ("Raising", 'Raising("hidden")', "<Raising>"),
+        "alias": ("Marked", '"a"', "#a"),
+        "array-of-alias": ("array[Marked]", '["a"]', "#1"),
+        "inferred-constraint": ("Box[Marked]", 'Box("a")', "<#a>"),
+        "inferred-member": ("Calling", 'Calling("a")', "#a"),
+        "no-finite-plan": ("Sprouting[bool]", _SPROUT, "#1"),
+        "field-with-no-finite-plan": ("Grown", f'Grown("first", {_SPROUT})', "<Grown>"),
+    }
+    source = declarations + "".join(
+        _table("", type_name, case, test) for test, (type_name, case, _) in cases.items()
+    )
+
+    assert _labels(tmp_path, source) == {test: (label,) for test, (_, _, label) in cases.items()}

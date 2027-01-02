@@ -2,7 +2,9 @@
 
 import itertools
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
+from functools import cached_property
 
 import pytest
 from lark.lexer import Token
@@ -47,7 +49,9 @@ def _plain_name(spelling: str, next_type: str | None) -> Category:
     return Category.NAME
 
 
-def _normalized_offsets(source: str) -> tuple[str, list[int]]:
+def _normalized_offsets(source: str) -> tuple[str, Sequence[int]]:
+    if "\r" not in source:
+        return source, range(len(source) + 1)
     return normalize_newlines(source), [
         0,
         *(match.end() for match in re.finditer(r"\r\n|[\s\S]", source)),
@@ -109,9 +113,8 @@ def _project(source: str, spans: list[Span]) -> list[Category]:
     return result
 
 
-@pytest.mark.parametrize(
-    "source",
-    [
+def test_context_projection_retains_plain_lexical_structure() -> None:
+    for source in [
         "record Box\n  value: int\nlet b = Box(1)\nBox",
         "enum Choice = | Yes | No\nYes No",
         "@arg-pos(1) def f(x: int) -> int = x",
@@ -119,17 +122,14 @@ def _project(source: str, spans: list[Span]) -> list[Category]:
         "scope x\nend\nx and y or not z\nlet and = 1\nf(with = 2)",
         "infixl + at 5",
         "foo/*",
-    ],
-)
-def test_context_projection_retains_plain_lexical_structure(source: str) -> None:
-    assert _project(source, evaluate(AGL_GRAMMAR, source)) == _project(
-        source, lexical_spans(source)
-    )
+    ]:
+        assert _project(source, evaluate(AGL_GRAMMAR, source)) == _project(
+            source, lexical_spans(source)
+        ), source
 
 
-@pytest.mark.parametrize(
-    "source",
-    [
+def test_core_constructs_match_exact_lexical_categories() -> None:
+    for source in [
         "# comment\nlet n = 12.34 + 56\ntrue false null () [] {} : , . ; := :: ? ?12 _",
         '"hello\\n\\u0041\\uD83D\\uDE00\\%${HOME} %${HOME} ${HOME} %{ {1: "nested"} }"',
         '"quoted %!{ {1: "nested"} } %!${HOME} \\%!{x} \\%!${HOME} %!${} %!"',
@@ -142,12 +142,10 @@ def test_context_projection_retains_plain_lexical_structure(source: str) -> None
         'resource-path record-id αname foo"bar a+b ++ <=> 123abc １２',
         "int decimal str bool print(1) print::[int](1) print-value print",
         "1if 1true 1int 1print(2) +if resource+if",
-    ],
-)
-def test_core_constructs_match_exact_lexical_categories(source: str) -> None:
-    assert _characters(source, evaluate(AGL_GRAMMAR, source)) == _characters(
-        source, lexical_spans(source)
-    )
+    ]:
+        assert _characters(source, evaluate(AGL_GRAMMAR, source)) == _characters(
+            source, lexical_spans(source)
+        ), source
 
 
 @pytest.mark.parametrize("newline", ["\n", "\r\n", "\r"])
@@ -159,37 +157,36 @@ def test_triple_strings_keep_state_but_line_delimiters_are_text(newline: str) ->
         assert actual[index] == (Category.TEXT if character in "\r\n" else expected[index])
 
 
-@pytest.mark.parametrize("word", sorted(KEYWORDS | SOFT_KEYWORDS | BUILTIN_TYPE_NAMES))
-def test_canonical_word_inventory_and_identifier_boundaries(word: str) -> None:
-    source = f"{word} {word}-suffix α{word} {word}α"
-    actual = _project(source, evaluate(AGL_GRAMMAR, source))
-    expected = _project(source, lexical_spans(source))
-    assert actual == expected
+def test_canonical_word_inventory_and_identifier_boundaries() -> None:
+    for word in sorted(KEYWORDS | SOFT_KEYWORDS | BUILTIN_TYPE_NAMES):
+        source = f"{word} {word}-suffix α{word} {word}α"
+        actual = _project(source, evaluate(AGL_GRAMMAR, source))
+        expected = _project(source, lexical_spans(source))
+        assert actual == expected, word
 
 
-@pytest.mark.parametrize("word", sorted(BUILTIN_CALL_NAMES))
-def test_builtin_call_inventory(word: str) -> None:
-    source = f"{word}(1) {word}::[int](1) {word}-suffix(1)"
-    assert _characters(source, evaluate(AGL_GRAMMAR, source)) == _characters(
-        source, lexical_spans(source)
-    )
+def test_builtin_call_inventory() -> None:
+    for word in sorted(BUILTIN_CALL_NAMES):
+        source = f"{word}(1) {word}::[int](1) {word}-suffix(1)"
+        assert _characters(source, evaluate(AGL_GRAMMAR, source)) == _characters(
+            source, lexical_spans(source)
+        ), word
 
 
-@pytest.mark.parametrize(
-    "source",
-    [
+def test_nested_states_and_unicode_preserve_categories() -> None:
+    for source in [
         '$\n  hello %{ {1: "nested"} }\nnext(1)',
         '"%{ {1: {2: {3: 4}}} }"',
         "'''one\ntwo''' let x = 1",
         "\"%{'''one\ntwo'''}\"",
         "𐐀name + 😀 ++ ≤ λname _name name+tail ${HOME}",
-    ],
-)
-def test_nested_states_and_unicode_preserve_categories(source: str) -> None:
-    actual = _project(source, evaluate(AGL_GRAMMAR, source))
-    expected = _project(source, lexical_spans(source))
-    allowed = _allowed_differences(source, actual, expected)
-    assert all(a == e or index in allowed for index, (a, e) in enumerate(zip(actual, expected)))
+    ]:
+        actual = _project(source, evaluate(AGL_GRAMMAR, source))
+        expected = _project(source, lexical_spans(source))
+        allowed = _allowed_differences(source, actual, expected)
+        assert all(
+            a == e or index in allowed for index, (a, e) in enumerate(zip(actual, expected))
+        ), source
 
 
 # Construct-specific discrepancies, never file exemptions. Each has a witness.
@@ -237,7 +234,10 @@ class Comparison:
     source: str
     actual: list[Category]
     expected: list[Category]
-    allowed: dict[int, str]
+
+    @cached_property
+    def allowed(self) -> dict[int, str]:
+        return _allowed_differences(self.source, self.actual, self.expected)
 
 
 _LITERAL_BACKGROUNDS = {
@@ -716,9 +716,8 @@ def _allowed_differences(
     return allowed
 
 
-@pytest.mark.parametrize(
-    "source, word",
-    [
+def test_divergences_do_not_exempt_unrelated_or_payload_code() -> None:
+    for source, word in [
         ('"""one\ntwo""" let x = 1', "two"),
         ("$\n  hello %{value}\nnext", "value"),
         ("def f() =\n  let x = $\n    hi %{value}\n  print(1)", "value"),
@@ -734,37 +733,31 @@ def _allowed_differences(
         ("[$ true]\rlet x=1", "true"),
         ("[$\n  x\nlet x=1", "x"),
         ("[$\n  x\nlet x=1", "let"),
-    ],
-)
-def test_divergences_do_not_exempt_unrelated_or_payload_code(source: str, word: str) -> None:
-    actual = _project(source, evaluate(AGL_GRAMMAR, source))
-    expected = _project(source, lexical_spans(source))
-    index = source.index(word)
-    actual[index] = Category.VERBATIM if expected[index] != Category.VERBATIM else Category.ERROR
-    assert actual[index] != expected[index]
-    assert index not in _allowed_differences(source, actual, expected)
+    ]:
+        actual = _project(source, evaluate(AGL_GRAMMAR, source))
+        expected = _project(source, lexical_spans(source))
+        index = source.index(word)
+        actual[index] = (
+            Category.VERBATIM if expected[index] != Category.VERBATIM else Category.ERROR
+        )
+        assert actual[index] != expected[index], source
+        assert index not in _allowed_differences(source, actual, expected), source
 
 
-@pytest.mark.parametrize(
-    "source, word, category",
-    [
+def test_context_projection_does_not_collapse_core_categories() -> None:
+    for source, word, category in [
         ("record Box\n  value: int", "int", Category.TYPE),
         ('@doc("text") def f() = 12', "12", Category.NUMBER),
         ("import std/text\nlet x = true", "true", Category.KEYWORD_CONSTANT),
         ('"with"', "with", Category.STRING),
-    ],
-)
-def test_context_projection_does_not_collapse_core_categories(
-    source: str, word: str, category: Category
-) -> None:
-    expected = _project(source, lexical_spans(source))
-    start = source.index(word)
-    assert expected[start : start + len(word)] == [category] * len(word)
+    ]:
+        expected = _project(source, lexical_spans(source))
+        start = source.index(word)
+        assert expected[start : start + len(word)] == [category] * len(word), source
 
 
-@pytest.mark.parametrize(
-    "source, spelling, replacement",
-    [
+def test_symmetric_projection_does_not_erase_core_regressions() -> None:
+    for source, spelling, replacement in [
         ("record Box", "record", Category.ATTRIBUTE),
         ("record Box", "Box", Category.NUMBER),
         ("import std/text", "std", Category.ERROR),
@@ -782,26 +775,22 @@ def test_context_projection_does_not_collapse_core_categories(
         ('"%{ x }"', "%{", Category.ATTRIBUTE),
         ("$ import", "import", Category.KEYWORD),
         ('"bad\\\\q"', "\\\\q", Category.TYPE),
-    ],
-)
-def test_symmetric_projection_does_not_erase_core_regressions(
-    source: str, spelling: str, replacement: Category
-) -> None:
-    spans = evaluate(AGL_GRAMMAR, source)
-    expected = _project(source, spans)
-    start = source.index(spelling)
-    end = start + len(spelling)
-    # Split at source boundaries: simulate a wrong core classification rather
-    # than relying on the grammar's current span coalescing.
-    mutated: list[Span] = []
-    for a, b, category in spans:
-        if a < start:
-            mutated.append((a, min(b, start), category))
-        if a < end and b > start:
-            mutated.append((max(a, start), min(b, end), replacement))
-        if b > end:
-            mutated.append((max(a, end), b, category))
-    assert _project(source, mutated) != expected
+    ]:
+        spans = evaluate(AGL_GRAMMAR, source)
+        expected = _project(source, spans)
+        start = source.index(spelling)
+        end = start + len(spelling)
+        # Split at source boundaries: simulate a wrong core classification rather
+        # than relying on the grammar's current span coalescing.
+        mutated: list[Span] = []
+        for a, b, category in spans:
+            if a < start:
+                mutated.append((a, min(b, start), category))
+            if a < end and b > start:
+                mutated.append((max(a, start), min(b, end), replacement))
+            if b > end:
+                mutated.append((max(a, end), b, category))
+        assert _project(source, mutated) != expected, source
 
 
 @pytest.mark.parametrize("category", [Category.FUNCTION, Category.LOCAL, Category.PARAMETER])
@@ -834,9 +823,8 @@ def test_relative_verbatim_divergence_uses_original_newline_offsets(newline: str
     assert source.index("value") not in case.allowed
 
 
-@pytest.mark.parametrize(
-    "source, spelling, replacement",
-    [
+def test_diagnosed_literal_exemptions_reject_core_mutations() -> None:
+    for source, spelling, replacement in [
         ('"bad\\n', "bad", Category.NUMBER),
         ('"bad\\n', "\\n", Category.NUMBER),
         ('"bad\\n', "\\n", Category.STRING),
@@ -846,57 +834,84 @@ def test_relative_verbatim_divergence_uses_original_newline_offsets(newline: str
         ('"bad\\q"\nlet x=1', "bad", Category.NUMBER),
         ('"bad\\q suffix"\nlet x=1', "suffix", Category.STRING),
         ('"bad\\q"\nlet x=1', "let", Category.STRING),
-    ],
-)
-def test_diagnosed_literal_exemptions_reject_core_mutations(
-    source: str, spelling: str, replacement: Category
-) -> None:
-    case = _comparison("diagnosed-literal-mutation", source)
-    _assert_conformance(case)
-    index = source.index(spelling)
-    assert case.actual[index] != replacement
-    case.actual[index] = replacement
-    assert index not in _allowed_differences(source, case.actual, case.expected)
+    ]:
+        case = _comparison("diagnosed-literal-mutation", source)
+        _assert_conformance(case)
+        index = source.index(spelling)
+        assert case.actual[index] != replacement, source
+        case.actual[index] = replacement
+        assert index not in _allowed_differences(source, case.actual, case.expected), source
 
 
-@pytest.mark.parametrize("outer", ['"', '"""'])
-@pytest.mark.parametrize("complete", [False, True])
-@pytest.mark.parametrize(
-    "before_failure, nested",
-    [(False, "'"), (False, "'''"), (True, "'"), (True, "'''"), (True, '"'), (True, '"""')],
-)
-def test_rejected_literal_closer_exemption_keeps_nested_delimiters_strict(
-    outer: str, nested: str, complete: bool, before_failure: bool
-) -> None:
-    hole = "%{ " + nested + "hi" + nested + " }"
-    body = "abc" + hole + " tail\\q" if before_failure else "abc\\q" + hole + " tail"
-    source = outer + body + (outer if complete else "")
-    case = _comparison("nested-delimiters-around-failure", source)
-    _assert_conformance(case)
-    opening = source.index(nested + "hi", len(outer))
-    closing = opening + len(nested) + len("hi")
-    replacement = Category.ERROR if before_failure else Category.STRING
-    for start in (opening, closing):
-        positions = range(start, start + len(nested))
-        assert all(case.actual[index] != replacement for index in positions)
-        mutated = case.actual.copy()
-        for index in positions:
-            mutated[index] = replacement
-        assert not set(positions) & _allowed_differences(source, mutated, case.expected).keys()
-    if complete:
-        positions = range(len(source) - len(outer), len(source))
-        assert all(case.actual[index] == Category.ERROR for index in positions)
-        assert all(case.expected[index] == Category.STRING for index in positions)
-        assert all(case.allowed[index] == "invalid-template-escape-recovery" for index in positions)
-        mutated = case.actual.copy()
-        for index in positions:
-            mutated[index] = Category.NUMBER
-        assert not set(positions) & _allowed_differences(source, mutated, case.expected).keys()
+def test_rejected_literal_closer_exemption_keeps_nested_delimiters_strict() -> None:
+    for before_failure, nested in [
+        (False, "'"),
+        (False, "'''"),
+        (True, "'"),
+        (True, "'''"),
+        (True, '"'),
+        (True, '"""'),
+    ]:
+        for complete in [
+            False,
+            True,
+        ]:
+            for outer in [
+                '"',
+                '"""',
+            ]:
+                hole = "%{ " + nested + "hi" + nested + " }"
+                body = "abc" + hole + " tail\\q" if before_failure else "abc\\q" + hole + " tail"
+                source = outer + body + (outer if complete else "")
+                case = _comparison("nested-delimiters-around-failure", source)
+                _assert_conformance(case)
+                opening = source.index(nested + "hi", len(outer))
+                closing = opening + len(nested) + len("hi")
+                replacement = Category.ERROR if before_failure else Category.STRING
+                for start in (opening, closing):
+                    positions = range(start, start + len(nested))
+                    assert all(case.actual[index] != replacement for index in positions), (
+                        outer,
+                        complete,
+                        before_failure,
+                        nested,
+                    )
+                    mutated = case.actual.copy()
+                    for index in positions:
+                        mutated[index] = replacement
+                    assert (
+                        not set(positions)
+                        & _allowed_differences(source, mutated, case.expected).keys()
+                    ), (outer, complete, before_failure, nested)
+                if complete:
+                    positions = range(len(source) - len(outer), len(source))
+                    assert all(case.actual[index] == Category.ERROR for index in positions), (
+                        outer,
+                        complete,
+                        before_failure,
+                        nested,
+                    )
+                    assert all(case.expected[index] == Category.STRING for index in positions), (
+                        outer,
+                        complete,
+                        before_failure,
+                        nested,
+                    )
+                    assert all(
+                        case.allowed[index] == "invalid-template-escape-recovery"
+                        for index in positions
+                    ), (outer, complete, before_failure, nested)
+                    mutated = case.actual.copy()
+                    for index in positions:
+                        mutated[index] = Category.NUMBER
+                    assert (
+                        not set(positions)
+                        & _allowed_differences(source, mutated, case.expected).keys()
+                    ), (outer, complete, before_failure, nested)
 
 
-@pytest.mark.parametrize(
-    "source, spelling, replacement",
-    [
+def test_buffered_hole_exemptions_require_exact_code_evidence() -> None:
+    for source, spelling, replacement in [
         ('""" payload %{1 """', "1", Category.KEYWORD),
         ('"""%{1', "%{1", Category.STRING),
         ("'''%{1\nlet x=1", "1", Category.KEYWORD),
@@ -916,25 +931,22 @@ def test_rejected_literal_closer_exemption_keeps_nested_delimiters_strict(
         ('"""%{let x = 12 + \'hi\' }\nlet y=2', "12", Category.OPERATOR),
         ('"""%{ {1: {2: {3: 4}}} }', "4", Category.KEYWORD),
         ('"""%{ {1: \'%{2}\'} }', "2", Category.KEYWORD),
-    ],
-)
-def test_buffered_hole_exemptions_require_exact_code_evidence(
-    source: str, spelling: str, replacement: Category
-) -> None:
-    case = _comparison("buffered-hole-mutation", source)
-    _assert_conformance(case)
-    index = source.index(spelling)
-    assert case.actual[index] == case.expected[index] or index in case.allowed
-    assert case.actual[index] != replacement
-    positions = range(index, index + len(spelling))
-    for position in positions:
-        case.actual[position] = replacement
-    assert not set(positions) & _allowed_differences(source, case.actual, case.expected).keys()
+    ]:
+        case = _comparison("buffered-hole-mutation", source)
+        _assert_conformance(case)
+        index = source.index(spelling)
+        assert case.actual[index] == case.expected[index] or index in case.allowed, source
+        assert case.actual[index] != replacement, source
+        positions = range(index, index + len(spelling))
+        for position in positions:
+            case.actual[position] = replacement
+        assert (
+            not set(positions) & _allowed_differences(source, case.actual, case.expected).keys()
+        ), source
 
 
-@pytest.mark.parametrize(
-    "source",
-    [
+def test_buffered_holes_keep_eof_and_recovery_bounds() -> None:
+    for source in [
         '"""%{1',
         '"""%{1\n# recovered comment\nlet x=1',
         '"""%!{1\nlet x=1',
@@ -942,47 +954,40 @@ def test_buffered_hole_exemptions_require_exact_code_evidence(
         '"""%{let x = 12 + \'hi\'\nlet y=2',
         '"""%{ {1: {2: {3: 4}}} }',
         '"""%{ {1: \'%{2}\'} }',
-    ],
-)
-def test_buffered_holes_keep_eof_and_recovery_bounds(source: str) -> None:
-    case = _comparison("buffered-hole-bounds", source)
-    _assert_conformance(case)
-    assert source.index("%") in case.allowed
-    if "\nlet" in source:
-        recovered = source.index("\nlet") + 1
-        evidence = _native_tail_evidence(source)
-        assert case.actual[recovered:] == [
-            evidence[index] for index in range(recovered, len(source))
-        ]
-        assert set(case.allowed.values()) <= {
-            "rejected-template-diagnostics",
-            "native-multiline-recovery-tail",
-        }
+    ]:
+        case = _comparison("buffered-hole-bounds", source)
+        _assert_conformance(case)
+        assert source.index("%") in case.allowed, source
+        if "\nlet" in source:
+            recovered = source.index("\nlet") + 1
+            evidence = _native_tail_evidence(source)
+            assert case.actual[recovered:] == [
+                evidence[index] for index in range(recovered, len(source))
+            ], source
+            assert set(case.allowed.values()) <= {
+                "rejected-template-diagnostics",
+                "native-multiline-recovery-tail",
+            }, source
 
 
-@pytest.mark.parametrize(
-    "source, positions",
-    [
+def test_buffered_hole_topology_rejects_fabricated_delimiters() -> None:
+    for source, positions in [
         ('"""%{foo%{1}}', (8, 9, 11)),
         ('"""%{foo%{1}', (8, 9, 11)),
         ('"""%{ {1: 2} }', (6, 11)),
         ('"""%{ {1: \'%{2}\'} }', (13, 16)),
         ('"""\\%{1}', (4, 5, 7)),
         ('"""%{ \'foo\\%{1}\' }', (11, 12, 14)),
-    ],
-)
-def test_buffered_hole_topology_rejects_fabricated_delimiters(
-    source: str, positions: tuple[int, ...]
-) -> None:
-    case = _comparison("fabricated-hole-delimiters", source)
-    _assert_conformance(case)
-    for changed in [positions, *((position,) for position in positions)]:
-        mutated = case.actual.copy()
-        for index in changed:
-            assert mutated[index] != Category.INTERPOLATION
-            mutated[index] = Category.INTERPOLATION
-        allowed = _allowed_differences(source, mutated, case.expected)
-        assert not set(changed) & allowed.keys()
+    ]:
+        case = _comparison("fabricated-hole-delimiters", source)
+        _assert_conformance(case)
+        for changed in [positions, *((position,) for position in positions)]:
+            mutated = case.actual.copy()
+            for index in changed:
+                assert mutated[index] != Category.INTERPOLATION, source
+                mutated[index] = Category.INTERPOLATION
+            allowed = _allowed_differences(source, mutated, case.expected)
+            assert not set(changed) & allowed.keys(), source
 
 
 @pytest.mark.parametrize("nested", ["'%{2}'", "'''%{2}'''"])
@@ -998,51 +1003,58 @@ def test_buffered_parent_retains_real_nested_quoted_hole_evidence(nested: str) -
         assert index not in _allowed_differences(source, mutated, case.expected)
 
 
-@pytest.mark.parametrize("quote", ['"""', "'''"])
-@pytest.mark.parametrize("suffix", ["", "\nmore literal"])
-def test_incomplete_nested_triple_hole_has_a_live_bounded_divergence(
-    quote: str, suffix: str
-) -> None:
-    source = quote + " payload %{1 " + quote + suffix
-    case = _comparison("unfinished-nested-triple", source)
-    _assert_conformance(case)
-    opening = source.index("%{")
-    assert all(
-        case.allowed[index] == "incomplete-triple-buffering"
-        for index in range(opening, opening + 4)
-    )
-    assert not set(range(opening)) & case.allowed.keys()
-    for index, replacement in [
-        (source.index("payload"), Category.NUMBER),
-        (opening, Category.STRING_ESCAPE),
-        (opening + 1, Category.PUNCTUATION),
-        (opening + 2, Category.VERBATIM),
-        (opening + 3, Category.NUMBER),
-        (opening + 4, Category.NUMBER),
+def test_incomplete_nested_triple_hole_has_a_live_bounded_divergence() -> None:
+    for suffix in [
+        "",
+        "\nmore literal",
     ]:
-        mutated = case.actual.copy()
-        mutated[index] = replacement
-        assert index not in _allowed_differences(source, mutated, case.expected)
+        for quote in [
+            '"""',
+            "'''",
+        ]:
+            source = quote + " payload %{1 " + quote + suffix
+            case = _comparison("unfinished-nested-triple", source)
+            _assert_conformance(case)
+            opening = source.index("%{")
+            assert all(
+                case.allowed[index] == "incomplete-triple-buffering"
+                for index in range(opening, opening + 4)
+            ), (quote, suffix)
+            assert not set(range(opening)) & case.allowed.keys(), (quote, suffix)
+            for index, replacement in [
+                (source.index("payload"), Category.NUMBER),
+                (opening, Category.STRING_ESCAPE),
+                (opening + 1, Category.PUNCTUATION),
+                (opening + 2, Category.VERBATIM),
+                (opening + 3, Category.NUMBER),
+                (opening + 4, Category.NUMBER),
+            ]:
+                mutated = case.actual.copy()
+                mutated[index] = replacement
+                assert index not in _allowed_differences(source, mutated, case.expected), (
+                    quote,
+                    suffix,
+                )
 
 
-@pytest.mark.parametrize(
-    "source", ['"bad\\n', '"bad\\n\nlet x=1', '"bad\\n\n# recovered comment\nlet x=1', "'bad\\t"]
-)
-def test_valid_escapes_in_unterminated_strings_are_not_invalid_escape_divergences(
-    source: str,
-) -> None:
-    actual = _project(source, evaluate(AGL_GRAMMAR, source))
-    expected = _project(source, lexical_spans(source))
-    _assert_conformance(_comparison("valid-escape-recovery", source))
-    assert (
-        "invalid-template-escape-recovery"
-        not in _allowed_differences(source, actual, expected).values()
-    )
+def test_valid_escapes_in_unterminated_strings_are_not_invalid_escape_divergences() -> None:
+    for source in [
+        '"bad\\n',
+        '"bad\\n\nlet x=1',
+        '"bad\\n\n# recovered comment\nlet x=1',
+        "'bad\\t",
+    ]:
+        actual = _project(source, evaluate(AGL_GRAMMAR, source))
+        expected = _project(source, lexical_spans(source))
+        _assert_conformance(_comparison("valid-escape-recovery", source))
+        assert (
+            "invalid-template-escape-recovery"
+            not in _allowed_differences(source, actual, expected).values()
+        ), source
 
 
-@pytest.mark.parametrize(
-    "source",
-    [
+def test_aborted_templates_do_not_leak_states_into_recovered_code() -> None:
+    for source in [
         '"""bad\\q\nlet x=1',
         "'''bad\\uD800\nlet x=1",
         '"%{ {{{1\nlet x=1',
@@ -1055,81 +1067,92 @@ def test_valid_escapes_in_unterminated_strings_are_not_invalid_escape_divergence
         "$\n  hi %{ {{{1\nlet x=1",
         '"%{ {{{1\nlet x=1\n}',
         '"""%{ {{{1\nlet x=1\n}',
-    ],
-)
-def test_aborted_templates_do_not_leak_states_into_recovered_code(source: str) -> None:
-    actual = _project(source, evaluate(AGL_GRAMMAR, source))
-    expected = _project(source, lexical_spans(source))
-    start = source.index("let")
-    evidence = _native_tail_evidence(source)
-    if start in evidence:
-        assert actual[start:] == [evidence[index] for index in range(start, len(source))]
-    else:
-        assert actual[start:] == expected[start:]
-        assert (
-            not set(range(start, len(source)))
-            & _allowed_differences(source, actual, expected).keys()
-        )
-    _assert_conformance(_comparison("recovery", source))
+    ]:
+        actual = _project(source, evaluate(AGL_GRAMMAR, source))
+        expected = _project(source, lexical_spans(source))
+        start = source.index("let")
+        evidence = _native_tail_evidence(source)
+        if start in evidence:
+            assert actual[start:] == [evidence[index] for index in range(start, len(source))], (
+                source
+            )
+        else:
+            assert actual[start:] == expected[start:], source
+            assert (
+                not set(range(start, len(source)))
+                & _allowed_differences(source, actual, expected).keys()
+            ), source
+        _assert_conformance(_comparison("recovery", source))
 
 
-@pytest.mark.parametrize("newline", ["\n", "\r\n", "\r"])
-@pytest.mark.parametrize(
-    "opening, closing",
-    [
+def test_holes_track_only_curly_nesting_and_recover_at_line_end() -> None:
+    for opening, closing in [
         ('"', '"'),
         ("'", "'"),
         ('"""', '"""'),
         ("'''", "'''"),
         ("$ hi ", ""),
         ("$\n  hi ", ""),
-    ],
-)
-def test_holes_track_only_curly_nesting_and_recover_at_line_end(
-    newline: str, opening: str, closing: str
-) -> None:
-    for body, complete in (
-        ("{1: 2) }", False),
-        ("{1: 2] }", False),
-        ("([{1: 2)]}", False),
-        ("{[1) } (", False),
-        ("{1: 2) } }", True),
-        ("{1: 2] } }", True),
-        ("([1 }", True),
-        ("([{1: 2)]} }", True),
-        ("{[1) } }", True),
-        ('{1: "})] %{ {2: 3) } }"} }', True),
-        ("{1: '}([ %{ [2 }'} }", True),
-    ):
-        source = (opening + "%{ " + body + (closing if complete else "") + "\nlet x=1").replace(
-            "\n", newline
-        )
-        case = _comparison("mixed-hole-brackets", source)
-        recovered = source.index("let")
-        if len(closing) == 3 and not complete:
-            assert case.actual[recovered:] == [Category.STRING] * (len(source) - recovered)
-            assert set(case.allowed.values()) <= {
-                "rejected-template-diagnostics",
-                "native-multiline-recovery-tail",
-            }
-        else:
-            assert case.actual[recovered:] == case.expected[recovered:], source
-            assert case.actual[recovered : recovered + 3] == [Category.KEYWORD] * 3, source
-            assert not set(range(recovered, len(source))) & case.allowed.keys(), source
-        _assert_conformance(case)
+    ]:
+        for newline in [
+            "\n",
+            "\r\n",
+            "\r",
+        ]:
+            for body, complete in (
+                ("{1: 2) }", False),
+                ("{1: 2] }", False),
+                ("([{1: 2)]}", False),
+                ("{[1) } (", False),
+                ("{1: 2) } }", True),
+                ("{1: 2] } }", True),
+                ("([1 }", True),
+                ("([{1: 2)]} }", True),
+                ("{[1) } }", True),
+                ('{1: "})] %{ {2: 3) } }"} }', True),
+                ("{1: '}([ %{ [2 }'} }", True),
+            ):
+                source = (
+                    opening + "%{ " + body + (closing if complete else "") + "\nlet x=1"
+                ).replace("\n", newline)
+                case = _comparison("mixed-hole-brackets", source)
+                recovered = source.index("let")
+                if len(closing) == 3 and not complete:
+                    assert case.actual[recovered:] == [Category.STRING] * (
+                        len(source) - recovered
+                    ), (newline, opening, closing)
+                    assert set(case.allowed.values()) <= {
+                        "rejected-template-diagnostics",
+                        "native-multiline-recovery-tail",
+                    }, (newline, opening, closing)
+                else:
+                    assert case.actual[recovered:] == case.expected[recovered:], source
+                    assert case.actual[recovered : recovered + 3] == [Category.KEYWORD] * 3, source
+                    assert not set(range(recovered, len(source))) & case.allowed.keys(), source
+                _assert_conformance(case)
 
 
-@pytest.mark.parametrize("opening", "([{")
-@pytest.mark.parametrize("closing", ")]}")
-@pytest.mark.parametrize("newline", ["\n", "\r\n", "\r"])
-def test_root_brackets_keep_all_bracket_depth_across_lines(
-    opening: str, closing: str, newline: str
-) -> None:
-    source = f"{opening}1{newline}{closing} $ hi{newline}let x=1"
-    actual = _characters(source, evaluate(AGL_GRAMMAR, source))
-    assert actual == _characters(source, lexical_spans(source))
-    start = source.index("$")
-    assert actual[start : start + 4] == [Category.VERBATIM] * 4
+def test_root_brackets_keep_all_bracket_depth_across_lines() -> None:
+    for newline in [
+        "\n",
+        "\r\n",
+        "\r",
+    ]:
+        for closing in ")]}":
+            for opening in "([{":
+                source = f"{opening}1{newline}{closing} $ hi{newline}let x=1"
+                actual = _characters(source, evaluate(AGL_GRAMMAR, source))
+                assert actual == _characters(source, lexical_spans(source)), (
+                    opening,
+                    closing,
+                    newline,
+                )
+                start = source.index("$")
+                assert actual[start : start + 4] == [Category.VERBATIM] * 4, (
+                    opening,
+                    closing,
+                    newline,
+                )
 
 
 @pytest.mark.parametrize("source", ['"%{ # }" let x=1', '"%{ {1: #} }" let x=1'])
@@ -1139,44 +1162,51 @@ def test_hash_in_interpolation_is_error_not_comment(source: str) -> None:
     )
 
 
-@pytest.mark.parametrize(
-    "source",
-    [
+def test_rejected_bracketed_verbatim_does_not_open_a_payload() -> None:
+    for source in [
         "[$\n  x\n]\nlet x=1",
         "({[$\n  x\n]})\nlet x=1",
         "[ $ true ]\nlet x=1",
         '"%{ $\n  x\n}"\nlet x=1',
         "$ hi %{ $\n  x\n}\nlet x=1",
-    ],
-)
-def test_rejected_bracketed_verbatim_does_not_open_a_payload(source: str) -> None:
-    case = _comparison("bracketed-verbatim", source)
-    _assert_conformance(case)
-    word = "x" if "x\n" in source else "true"
-    start = source.index(word)
-    assert case.actual[start : start + len(word)] == case.expected[start : start + len(word)]
-    assert start not in case.allowed
-    recovered = source.index("let")
-    assert case.actual[recovered:] == case.expected[recovered:]
-    assert not set(range(recovered, len(source))) & case.allowed.keys()
+    ]:
+        case = _comparison("bracketed-verbatim", source)
+        _assert_conformance(case)
+        word = "x" if "x\n" in source else "true"
+        start = source.index(word)
+        assert case.actual[start : start + len(word)] == case.expected[start : start + len(word)], (
+            source
+        )
+        assert start not in case.allowed, source
+        recovered = source.index("let")
+        assert case.actual[recovered:] == case.expected[recovered:], source
+        assert not set(range(recovered, len(source))) & case.allowed.keys(), source
 
 
-@pytest.mark.parametrize("newline", ["\n", "\r\n", "\r"])
-@pytest.mark.parametrize("replacement", [Category.NUMBER, Category.NAME, Category.STRING])
-def test_rejected_verbatim_prefix_requires_verbatim_evidence(
-    newline: str, replacement: Category
-) -> None:
-    source = "$" + newline + "let x=1"
-    case = _comparison("rejected-verbatim-prefix", source)
-    _assert_conformance(case)
-    assert case.allowed[0] == "rejected-verbatim-structure"
-    case.actual[0] = replacement
-    assert 0 not in _allowed_differences(source, case.actual, case.expected)
+def test_rejected_verbatim_prefix_requires_verbatim_evidence() -> None:
+    for replacement in [
+        Category.NUMBER,
+        Category.NAME,
+        Category.STRING,
+    ]:
+        for newline in [
+            "\n",
+            "\r\n",
+            "\r",
+        ]:
+            source = "$" + newline + "let x=1"
+            case = _comparison("rejected-verbatim-prefix", source)
+            _assert_conformance(case)
+            assert case.allowed[0] == "rejected-verbatim-structure", (newline, replacement)
+            case.actual[0] = replacement
+            assert 0 not in _allowed_differences(source, case.actual, case.expected), (
+                newline,
+                replacement,
+            )
 
 
-@pytest.mark.parametrize(
-    "source, spelling, replacement",
-    [
+def test_rejected_verbatim_extent_keeps_payload_and_recovery_categories_strict() -> None:
+    for source, spelling, replacement in [
         ("$\nlet x=1", "\n", Category.NUMBER),
         ("$\n ", " ", Category.NUMBER),
         ('$ hi %{ "bad\\q" }\nlet x=1', "\\q", Category.VERBATIM),
@@ -1188,17 +1218,13 @@ def test_rejected_verbatim_prefix_requires_verbatim_evidence(
         ("$\n  hi\n x\nlet x=1", "x\n", Category.NUMBER),
         ("$\nlet x=1", "let", Category.VERBATIM),
         ("[$\n  x\n]\nlet x=1", "x\n", Category.VERBATIM),
-    ],
-)
-def test_rejected_verbatim_extent_keeps_payload_and_recovery_categories_strict(
-    source: str, spelling: str, replacement: Category
-) -> None:
-    case = _comparison("rejected-verbatim-mutation", source)
-    _assert_conformance(case)
-    index = source.index(spelling)
-    assert case.actual[index] != replacement
-    case.actual[index] = replacement
-    assert index not in _allowed_differences(source, case.actual, case.expected)
+    ]:
+        case = _comparison("rejected-verbatim-mutation", source)
+        _assert_conformance(case)
+        index = source.index(spelling)
+        assert case.actual[index] != replacement, source
+        case.actual[index] = replacement
+        assert index not in _allowed_differences(source, case.actual, case.expected), source
 
 
 def test_verbatim_trailing_blank_line_indentation_is_trivia() -> None:
@@ -1219,9 +1245,8 @@ def test_cross_line_builtin_call_has_only_a_name_spelling_divergence(newline: st
     assert all(a == e or index in allowed for index, (a, e) in enumerate(zip(actual, expected)))
 
 
-@pytest.mark.parametrize(
-    "source",
-    [
+def test_core_constructs_and_malformed_prefixes_are_total_and_conform() -> None:
+    for source in [
         "let x = 123.45 + ?1 and true",
         'import std/text\n@doc("abc") record Box\n  value: int',
         '@!doc("abc")\n@!allow("tab-indentation")\n\nscope s\n  @!doc("x")\nend s',
@@ -1250,18 +1275,17 @@ def test_cross_line_builtin_call_has_only_a_name_spelling_divergence(newline: st
         '"unfinished\\',
         '"%${bad name} %{x}"',
         "αname 𐐀name + 😀 ++ ≤ ?12 １２ @ () [] {} # comment",
-    ],
-)
-def test_core_constructs_and_malformed_prefixes_are_total_and_conform(source: str) -> None:
-    for end in range(len(source) + 1):
-        _assert_conformance(_comparison(f"prefix-{end}", source[:end]))
+    ]:
+        for end in range(len(source) + 1):
+            _assert_conformance(_comparison(f"prefix-{end}", source[:end]))
 
 
 def _comparison(name: str, source: str) -> Comparison:
-    actual = _project(source, evaluate(AGL_GRAMMAR, source))
-    expected = _project(source, lexical_spans(source))
+    approximate = evaluate(AGL_GRAMMAR, source)
+    exact = lexical_spans(source)
+    actual = _project(source, approximate)
     return Comparison(
-        name, source, actual, expected, _allowed_differences(source, actual, expected)
+        name, source, actual, actual if approximate == exact else _project(source, exact)
     )
 
 
@@ -1279,6 +1303,18 @@ def _assert_conformance(case: Comparison) -> None:
         if actual != expected and index not in case.allowed
     ]
     assert not unexpected, (case.name, unexpected[:10])
+
+
+def _assert_mutations_are_rejected(
+    case: Comparison, positions: set[int], replacement: Category
+) -> None:
+    """No position is exempt once it holds *replacement*; each is judged by itself alone."""
+    mutated = [
+        replacement if index in positions else category
+        for index, category in enumerate(case.actual)
+    ]
+    exempt = positions & _allowed_differences(case.source, mutated, case.expected).keys()
+    assert not exempt, (replacement, sorted(exempt))
 
 
 DIVERGENCE_WITNESSES = [
@@ -1314,21 +1350,21 @@ def test_native_recovery_tail_requires_owner_and_per_position_evidence(newline: 
         _assert_conformance(case)
         evidence = _native_tail_evidence(source)
         assert evidence
+        mutable: set[int] = set()
         for spelling in ["tail", "\\n", "\\q", "%{2}"]:
             start = source.find(spelling, source.index(newline) + len(newline))
             if start < 0:
                 continue
-            for index in range(start, start + len(spelling)):
-                for replacement in {
-                    Category.ERROR,
-                    Category.COMMENT,
-                    Category.TYPE,
-                    Category.NUMBER,
-                    Category.STRING,
-                } - {evidence[index]}:
-                    mutated = case.actual.copy()
-                    mutated[index] = replacement
-                    assert index not in _allowed_differences(source, mutated, case.expected)
+            mutable |= set(range(start, start + len(spelling)))
+        for replacement in (
+            Category.ERROR,
+            Category.COMMENT,
+            Category.TYPE,
+            Category.NUMBER,
+            Category.STRING,
+        ):
+            replaced = {index for index in mutable if evidence[index] != replacement}
+            _assert_mutations_are_rejected(case, replaced, replacement)
         if "let after" in source:
             following = source.index("let after")
             assert following not in evidence
@@ -1338,28 +1374,33 @@ def test_native_recovery_tail_requires_owner_and_per_position_evidence(newline: 
             assert following not in _allowed_differences(source, mutated, case.expected)
 
 
-@pytest.mark.parametrize("newline", ["\n", "\r\n", "\r"])
-@pytest.mark.parametrize(
-    "source",
-    [
+def test_successive_native_recoveries_keep_live_owner_evidence() -> None:
+    for source in [
         *(source for source, _, _ in SUCCESSIVE_FRAME_CASES),
         "  let s = $ \n    hi %{1\n    tail %{2\n    more\nlet after=3",
         "\tlet s = $\t\n\t\thi %{1\n\t\ttail %{2\n\t\tmore\nlet after=3",
-    ],
-)
-def test_successive_native_recoveries_keep_live_owner_evidence(source: str, newline: str) -> None:
-    source = source.replace("\n", newline)
-    case = _comparison("successive-native-recovery", source)
-    _assert_conformance(case)
-    evidence = _native_tail_evidence(source)
-    second = source.index("tail")
-    assert evidence[second] == (Category.VERBATIM if "$" in source else Category.STRING)
-    opening = source.index("%{", second)
-    assert evidence[opening] == Category.INTERPOLATION
-    assert any(reason == "native-multiline-recovery-tail" for reason in case.allowed.values())
-    following = source.index("let after")
-    assert not set(range(following, len(source))) & evidence.keys()
-    assert case.actual[following:] == case.expected[following:]
+    ]:
+        for newline in [
+            "\n",
+            "\r\n",
+            "\r",
+        ]:
+            source = source.replace("\n", newline)
+            case = _comparison("successive-native-recovery", source)
+            _assert_conformance(case)
+            evidence = _native_tail_evidence(source)
+            second = source.index("tail")
+            assert evidence[second] == (Category.VERBATIM if "$" in source else Category.STRING), (
+                source
+            )
+            opening = source.index("%{", second)
+            assert evidence[opening] == Category.INTERPOLATION, source
+            assert any(
+                reason == "native-multiline-recovery-tail" for reason in case.allowed.values()
+            ), source
+            following = source.index("let after")
+            assert not set(range(following, len(source))) & evidence.keys(), source
+            assert case.actual[following:] == case.expected[following:], source
 
 
 @pytest.mark.parametrize(
@@ -1372,16 +1413,13 @@ def test_successive_native_recoveries_keep_live_owner_evidence(source: str, newl
 def test_successive_native_recovery_rejects_each_core_category_mutation(source: str) -> None:
     case = _comparison("successive-native-mutations", source)
     # Mutations must fail even when the unmutated comparison is not consulted.
-    for index in range(source.index("x"), len(source)):
-        for replacement in (
-            set(Category) - _CONTEXT_ROLES - {case.actual[index], case.expected[index]}
-        ):
-            mutated = case.actual.copy()
-            mutated[index] = replacement
-            assert index not in _allowed_differences(source, mutated, case.expected), (
-                index,
-                replacement,
-            )
+    for replacement in set(Category) - _CONTEXT_ROLES:
+        mutated = {
+            index
+            for index in range(source.index("x"), len(source))
+            if replacement not in {case.actual[index], case.expected[index]}
+        }
+        _assert_mutations_are_rejected(case, mutated, replacement)
     _assert_conformance(case)
 
 
@@ -1389,12 +1427,12 @@ def test_every_divergence_has_a_handwritten_witness() -> None:
     assert {name for name, _ in DIVERGENCE_WITNESSES} == DIVERGENCES.keys()
 
 
-@pytest.mark.parametrize("divergence, source", DIVERGENCE_WITNESSES)
-def test_divergence_list_is_reasoned_and_not_stale(divergence: str, source: str) -> None:
-    assert DIVERGENCES[divergence]
-    case = _comparison(divergence, source)
-    _assert_conformance(case)
-    assert any(
-        reason == divergence and case.actual[index] != case.expected[index]
-        for index, reason in case.allowed.items()
-    ), divergence
+def test_divergence_list_is_reasoned_and_not_stale() -> None:
+    for divergence, source in DIVERGENCE_WITNESSES:
+        assert DIVERGENCES[divergence], source
+        case = _comparison(divergence, source)
+        _assert_conformance(case)
+        assert any(
+            reason == divergence and case.actual[index] != case.expected[index]
+            for index, reason in case.allowed.items()
+        ), divergence

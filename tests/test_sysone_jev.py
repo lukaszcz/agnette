@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import textwrap
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
 from decimal import Decimal
 from pathlib import Path
 from types import ModuleType
@@ -25,15 +26,21 @@ from agnette.agm.cli_support.program_options import (
     ProgramCommand,
     build_program_command,
 )
-from tests._agl_helpers import NONE_FIELD, prepare_inline_code, run_inline_code, some_field
+from tests._agl_helpers import (
+    NONE_FIELD,
+    preflight_arguments,
+    prepare_inline_code,
+    run_inline_code,
+    run_preflighted,
+    some_field,
+)
 from tests._jev_helpers import (
-    JEV_MODULE,
     SYSONE_ROOT,
     TEST_API_KEY,
     JevMount,
     JevTransport,
-    install_jev_transport,
     jev_roots,
+    load_jev_companion,
     mount_jev,
 )
 from tests._package_helpers import package_info
@@ -126,126 +133,31 @@ def probe(state: json) -> unit =
     assert result.ok, result.diagnostics
 
 
-def test_scripted_transport_answers_through_the_swapped_client_seam(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    client, transport = _scripted_client(monkeypatch, [_NOUL_EXCHANGE])
-
-    response = _ask_billing(client)
-
-    assert response.nouls["billing"].noul == 0.9
-    assert response.raw_http_response.headers["x-typesafe-request-id"] == "req-1"
-    assert transport.requests[0].headers["authorization"] == f"Bearer {TEST_API_KEY}"
-    transport.assert_complete()
-
-
-def test_scripted_transport_reports_unsent_outcomes(monkeypatch: pytest.MonkeyPatch) -> None:
-    mount = mount_jev(monkeypatch, [_NOUL_EXCHANGE])
-
-    with pytest.raises(AssertionError):
-        mount.transport.assert_complete()
-
-
-def _scripted_client(
-    monkeypatch: pytest.MonkeyPatch, outcomes: list[dict[str, object]]
-) -> tuple[typesafe_sdk.TypeSafeClient, JevTransport]:
-    _, transport, companion = mount_jev(monkeypatch, outcomes)
-    settings = companion.Settings(api_key=None, base_url=None, max_retries=0)
-    return companion.open_client(settings), transport
-
-
-def _ask_billing(
-    client: typesafe_sdk.TypeSafeClient, timeout: float | None = None
-) -> typesafe_sdk.SystemOneResponse:
-    return client.system_one(
-        state="I was charged twice.",
-        questions={"billing": typesafe_sdk.Noul(instructions="Is this about billing?")},
-        timeout=timeout,
-    )
-
-
-def test_scripted_expectation_checks_url_headers_and_timeout(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    exchange = {
-        **_NOUL_EXCHANGE,
-        "expect": {
-            "body": _NOUL_BODY,
-            "url": "https://api.typesafe.ai/v1/systemone",
-            "headers": {"Authorization": f"Bearer {TEST_API_KEY}", "x-absent": None},
-            "timeout": 5.0,
-        },
-    }
-    client, transport = _scripted_client(monkeypatch, [exchange])
-
-    _ask_billing(client, timeout=5.0)
-
-    transport.assert_complete()
-
-
-@pytest.mark.parametrize(
-    "expect",
-    (
-        {"body": {**_NOUL_BODY, "model": "other"}},
-        {"url": "https://elsewhere.invalid/v1/systemone"},
-        {"headers": {"authorization": "Bearer other"}},
-        {"timeout": 1.0},
-    ),
-)
-def test_scripted_expectation_mismatch_fails_the_test(
-    monkeypatch: pytest.MonkeyPatch, expect: dict[str, object]
-) -> None:
-    client, _ = _scripted_client(monkeypatch, [{**_NOUL_EXCHANGE, "expect": expect}])
-
-    with pytest.raises(pytest.fail.Exception):
-        _ask_billing(client, timeout=5.0)
-
-
-def test_unscripted_request_fails_the_test(monkeypatch: pytest.MonkeyPatch) -> None:
-    client, _ = _scripted_client(monkeypatch, [])
-
-    with pytest.raises(pytest.fail.Exception):
-        _ask_billing(client)
-
-
-@pytest.mark.parametrize(
-    ("failure", "error"),
-    (
-        ("connection", typesafe_sdk.TypeSafeAPIConnectionError),
-        ("timeout", typesafe_sdk.TypeSafeAPITimeoutError),
-    ),
-)
-def test_scripted_transport_failure_reaches_the_sdk(
-    monkeypatch: pytest.MonkeyPatch, failure: str, error: type[Exception]
-) -> None:
-    client, transport = _scripted_client(monkeypatch, [{"fail": failure}])
-
-    with pytest.raises(error):
-        _ask_billing(client)
-    transport.assert_complete()
-
-
-def test_scripted_timeout_reports_the_request_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
-    client, _ = _scripted_client(monkeypatch, [{"fail": "timeout"}])
-
-    with pytest.raises(typesafe_sdk.TypeSafeAPITimeoutError) as raised:
-        _ask_billing(client, timeout=7.0)
-    assert raised.value.timeout == 7.0
-
-
-def test_transport_installs_into_a_callers_registry(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_scripted_transport_fails_a_test_sending_other_requests() -> None:
     registry = ExternRegistry()
     driver = PipelineDriver(
         resolve_agent_spec=None, extern_registry=registry, get_sandbox_context=None
     )
+    companion = load_jev_companion(driver, registry)
+    settings = companion.Settings(api_key=TEST_API_KEY, base_url=None, max_retries=0)
+    expectations = (
+        {"body": {**_NOUL_BODY, "model": "other"}},
+        {"url": "https://elsewhere.invalid/v1/systemone"},
+        {"headers": {"authorization": "Bearer other"}},
+        {"timeout": 1.0},
+    )
+    for outcomes in ([], *([{**_NOUL_EXCHANGE, "expect": expect}] for expect in expectations)):
+        transport = JevTransport(outcomes)
+        client = companion.open_client(settings, transport=transport)
+        with pytest.raises(pytest.fail.Exception):
+            client.system_one(
+                state="I was charged twice.",
+                questions={"billing": typesafe_sdk.Noul(instructions="Is this about billing?")},
+                timeout=5.0,
+            )
 
-    transport = install_jev_transport(monkeypatch, driver, registry, [_NOUL_EXCHANGE])
-    companion = registry.loaded_companion(JEV_MODULE)
-    assert companion is not None
-    client = companion.open_client(companion.Settings(api_key=None, base_url=None, max_retries=0))
-
-    assert _ask_billing(client).nouls["billing"].noul == 0.9
-    transport.assert_complete()
+    with pytest.raises(AssertionError):
+        JevTransport([_NOUL_EXCHANGE]).assert_complete()
 
 
 # ---------------------------------------------------------------------------
@@ -333,6 +245,25 @@ def _run_jev(
         **run_kwargs,
     )
     return result, mount
+
+
+def _run_each(
+    monkeypatch: pytest.MonkeyPatch,
+    outcomes: Sequence[Mapping[str, object]],
+    body: str,
+    *,
+    declarations: str = "",
+) -> list[RunResult]:
+    """Run one program, compiled as by :func:`_run_jev`, once per scripted outcome."""
+    mount = mount_jev(monkeypatch, outcomes)
+    source = _program("jev::max-retries := 0\n" + body, declarations)
+    prepared = prepare_inline_code(source, roots=jev_roots())
+    entry = mount.driver.compile_entry(prepared)
+    [program] = [program for program in entry.programs if program.module.is_entry]
+    preflight = preflight_arguments(mount.driver, prepared, program, entry=entry)
+    results = [run_preflighted(mount.driver, program, preflight) for _ in outcomes]
+    mount.transport.assert_complete()
+    return results
 
 
 def _printed(capsys: pytest.CaptureFixture[str]) -> list[str]:
@@ -676,23 +607,32 @@ def test_the_api_key_option_falls_back_to_its_environment_variable(
     mount.transport.assert_complete()
 
 
-@pytest.mark.parametrize(
-    "body",
-    (
-        _BILLING_CALL + "let _ = jev::system-one(null, billing, timeout = Some(0.0))\n",
-        'jev::timeout := Some(-600)\nlet _ = jev::ask-noul("Billing?", null)\n',
-        'let _ = jev::try-ask-noul("Billing?", null, timeout = Some(-1))\n',
-        'let _ = jev::try-ask-noul("Billing?", null, timeout = Some(0))\n',
-        'let _ = jev::ask-noul("Billing?", null, timeout = Some(99999999999999999999))\n',
-    ),
-)
 def test_a_timeout_that_is_not_a_positive_duration_raises_type_error_before_any_request(
-    monkeypatch: pytest.MonkeyPatch, body: str
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    calls = (
+        "jev::system-one(null, billing, timeout = Some(0.0))",
+        'jev::try-ask-noul("Billing?", null, timeout = Some(-1))',
+        'jev::try-ask-noul("Billing?", null, timeout = Some(0))',
+        'jev::ask-noul("Billing?", null, timeout = Some(99999999999999999999))',
+        # After the setting made below.
+        'jev::ask-noul("Billing?", null)',
+    )
+    guarded = [
+        f"""\
+try
+  let _ = {call}
+  print("answered")
+catch TypeError as e => print("TypeError")
+"""
+        for call in calls
+    ]
+    guarded.insert(-1, "jev::timeout := Some(-600)\n")
+    body = _BILLING_CALL + "".join(guarded)
     result, mount = _run_jev(monkeypatch, [], body)
 
-    assert result.error is not None
-    assert result.error.type_name == "TypeError"
+    assert result.ok, result.error
+    assert dict(zip(calls, _printed(capsys), strict=True)) == dict.fromkeys(calls, "TypeError")
     assert mount.transport.requests == []
 
 
@@ -821,52 +761,64 @@ def test_pooled_clients_close_when_the_run_fails_and_each_run_opens_its_own(
 _ERROR_BODY = {"error": "scripted failure detail"}
 
 
-@pytest.mark.parametrize(
-    ("status", "headers", "type_name", "fields"),
-    (
-        (401, {}, "JevAuthError", {}),
-        (403, {}, "JevAuthError", {}),
-        (400, {}, "JevRequestError", {}),
-        (404, {}, "JevRequestError", {}),
-        (422, {}, "JevRequestError", {}),
-        (
-            429,
-            {"retry-after-ms": "1500"},
-            "JevRateLimitError",
-            {"retry-after-ms": some_field(1500)},
-        ),
-        # The SDK makes 1000.9999999999999 of it.
-        (429, {"retry-after": "1.001"}, "JevRateLimitError", {"retry-after-ms": some_field(1001)}),
-        (429, {}, "JevRateLimitError", {"retry-after-ms": NONE_FIELD}),
-        (500, {}, "JevServerError", {}),
-        (529, {}, "JevServerError", {}),
-        (409, {}, "JevApiError", {}),
-    ),
-)
-def test_an_unsuccessful_response_raises_its_jev_api_error(
-    monkeypatch: pytest.MonkeyPatch,
-    status: int,
-    headers: dict[str, str],
-    type_name: str,
-    fields: dict[str, object],
-) -> None:
-    scripted = {
-        "status": status,
-        "json": _ERROR_BODY,
-        "headers": {"x-typesafe-request-id": "req-9", **headers},
-    }
-    body = _BILLING_CALL + 'let _ = jev::system-one("I was charged twice." as json, billing)\n'
-    result, mount = _run_jev(monkeypatch, [scripted], body)
+@dataclass(frozen=True)
+class _Unsuccessful:
+    """A response of *status* with *headers*, and the exception and *fields* it raises."""
 
-    assert result.error is not None
-    assert result.error.type_name == type_name
-    assert result.error.fields["status"] == status
-    assert result.error.fields["request-id"] == some_field("req-9")
-    assert result.error.fields["body"] == _ERROR_BODY
-    assert "scripted failure detail" in str(result.error.fields["message"])
-    for name, value in fields.items():
-        assert result.error.fields[name] == value
-    mount.transport.assert_complete()
+    status: int
+    type_name: str
+    headers: Mapping[str, str] = field(default_factory=dict)
+    fields: Mapping[str, object] = field(default_factory=dict)
+
+
+_UNSUCCESSFUL = (
+    _Unsuccessful(401, "JevAuthError"),
+    _Unsuccessful(403, "JevAuthError"),
+    _Unsuccessful(400, "JevRequestError"),
+    _Unsuccessful(404, "JevRequestError"),
+    _Unsuccessful(422, "JevRequestError"),
+    _Unsuccessful(
+        429,
+        "JevRateLimitError",
+        {"retry-after-ms": "1500"},
+        {"retry-after-ms": some_field(1500)},
+    ),
+    # The SDK makes 1000.9999999999999 of it.
+    _Unsuccessful(
+        429,
+        "JevRateLimitError",
+        {"retry-after": "1.001"},
+        {"retry-after-ms": some_field(1001)},
+    ),
+    _Unsuccessful(429, "JevRateLimitError", fields={"retry-after-ms": NONE_FIELD}),
+    _Unsuccessful(500, "JevServerError"),
+    _Unsuccessful(529, "JevServerError"),
+    _Unsuccessful(409, "JevApiError"),
+)
+
+
+def test_an_unsuccessful_response_raises_its_jev_api_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    outcomes = [
+        {
+            "status": case.status,
+            "json": _ERROR_BODY,
+            "headers": {"x-typesafe-request-id": "req-9", **case.headers},
+        }
+        for case in _UNSUCCESSFUL
+    ]
+    body = _BILLING_CALL + 'let _ = jev::system-one("I was charged twice." as json, billing)\n'
+
+    for case, result in zip(_UNSUCCESSFUL, _run_each(monkeypatch, outcomes, body), strict=True):
+        assert result.error is not None, case
+        assert result.error.type_name == case.type_name
+        expected = {
+            "status": case.status,
+            "request-id": some_field("req-9"),
+            "body": _ERROR_BODY,
+            **case.fields,
+        }
+        assert {name: result.error.fields[name] for name in expected} == expected
+        assert "scripted failure detail" in str(result.error.fields["message"])
 
 
 def test_an_error_body_json_cannot_hold_is_null(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -880,74 +832,68 @@ def test_an_error_body_json_cannot_hold_is_null(monkeypatch: pytest.MonkeyPatch)
     mount.transport.assert_complete()
 
 
-@pytest.mark.parametrize(
-    ("outcome", "type_name", "field", "value"),
-    (
-        (
-            {"fail": "connection"},
-            "JevConnectionError",
-            "cause",
-            "scripted connection failure",
-        ),
-        ({"fail": "timeout"}, "JevTimeoutError", "timeout", Decimal(7)),
-    ),
-)
-def test_a_request_without_a_response_raises_its_jev_error(
-    monkeypatch: pytest.MonkeyPatch,
-    outcome: dict[str, object],
-    type_name: str,
-    field: str,
-    value: object,
-) -> None:
+def test_a_request_without_a_response_raises_its_jev_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    outcomes = [{"fail": "connection"}, {"fail": "timeout"}]
     body = _BILLING_CALL + "let _ = jev::system-one(null, billing, timeout = Some(7))\n"
-    result, mount = _run_jev(monkeypatch, [outcome], body)
 
-    assert result.error is not None
-    assert result.error.type_name == type_name
-    assert result.error.fields["request-id"] == NONE_FIELD
-    assert result.error.fields[field] == value
-    mount.transport.assert_complete()
+    found = []
+    for result in _run_each(monkeypatch, outcomes, body):
+        assert result.error is not None
+        assert result.error.fields["request-id"] == NONE_FIELD
+        found.append((result.error.type_name, result.error.fields))
+
+    [(connection, connection_fields), (timeout, timeout_fields)] = found
+    assert (connection, connection_fields["cause"]) == (
+        "JevConnectionError",
+        "scripted connection failure",
+    )
+    assert (timeout, timeout_fields["timeout"]) == ("JevTimeoutError", Decimal(7))
 
 
-@pytest.mark.parametrize(
-    ("argument", "seconds"),
-    (
-        (", timeout = Some(120.12345678901234567890123)", "120.12345678901234567890123"),
-        ("", "10.0"),
-    ),
-)
 def test_a_timeout_error_reports_the_request_timeout(
-    monkeypatch: pytest.MonkeyPatch, argument: str, seconds: str
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    body = _BILLING_CALL + f"let _ = jev::system-one(null, billing{argument})\n"
-    result, _ = _run_jev(monkeypatch, [{"fail": "timeout"}], body)
+    arguments = {
+        ", timeout = Some(120.12345678901234567890123)": "120.12345678901234567890123",
+        "": "10",
+    }
+    body = _BILLING_CALL + "".join(
+        f"""\
+try
+  let _ = jev::system-one(null, billing{argument})
+  print("answered")
+catch JevTimeoutError as e => print(e.timeout)
+"""
+        for argument in arguments
+    )
+    result, _ = _run_jev(monkeypatch, [{"fail": "timeout"}] * len(arguments), body)
 
-    assert result.error is not None
-    assert str(result.error.fields["timeout"]) == seconds
+    assert result.ok, result.error
+    assert dict(zip(arguments, _printed(capsys), strict=True)) == arguments
 
 
-@pytest.mark.parametrize(
-    ("response", "field_path"),
-    (
-        ({"model": "jev-1", "answers": {}}, "usage"),
-        (
-            {"model": "jev-1", "answers": {"billing": {"type": "noul"}}, "usage": {}},
-            "answers.billing.noul",
-        ),
-    ),
-)
 def test_a_structurally_invalid_success_body_raises_jev_response_error(
-    monkeypatch: pytest.MonkeyPatch, response: dict[str, object], field_path: str
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    outcome = {"json": response, "headers": {"x-typesafe-request-id": "req-4"}}
+    responses = {
+        "usage": {"model": "jev-1", "answers": {}},
+        "answers.billing.noul": {
+            "model": "jev-1",
+            "answers": {"billing": {"type": "noul"}},
+            "usage": {},
+        },
+    }
+    outcomes = [
+        {"json": response, "headers": {"x-typesafe-request-id": "req-4"}}
+        for response in responses.values()
+    ]
     body = _BILLING_CALL + "let _ = jev::system-one(null, billing)\n"
-    result, mount = _run_jev(monkeypatch, [outcome], body)
 
-    assert result.error is not None
-    assert result.error.type_name == "JevResponseError"
-    assert result.error.fields["field-path"] == field_path
-    assert result.error.fields["request-id"] == some_field("req-4")
-    mount.transport.assert_complete()
+    for field_path, result in zip(responses, _run_each(monkeypatch, outcomes, body), strict=True):
+        assert result.error is not None, field_path
+        assert result.error.type_name == "JevResponseError"
+        assert result.error.fields["field-path"] == field_path
+        assert result.error.fields["request-id"] == some_field("req-4")
 
 
 @pytest.mark.parametrize(
@@ -976,68 +922,58 @@ def test_an_sdk_error_of_no_specific_class_raises_plain_jev_error(
     assert mount.transport.requests == []
 
 
-_CATCHES = (
-    ({"status": 401}, "JevAuthError"),
-    ({"status": 422}, "JevRequestError"),
-    ({"status": 429}, "JevRateLimitError"),
-    ({"status": 503}, "JevServerError"),
-    ({"status": 418}, "JevApiError"),
-    ({"fail": "connection"}, "JevConnectionError"),
-    ({"fail": "timeout"}, "JevTimeoutError"),
-    ({"json": {"model": "jev-1"}}, "JevResponseError"),
-)
+_CATCHES: dict[str, dict[str, object]] = {
+    "JevAuthError": {"status": 401},
+    "JevRequestError": {"status": 422},
+    "JevRateLimitError": {"status": 429},
+    "JevServerError": {"status": 503},
+    "JevApiError": {"status": 418},
+    "JevConnectionError": {"fail": "connection"},
+    "JevTimeoutError": {"fail": "timeout"},
+    "JevResponseError": {"json": {"model": "jev-1"}},
+}
 
 
-@pytest.mark.parametrize(("outcome", "type_name"), _CATCHES)
 def test_each_jev_error_is_caught_by_its_type_and_by_jev_error(
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-    outcome: dict[str, object],
-    type_name: str,
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    body = (
-        _BILLING_CALL
-        + f"""\
-let exact = try
+    body = _BILLING_CALL + "".join(
+        f"""\
+try
   let _ = jev::system-one(null, billing)
-  "none"
-catch {type_name} as e => "exact"
-print(exact)
-let root = try
+  print("answered")
+catch {type_name} as e => print("exact")
+try
   let _ = jev::ask-noul("Billing?", null)
-  "none"
-catch JevError as e => "root"
-print(root)
+  print("answered")
+catch JevError as e => print("root")
 """
+        for type_name in _CATCHES
     )
-    result, mount = _run_jev(monkeypatch, [outcome, outcome], body)
+    outcomes = [outcome for outcome in _CATCHES.values() for _ in range(2)]
+    result, mount = _run_jev(monkeypatch, outcomes, body)
 
     assert result.ok, result.error
     mount.transport.assert_complete()
-    assert _printed(capsys) == ["exact", "root"]
+    assert _printed(capsys) == ["exact", "root"] * len(_CATCHES)
 
 
-@pytest.mark.parametrize(("outcome", "type_name"), _CATCHES)
 def test_the_try_twins_return_err_with_the_jev_error(
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-    outcome: dict[str, object],
-    type_name: str,
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    body = (
-        _BILLING_CALL
-        + f"""\
-let raw = jev::try-system-one(null, billing)
-print(raw.err().unwrap() is {type_name})
-let noul = jev::try-ask-noul("Billing?", null)
-print(noul.err().unwrap() is {type_name})
+    body = _BILLING_CALL + "".join(
+        f"""\
+print(jev::try-system-one(null, billing).err().unwrap() is {type_name})
+print(jev::try-ask-noul("Billing?", null).err().unwrap() is {type_name})
 """
+        for type_name in _CATCHES
     )
-    result, mount = _run_jev(monkeypatch, [outcome, outcome], body)
+    outcomes = [outcome for outcome in _CATCHES.values() for _ in range(2)]
+    result, mount = _run_jev(monkeypatch, outcomes, body)
 
     assert result.ok, result.error
     mount.transport.assert_complete()
-    assert _printed(capsys) == ["true", "true"]
+    assert _printed(capsys) == ["true", "true"] * len(_CATCHES)
 
 
 def test_the_try_twins_return_ok_with_the_answer(
@@ -1240,114 +1176,94 @@ _BILLING_ODDS = {"Billing": 0.7, "Technical": 0.2, "acct": 0.1}
 _TECHNICAL_ODDS = {"Billing": 0.2, "Technical": 0.7, "acct": 0.1}
 
 
-@pytest.mark.parametrize("generic", (False, True))
-@pytest.mark.parametrize(
-    ("kind", "enum", "members", "question", "answer", "expected"),
-    (
-        (
-            "choice",
-            "Team",
-            "Billing, Technical, Account",
-            _CHOICE_Q,
-            _choice("acct", {"acct": 0.7, "Technical": 0.2, "Billing": 0.1}),
-            ["0.1", "0.2", "0.7", "0.7"],
-        ),
-        (
-            "score",
-            "Level",
-            "Low, Medium, High",
-            _SCORE_Q,
-            _score(1.4, {"2": 0.4, "0": 0.0, "1": 0.6}),
-            ["0", "0.6", "0.4", "0.6"],
-        ),
-    ),
-)
 def test_probabilities_are_keyed_by_enum_members(
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-    generic: bool,
-    kind: str,
-    enum: str,
-    members: str,
-    question: dict[str, object],
-    answer: dict[str, object],
-    expected: list[str],
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    call = "ask" if generic else f"ask-{kind}"
-    target = f"jev::{kind.capitalize()}[{enum}]" if generic else enum
-    selected = "choice" if kind == "choice" else "level"
-    body = f"""\
-let answer = jev::{call}::[{target}]("Which?", "{_STATE}" as json)
-let probabilities: dict[{enum}, decimal] = answer.probabilities
-let members: array[{enum}] = [{members}]
-for member in members do
-  print(probabilities[member])
+    choice = _single(_CHOICE_Q, _choice("acct", {"acct": 0.7, "Technical": 0.2, "Billing": 0.1}))
+    score = _single(_SCORE_Q, _score(1.4, {"2": 0.4, "0": 0.0, "1": 0.6}))
+    team, level = "Billing, Technical, Account", "Low, Medium, High"
+    of_choice, of_score = ["0.1", "0.2", "0.7", "0.7"], ["0", "0.6", "0.4", "0.6"]
+    # The call, the enum and its members, the field selecting one, the exchange, and the output.
+    cases = (
+        ("ask::[jev::Choice[Team]]", "Team", team, "choice", choice, of_choice),
+        ("ask-choice::[Team]", "Team", team, "choice", choice, of_choice),
+        ("ask::[jev::Score[Level]]", "Level", level, "level", score, of_score),
+        ("ask-score::[Level]", "Level", level, "level", score, of_score),
+    )
+    body = "".join(
+        f"""\
+let answer-{n} = jev::{call}("Which?", "{_STATE}" as json)
+let probabilities-{n}: dict[{enum}, decimal] = answer-{n}.probabilities
+let members-{n}: array[{enum}] = [{members}]
+for member in members-{n} do
+  print(probabilities-{n}[member])
 done
-print(probabilities[answer.{selected}])
+print(probabilities-{n}[answer-{n}.{selected}])
 """
-    result, mount = _run_jev(monkeypatch, [_single(question, answer)], body, declarations=_TARGETS)
-
-    assert result.ok, result.error
-    mount.transport.assert_complete()
-    assert _printed(capsys) == expected
-
-
-@pytest.mark.parametrize(
-    ("target", "question", "answer", "expected"),
-    (
-        ("bool", _NOUL_Q, _noul(0.5), "true"),
-        ("bool", _NOUL_Q, _noul(0.49), "false"),
-        ("jev::Noul", _NOUL_Q, _noul(0.3), "jev::Noul(0.3)"),
-        ("Team", _CHOICE_Q, _choice("acct", _ACCOUNT_ODDS), "Team::Account"),
-        ("Team", _CHOICE_Q, _choice("Billing", _BILLING_ODDS), "Team::Billing"),
-        (
-            "jev::Choice[Team]",
-            _CHOICE_Q,
-            _choice("Technical", {"Billing": 0.1, "Technical": 0.7, "acct": 0.2}),
-            "jev::Choice(Team::Technical as Team, 0.7,"
-            " {Team::Billing as Team: 0.1, Team::Technical as Team: 0.7,"
-            " Team::Account as Team: 0.2})",
-        ),
-        # A tie between the two most probable levels selects the lower one.
-        (
-            "jev::Score[Level]",
-            _SCORE_Q,
-            _score(1.2, _EVEN_TIE),
-            "jev::Score(Level::Medium as Level, 1.2, 0.4,"
-            " {Level::Low as Level: 0.2, Level::Medium as Level: 0.4, Level::High as Level: 0.4})",
-        ),
-        (
-            "jev::Score[Level]",
-            _SCORE_Q,
-            _score(1.9, {"2": 0.9, "0": 0.05, "1": 0.05}),
-            "jev::Score(Level::High as Level, 1.9, 0.4,"
-            " {Level::Low as Level: 0.05, Level::Medium as Level: 0.05,"
-            " Level::High as Level: 0.9})",
-        ),
-    ),
-)
-def test_ask_asks_the_question_its_target_selects_and_builds_the_target(
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-    target: str,
-    question: dict[str, object],
-    answer: dict[str, object],
-    expected: str,
-) -> None:
-    body = f"""\
-let state = "{_STATE}" as json
-let explicit = jev::ask::[{target}]("Which?", state)
-let contextual: {target} = jev::ask("Which?", state)
-let expected: {target} = {expected}
-print(explicit == expected)
-print(contextual == expected)
-"""
-    outcomes = [_single(question, answer)] * 2
+        for n, (call, enum, members, selected, _, _) in enumerate(cases)
+    )
+    outcomes = [exchange for *_, exchange, _ in cases]
     result, mount = _run_jev(monkeypatch, outcomes, body, declarations=_TARGETS)
 
     assert result.ok, result.error
     mount.transport.assert_complete()
-    assert _printed(capsys) == ["true", "true"]
+    lines = _printed(capsys)
+    found = {call: lines[4 * n : 4 * n + 4] for n, (call, *_) in enumerate(cases)}
+    assert found == {call: expected for call, *_, expected in cases}
+
+
+# Target, the question it selects, its answer, and the target built from it.
+_ASKED = (
+    ("bool", _NOUL_Q, _noul(0.5), "true"),
+    ("bool", _NOUL_Q, _noul(0.49), "false"),
+    ("jev::Noul", _NOUL_Q, _noul(0.3), "jev::Noul(0.3)"),
+    ("Team", _CHOICE_Q, _choice("acct", _ACCOUNT_ODDS), "Team::Account"),
+    ("Team", _CHOICE_Q, _choice("Billing", _BILLING_ODDS), "Team::Billing"),
+    (
+        "jev::Choice[Team]",
+        _CHOICE_Q,
+        _choice("Technical", {"Billing": 0.1, "Technical": 0.7, "acct": 0.2}),
+        "jev::Choice(Team::Technical as Team, 0.7,"
+        " {Team::Billing as Team: 0.1, Team::Technical as Team: 0.7,"
+        " Team::Account as Team: 0.2})",
+    ),
+    # A tie between the two most probable levels selects the lower one.
+    (
+        "jev::Score[Level]",
+        _SCORE_Q,
+        _score(1.2, _EVEN_TIE),
+        "jev::Score(Level::Medium as Level, 1.2, 0.4,"
+        " {Level::Low as Level: 0.2, Level::Medium as Level: 0.4, Level::High as Level: 0.4})",
+    ),
+    (
+        "jev::Score[Level]",
+        _SCORE_Q,
+        _score(1.9, {"2": 0.9, "0": 0.05, "1": 0.05}),
+        "jev::Score(Level::High as Level, 1.9, 0.4,"
+        " {Level::Low as Level: 0.05, Level::Medium as Level: 0.05,"
+        " Level::High as Level: 0.9})",
+    ),
+)
+
+
+def test_ask_asks_the_question_its_target_selects_and_builds_the_target(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    body = f'let state = "{_STATE}" as json\n' + "".join(
+        f"""\
+let explicit-{n} = jev::ask::[{target}]("Which?", state)
+let contextual-{n}: {target} = jev::ask("Which?", state)
+let expected-{n}: {target} = {expected}
+print([explicit-{n} == expected-{n}, contextual-{n} == expected-{n}])
+"""
+        for n, (target, _, _, expected) in enumerate(_ASKED)
+    )
+    outcomes = [_single(question, answer) for _, question, answer, _ in _ASKED for _ in range(2)]
+    result, mount = _run_jev(monkeypatch, outcomes, body, declarations=_TARGETS)
+
+    assert result.ok, result.error
+    mount.transport.assert_complete()
+    assert _printed(capsys) == ["[true, true]"] * len(_ASKED)
 
 
 def test_ask_choice_and_ask_score_wrap_their_member_type(
@@ -1390,57 +1306,59 @@ _TRIAGE_QUESTIONS = {
 }
 
 
-@pytest.mark.parametrize(
-    ("answers", "expected"),
+_TRIAGES = (
     (
-        (
-            {
-                "urgent": _noul(0.8),
-                "spam": _noul(0.1),
-                "owner": _choice("Billing", _BILLING_ODDS),
-                "routed": _choice("acct", _ACCOUNT_ODDS),
-                "sev": _score(1.2, _EVEN_TIE),
-            },
-            "Triage(true, jev::Noul(0.1), Team::Billing,"
-            " jev::Choice(Team::Account as Team, 0.7, {Team::Billing as Team: 0.1,"
-            " Team::Technical as Team: 0.2, Team::Account as Team: 0.7}),"
-            " jev::Score(Level::Medium as Level, 1.2, 0.4,"
-            " {Level::Low as Level: 0.2, Level::Medium as Level: 0.4, Level::High as Level: 0.4}))",
-        ),
-        (
-            {
-                "sev": _score(0.0, {"0": 1.0, "1": 0.0, "2": 0.0}),
-                "routed": _choice("Technical", _TECHNICAL_ODDS),
-                "owner": _choice("acct", _ACCOUNT_ODDS),
-                "spam": _noul(0.9),
-                "urgent": _noul(0.2),
-            },
-            "Triage(false, jev::Noul(0.9), Team::Account,"
-            " jev::Choice(Team::Technical as Team, 0.7, {Team::Billing as Team: 0.2,"
-            " Team::Technical as Team: 0.7, Team::Account as Team: 0.1}),"
-            " jev::Score(Level::Low as Level, 0.0, 0.4,"
-            " {Level::Low as Level: 1.0, Level::Medium as Level: 0.0, Level::High as Level: 0.0}))",
-        ),
+        {
+            "urgent": _noul(0.8),
+            "spam": _noul(0.1),
+            "owner": _choice("Billing", _BILLING_ODDS),
+            "routed": _choice("acct", _ACCOUNT_ODDS),
+            "sev": _score(1.2, _EVEN_TIE),
+        },
+        "Triage(true, jev::Noul(0.1), Team::Billing,"
+        " jev::Choice(Team::Account as Team, 0.7, {Team::Billing as Team: 0.1,"
+        " Team::Technical as Team: 0.2, Team::Account as Team: 0.7}),"
+        " jev::Score(Level::Medium as Level, 1.2, 0.4,"
+        " {Level::Low as Level: 0.2, Level::Medium as Level: 0.4, Level::High as Level: 0.4}))",
+    ),
+    (
+        {
+            "sev": _score(0.0, {"0": 1.0, "1": 0.0, "2": 0.0}),
+            "routed": _choice("Technical", _TECHNICAL_ODDS),
+            "owner": _choice("acct", _ACCOUNT_ODDS),
+            "spam": _noul(0.9),
+            "urgent": _noul(0.2),
+        },
+        "Triage(false, jev::Noul(0.9), Team::Account,"
+        " jev::Choice(Team::Technical as Team, 0.7, {Team::Billing as Team: 0.2,"
+        " Team::Technical as Team: 0.7, Team::Account as Team: 0.1}),"
+        " jev::Score(Level::Low as Level, 0.0, 0.4,"
+        " {Level::Low as Level: 1.0, Level::Medium as Level: 0.0, Level::High as Level: 0.0}))",
     ),
 )
+
+
 def test_ask_many_asks_one_question_per_field_in_one_request(
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-    answers: dict[str, object],
-    expected: str,
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    body = f"""\
-let state = {{"ticket": "{_STATE}" as json}} as json
+    body = f'let state = {{"ticket": "{_STATE}" as json}} as json\n' + "".join(
+        f"""\
 print(jev::ask-many::[Triage](state) == {expected})
-let contextual: Triage = jev::ask-many(state)
-print(contextual == {expected})
+let contextual-{n}: Triage = jev::ask-many(state)
+print(contextual-{n} == {expected})
 """
-    outcomes = [_answered(answers, _TRIAGE_QUESTIONS, state={"ticket": _STATE})] * 2
+        for n, (_, expected) in enumerate(_TRIAGES)
+    )
+    outcomes = [
+        _answered(answers, _TRIAGE_QUESTIONS, state={"ticket": _STATE})
+        for answers, _ in _TRIAGES
+        for _ in range(2)
+    ]
     result, mount = _run_jev(monkeypatch, outcomes, body, declarations=_TARGETS)
 
     assert result.ok, result.error
     mount.transport.assert_complete()
-    assert _printed(capsys) == ["true", "true"]
+    assert _printed(capsys) == ["true", "true"] * len(_TRIAGES)
 
 
 def test_the_noul_threshold_setting_decides_bool_targets(
@@ -1468,64 +1386,49 @@ print([many.urgent, many-per-call.urgent])
     assert _printed(capsys) == ["[true, false, true]", "[false, true]"]
 
 
-@pytest.mark.parametrize(
-    ("call", "target"),
-    (
-        ('jev::ask::[text]("Which?", null)', "text"),
-        ('jev::ask::[decimal]("Which?", null)', "decimal"),
-        ('jev::ask::[array[bool]]("Which?", null)', "array[bool]"),
-        ('jev::ask::[Ticket]("Which?", null)', "Ticket"),
-        ('jev::ask::[Option[Team]]("Which?", null)', "std/option::Option[Team]"),
-        ('jev::ask::[Shape]("Which?", null)', "Shape"),
-        ('jev::ask::[Solo]("Which?", null)', "Solo"),
-        ('jev::ask::[Tree]("Which?", null)', "Tree"),
-        ('jev::ask::[Chain]("Which?", null)', "Chain"),
-        ('jev::ask::[jev::Choice[Shape]]("Which?", null)', "sysone/jev::Choice[Shape]"),
-        ('jev::ask::[jev::Score[Wide]]("Which?", null)', "sysone/jev::Score[Wide]"),
-        ('jev::ask-choice::[Solo]("Which?", null)', "Solo"),
-        ('jev::ask-choice::[text]("Which?", null)', "text"),
-        ('jev::ask-score::[Shape]("Which?", null)', "Shape"),
-        ('jev::ask-score::[Wide]("Which?", null)', "Wide"),
-        ('jev::ask-score::[Solo]("Which?", null)', "Solo"),
-        ('jev::ask-score::[text]("Which?", null)', "text"),
-        ("jev::ask-many::[Team](null)", "Team"),
-        ("jev::ask-many::[bool](null)", "bool"),
-        ("jev::ask-many::[Blank](null)", "Blank"),
-    ),
-)
+_UNSUPPORTED = {
+    'jev::ask::[text]("Which?", null)': "text",
+    'jev::ask::[decimal]("Which?", null)': "decimal",
+    'jev::ask::[array[bool]]("Which?", null)': "array[bool]",
+    'jev::ask::[Ticket]("Which?", null)': "Ticket",
+    'jev::ask::[Option[Team]]("Which?", null)': "std/option::Option[Team]",
+    'jev::ask::[Shape]("Which?", null)': "Shape",
+    'jev::ask::[Solo]("Which?", null)': "Solo",
+    'jev::ask::[Tree]("Which?", null)': "Tree",
+    'jev::ask::[Chain]("Which?", null)': "Chain",
+    'jev::ask::[jev::Choice[Shape]]("Which?", null)': "sysone/jev::Choice[Shape]",
+    'jev::ask::[jev::Score[Wide]]("Which?", null)': "sysone/jev::Score[Wide]",
+    'jev::ask-choice::[Solo]("Which?", null)': "Solo",
+    'jev::ask-choice::[text]("Which?", null)': "text",
+    'jev::ask-score::[Shape]("Which?", null)': "Shape",
+    'jev::ask-score::[Wide]("Which?", null)': "Wide",
+    'jev::ask-score::[Solo]("Which?", null)': "Solo",
+    'jev::ask-score::[text]("Which?", null)': "text",
+    "jev::ask-many::[Team](null)": "Team",
+    "jev::ask-many::[bool](null)": "bool",
+    "jev::ask-many::[Blank](null)": "Blank",
+    "jev::ask-many::[Ticket](null)": "Ticket.note",
+    "jev::ask-many::[Chain](null)": "Chain.next",
+}
+
+
 def test_an_unsupported_target_raises_jev_target_error_before_any_request(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], call: str, target: str
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    body = f"""\
-let outcome = try
+    body = "".join(
+        f"""\
+try
   let _ = {call}
-  "none"
-catch JevTargetError as e => e.target
-print(outcome)
+  print("answered")
+catch JevTargetError as e => print(e.target)
 """
+        for call in _UNSUPPORTED
+    )
     result, mount = _run_jev(monkeypatch, [], body, declarations=_TARGETS)
 
     assert result.ok, result.error
     assert mount.transport.requests == []
-    assert _printed(capsys) == [target]
-
-
-@pytest.mark.parametrize(("record", "target"), (("Ticket", "Ticket.note"), ("Chain", "Chain.next")))
-def test_an_unsupported_ask_many_field_raises_jev_target_error_locating_it(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], record: str, target: str
-) -> None:
-    body = f"""\
-let outcome = try
-  let _ = jev::ask-many::[{record}](null)
-  "none"
-catch JevTargetError as e => e.target
-print(outcome == "{target}")
-"""
-    result, mount = _run_jev(monkeypatch, [], body, declarations=_TARGETS)
-
-    assert result.ok, result.error
-    assert mount.transport.requests == []
-    assert _printed(capsys) == ["true"]
+    assert dict(zip(_UNSUPPORTED, _printed(capsys), strict=True)) == _UNSUPPORTED
 
 
 def test_a_jev_target_error_is_traced_without_a_request(
@@ -1565,19 +1468,14 @@ print(jev::ask-score::[Ten]("Which?", state).level)
     assert _printed(capsys) == ["Duo::Right", "Ten::T10"]
 
 
-@pytest.mark.parametrize(
-    "outcome",
-    (
+def test_a_type_directed_failure_is_caught_as_jev_error(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    outcomes = [
         {"status": 401},
         _single(_CHOICE_Q, _noul(0.5)),
         _single(_CHOICE_Q, _choice("Unknown", {"Unknown": 1.0})),
-    ),
-)
-def test_a_type_directed_failure_is_caught_as_jev_error(
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-    outcome: dict[str, object],
-) -> None:
+    ]
     body = f"""\
 let state = "{_STATE}" as json
 let team: Team = try jev::ask::[Team]("Which?", state) catch JevError as e => Team::Account
@@ -1585,61 +1483,64 @@ print(team)
 let solo: Solo = try jev::ask::[Solo]("Which?", state) catch JevError as e => Solo::Only
 print(solo)
 """
-    result, mount = _run_jev(monkeypatch, [outcome], body, declarations=_TARGETS)
+    for result in _run_each(monkeypatch, outcomes, body, declarations=_TARGETS):
+        assert result.ok, result.error
+    assert _printed(capsys) == ["Team::Account", "Solo::Only"] * len(outcomes)
+
+
+# Target, the question it selects, an answer it cannot hold, and the path of the fault.
+_OUTSIDE = (
+    ("Team", _CHOICE_Q, _choice("Other", {"Other": 1.0}), "answers.question.choice"),
+    ("jev::Score[Level]", _SCORE_Q, _score(3.0, {"3": 1.0}), "answers.question.probabilities"),
+    ("jev::Score[Level]", _SCORE_Q, _score(0.0, {}), "answers.question.probabilities"),
+    # A level without a probability.
+    (
+        "jev::Score[Level]",
+        _SCORE_Q,
+        _score(1.0, {"0": 0.5, "2": 0.5}),
+        "answers.question.probabilities",
+    ),
+    # A probability for a level outside the rubric.
+    (
+        "jev::Score[Level]",
+        _SCORE_Q,
+        _score(1.0, {**_EVEN_TIE, "3": 0.0}),
+        "answers.question.probabilities",
+    ),
+    # A label without a probability.
+    ("Team", _CHOICE_Q, _choice("acct", {"acct": 1.0}), "answers.question.probabilities"),
+    # A probability for a label outside the choice.
+    (
+        "jev::Choice[Team]",
+        _CHOICE_Q,
+        _choice("acct", {**_ACCOUNT_ODDS, "Other": 0.0}),
+        "answers.question.probabilities",
+    ),
+    ("bool", _NOUL_Q, _choice("Billing", {"Billing": 1.0}), "answers.question"),
+)
+
+
+def test_an_answer_outside_the_target_raises_jev_response_error(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    body = "".join(
+        f"""\
+try
+  let _ = jev::ask::[{target}]("Which?", "{_STATE}" as json)
+  print("answered")
+catch JevResponseError as e => print("%{{e.field-path}} %{{e.request-id.unwrap()}}")
+"""
+        for target, *_ in _OUTSIDE
+    )
+    outcomes = [
+        _answered({"question": answer}, {"question": question}, request_id=f"req-{n}")
+        for n, (_, question, answer, _) in enumerate(_OUTSIDE)
+    ]
+    result, mount = _run_jev(monkeypatch, outcomes, body, declarations=_TARGETS)
 
     assert result.ok, result.error
     mount.transport.assert_complete()
-    assert _printed(capsys) == ["Team::Account", "Solo::Only"]
-
-
-@pytest.mark.parametrize(
-    ("target", "question", "answer", "field_path"),
-    (
-        ("Team", _CHOICE_Q, _choice("Other", {"Other": 1.0}), "answers.question.choice"),
-        ("jev::Score[Level]", _SCORE_Q, _score(3.0, {"3": 1.0}), "answers.question.probabilities"),
-        ("jev::Score[Level]", _SCORE_Q, _score(0.0, {}), "answers.question.probabilities"),
-        # A level without a probability.
-        (
-            "jev::Score[Level]",
-            _SCORE_Q,
-            _score(1.0, {"0": 0.5, "2": 0.5}),
-            "answers.question.probabilities",
-        ),
-        # A probability for a level outside the rubric.
-        (
-            "jev::Score[Level]",
-            _SCORE_Q,
-            _score(1.0, {**_EVEN_TIE, "3": 0.0}),
-            "answers.question.probabilities",
-        ),
-        # A label without a probability.
-        ("Team", _CHOICE_Q, _choice("acct", {"acct": 1.0}), "answers.question.probabilities"),
-        # A probability for a label outside the choice.
-        (
-            "jev::Choice[Team]",
-            _CHOICE_Q,
-            _choice("acct", {**_ACCOUNT_ODDS, "Other": 0.0}),
-            "answers.question.probabilities",
-        ),
-        ("bool", _NOUL_Q, _choice("Billing", {"Billing": 1.0}), "answers.question"),
-    ),
-)
-def test_an_answer_outside_the_target_raises_jev_response_error(
-    monkeypatch: pytest.MonkeyPatch,
-    target: str,
-    question: dict[str, object],
-    answer: dict[str, object],
-    field_path: str,
-) -> None:
-    outcome = _answered({"question": answer}, {"question": question}, request_id="req-5")
-    body = f'let answer = jev::ask::[{target}]("Which?", "{_STATE}" as json)\n'
-    result, mount = _run_jev(monkeypatch, [outcome], body, declarations=_TARGETS)
-
-    assert result.error is not None
-    assert result.error.type_name == "JevResponseError"
-    assert result.error.fields["field-path"] == field_path
-    assert result.error.fields["request-id"] == some_field("req-5")
-    mount.transport.assert_complete()
+    assert _printed(capsys) == [f"{path} req-{n}" for n, (*_, path) in enumerate(_OUTSIDE)]
 
 
 # ---------------------------------------------------------------------------

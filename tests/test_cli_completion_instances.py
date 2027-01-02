@@ -14,9 +14,9 @@ from pathlib import Path
 
 import pytest
 from typer._completion_classes import ZshComplete
-from typer.main import get_command
 
 from agnette.packages.layout import MODULE_TREE_DIRNAME
+from tests._cli_command import agm_command
 from tests._completion_helpers import (
     AGM_WITH_AN_AMPLE_LIMIT,
     complete_branch,
@@ -215,12 +215,11 @@ def test_declared_defaults_are_read_and_the_shell_runs(tmp_path: Path) -> None:
 def test_a_parameter_only_the_completion_reads_belongs_to_the_program(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from agnette.agm.cli import app
 
     source = _one_slot("    [base]", prelude='@param\nvar base: text = "trunk"\n')
     (tmp_path / "prog.agl").write_text(source, encoding="utf-8")
     monkeypatch.chdir(tmp_path)
-    shell = ZshComplete(get_command(app), {}, "agm", "_AGM_COMPLETE")
+    shell = ZshComplete(agm_command(), {}, "agm", "_AGM_COMPLETE")
 
     offered = shell.get_completions(["exec", "prog.agl"], "--ba")
 
@@ -272,16 +271,25 @@ def test_thousands_of_candidates(tmp_path: Path) -> None:
     assert len(found) == 5000
 
 
-@pytest.mark.parametrize(
-    ("body", "prelude"),
-    [
-        pytest.param('    [ask("which?")]', "", id="agent"),
-        pytest.param('    raise Abort(message = "no")', "", id="exception"),
-        pytest.param("    [completions::[Branch](prefix)[0]]", "", id="unbounded-recursion"),
-    ],
-)
-def test_a_completion_that_fails_offers_nothing(tmp_path: Path, body: str, prelude: str) -> None:
-    assert complete_branch(tmp_path, _one_slot(body, prelude=prelude)) == []
+def test_a_completion_that_fails_offers_nothing(tmp_path: Path) -> None:
+    programs = {
+        "agent": _one_slot('    [ask("which?")]'),
+        "exception": _one_slot('    raise Abort(message = "no")'),
+        "unbounded-recursion": _one_slot("    [completions::[Branch](prefix)[0]]"),
+        "not-lowered": _one_slot('    ["main"]', prelude='let prompt = resource("missing.md")\n'),
+        "working": _one_slot('    ["main"]'),
+    }
+
+    answers = shell_answers(
+        tmp_path,
+        [(["exec", f"{name}.agl", "--branch"], "") for name in programs],
+        files={f"{name}.agl": source for name, source in programs.items()},
+    )
+
+    assert dict(zip(programs, answers, strict=True)) == {
+        **dict.fromkeys(programs, []),
+        "working": ["main"],
+    }
 
 
 def test_a_completion_sends_no_http_request(
@@ -307,12 +315,6 @@ def test_a_completion_sends_no_http_request(
         )
 
     assert (ended.stdout.split(), ended.stderr, requests) == ([], "", [])
-
-
-def test_a_program_that_cannot_be_lowered_offers_nothing(tmp_path: Path) -> None:
-    source = _one_slot('    ["main"]', prelude='let prompt = resource("missing.md")\n')
-
-    assert complete_branch(tmp_path, source) == []
 
 
 def test_an_environment_that_is_not_utf8_offers_nothing(tmp_path: Path) -> None:
@@ -372,14 +374,16 @@ _EXTERN_PROGRAM = _one_slot(
 )
 
 
-@pytest.mark.parametrize(
-    ("incomplete", "expected"),
-    [("", ["main"]), ("exit", []), ("odd", ["odd\xa0kept"])],
-)
-def test_a_companion_runs_apart(tmp_path: Path, incomplete: str, expected: list[str]) -> None:
-    files = {"prog.py": _NOISY_COMPANION}
+def test_a_companion_runs_apart(tmp_path: Path) -> None:
+    expected = {"": ["main"], "exit": [], "odd": ["odd\xa0kept"]}
 
-    assert complete_branch(tmp_path, _EXTERN_PROGRAM, incomplete, files=files) == expected
+    answers = shell_answers(
+        tmp_path,
+        [(["exec", "prog.agl", "--branch"], word) for word in expected],
+        files={"prog.agl": _EXTERN_PROGRAM, "prog.py": _NOISY_COMPANION},
+    )
+
+    assert dict(zip(expected, answers, strict=True)) == expected
 
 
 def test_a_companion_has_no_terminal(tmp_path: Path) -> None:
@@ -510,13 +514,12 @@ def test_an_interrupt_ends_the_completion_quietly(tmp_path: Path) -> None:
 def test_derived_candidates_neither_lower_nor_fork(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from agnette.agm.cli import app
 
     source = "program def main(@arg-named force: Option[bool] = None) -> unit = ()\n"
     (tmp_path / "prog.agl").write_text(source, encoding="utf-8")
     monkeypatch.chdir(tmp_path)
     monkeypatch.setitem(sys.modules, "agnette.agl.completion", None)
-    shell = ZshComplete(get_command(app), {}, "agm", "_AGM_COMPLETE")
+    shell = ZshComplete(agm_command(), {}, "agm", "_AGM_COMPLETE")
 
     offered = shell.get_completions(["exec", "prog.agl", "--force"], "")
 

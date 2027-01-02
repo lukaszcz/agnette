@@ -45,31 +45,22 @@ def _library(root: Path, value: int = 41) -> Path:
     return source
 
 
-def test_separate_commands_observe_source_edits_after_caching(tmp_path: Path) -> None:
+def test_separate_commands_share_a_cache_and_observe_source_edits(tmp_path: Path) -> None:
     source = _library(tmp_path)
-    cache = tmp_path / "cache"
-    first = _execute(tmp_path, cache)
-    assert first.returncode == 0, first.stderr
-    assert first.stdout == "41\n"
-    assert list((cache / "agm" / "agl").rglob("*.cache"))
-    previous = source.stat()
-    source.write_text(source.read_text().replace("41", "42"))
-    os.utime(source, ns=(previous.st_atime_ns, previous.st_mtime_ns))
-    second = _execute(tmp_path, cache)
-    assert second.returncode == 0, second.stderr
-    assert second.stdout == "42\n"
-
-
-def test_commands_running_at_once_share_a_cache(tmp_path: Path) -> None:
-    _library(tmp_path)
     cache = tmp_path / "cache"
 
     with ThreadPoolExecutor() as commands:
-        together = [commands.submit(_execute, tmp_path, cache) for _ in range(3)]
+        together = [commands.submit(_execute, tmp_path, cache) for _ in range(2)]
         results = [command.result() for command in together]
+    assert list((cache / "agm" / "agl").rglob("*.cache"))
     results.append(_execute(tmp_path, cache))
+    previous = source.stat()
+    source.write_text(source.read_text().replace("41", "42"))
+    os.utime(source, ns=(previous.st_atime_ns, previous.st_mtime_ns))
+    edited = _execute(tmp_path, cache)
 
-    assert [(result.returncode, result.stdout) for result in results] == [(0, "41\n")] * 4
+    assert [(result.returncode, result.stdout) for result in results] == [(0, "41\n")] * 3
+    assert (edited.returncode, edited.stdout) == (0, "42\n"), edited.stderr
 
 
 def _execute_in_process(

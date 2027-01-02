@@ -8,8 +8,8 @@ from pathlib import Path
 import pytest
 
 from agnette.agl.repl import ReplSession
-from agnette.agl.semantics.values import IntValue
-from tests._agl_helpers import repl_session
+from agnette.agl.semantics.values import ArrayValue, IntValue
+from tests._agl_helpers import eval_ok, repl_session
 
 _CHAIN = {
     "lib2": "import lib\ndef g() -> int = lib::f()\n",
@@ -29,7 +29,7 @@ _CHANGES = {
             ("def f(n: int, m: int = 5) -> int = n + m\n", 6),
         ],
     ),
-    "type": (
+    "layout": (
         "import lib\ndef g() -> int = lib::make().value\n",
         [
             (
@@ -69,15 +69,24 @@ def _call(session: ReplSession, module: str, function: str) -> int:
     return result.value.value
 
 
-@pytest.mark.parametrize("change", _CHANGES)
-def test_a_reset_session_sees_a_changed_dependency(tmp_path: Path, change: str) -> None:
-    user, versions = _CHANGES[change]
-    session = repl_session(cwd=tmp_path)
-    for source, expected in (*versions, versions[0]):
-        _write(tmp_path, lib=source, lib2=user)
+def test_a_reset_session_sees_a_changed_dependency(tmp_path: Path) -> None:
+    session = repl_session(cwd=tmp_path, default_stdlib=False)
+    for step in (0, 1, 0):
+        for change, (user, versions) in _CHANGES.items():
+            _write(
+                tmp_path,
+                **{
+                    f"lib-{change}": versions[step][0],
+                    f"use-{change}": user.replace("lib", f"lib-{change}"),
+                },
+            )
         session.reset()
 
-        assert _call(session, "lib2", "g") == expected
+        imports = "".join(f"import use-{change}\n" for change in _CHANGES)
+        calls = ", ".join(f"use-{change}::g()" for change in _CHANGES)
+        returned = eval_ok(session, f"{imports}[{calls}]").value
+        expected = [IntValue(versions[step][1]) for _, versions in _CHANGES.values()]
+        assert returned == ArrayValue(expected)
 
 
 def test_reloading_keeps_repl_and_library_error_locations_distinct(tmp_path: Path) -> None:
@@ -101,7 +110,7 @@ def test_reloading_keeps_repl_and_library_error_locations_distinct(tmp_path: Pat
 
 def test_a_reset_session_sees_a_change_behind_a_chain_of_imports(tmp_path: Path) -> None:
     _write(tmp_path, lib="def f() -> int = 1\n", **_CHAIN)
-    session = repl_session(cwd=tmp_path)
+    session = repl_session(cwd=tmp_path, default_stdlib=False)
     assert _call(session, "lib3", "h") == 1
     _write(tmp_path, lib="def f() -> int = 2\n")
     session.reset()
@@ -117,7 +126,7 @@ def test_a_reset_session_sees_a_change_in_an_import_cycle(tmp_path: Path) -> Non
         b="import a\ndef two() -> int = 10\ndef back() -> int = a::one()\n",
         c="import a\ndef g() -> int = a::both()\n",
     )
-    session = repl_session(cwd=tmp_path)
+    session = repl_session(cwd=tmp_path, default_stdlib=False)
     assert _call(session, "c", "g") == 11
     _write(tmp_path, a=a % 2)
     session.reset()
@@ -127,7 +136,7 @@ def test_a_reset_session_sees_a_change_in_an_import_cycle(tmp_path: Path) -> Non
 
 def test_a_reset_session_rejects_a_dependency_that_no_longer_fits(tmp_path: Path) -> None:
     _write(tmp_path, lib="def f() -> int = 1\n", **_CHAIN)
-    session = repl_session(cwd=tmp_path)
+    session = repl_session(cwd=tmp_path, default_stdlib=False)
     assert _call(session, "lib3", "h") == 1
     _write(tmp_path, lib='def f() -> text = ""\n')
     session.reset()
@@ -137,7 +146,7 @@ def test_a_reset_session_rejects_a_dependency_that_no_longer_fits(tmp_path: Path
 
 def test_a_reset_session_notices_a_deleted_and_restored_dependency(tmp_path: Path) -> None:
     _write(tmp_path, lib="def f() -> int = 1\n", **_CHAIN)
-    session = repl_session(cwd=tmp_path)
+    session = repl_session(cwd=tmp_path, default_stdlib=False)
     assert _call(session, "lib3", "h") == 1
     (tmp_path / "lib.agl").unlink()
     session.reset()
@@ -164,7 +173,7 @@ def test_a_change_before_a_module_is_first_run_is_seen_without_reset(
     tmp_path: Path, use: Callable[[ReplSession, Path], None]
 ) -> None:
     _write(tmp_path, lib="def f() -> int = 1\n", **_CHAIN)
-    session = repl_session(cwd=tmp_path)
+    session = repl_session(cwd=tmp_path, default_stdlib=False)
     # Checked but never run, so the session does not keep the modules loaded.
     assert session.eval_entry("import lib3", check_only=True).ok
     _write(tmp_path, lib="def f() -> int = 2\n")

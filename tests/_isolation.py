@@ -1,7 +1,7 @@
 """In-process guards that keep tests off the host: real agent CLIs, network, and project discovery.
 
-Each guard patches through *patch*. ``tests/conftest.py`` applies them per test as autouse
-fixtures; the isolated runner's subprocess applies all of them through ``install_test_guards``.
+Each guard patches through *patch*. ``install_test_guards`` applies them all: to each test in
+``tests/conftest.py``, and in the isolated runner's subprocess.
 """
 
 from __future__ import annotations
@@ -24,6 +24,8 @@ from agnette.core import http as core_http
 from tests._external_agent_clis import EXTERNAL_AGENT_CLIS
 from tests._http_helpers import FakeHttp
 
+_POPEN_SIGNATURE = inspect.signature(subprocess.Popen.__init__)
+
 
 def install_test_guards(patch: pytest.MonkeyPatch, temp_root: Path) -> None:
     """Apply every in-process guard; *temp_root* is pytest's base temporary directory."""
@@ -43,7 +45,6 @@ def refuse_real_external_agent_clis(patch: pytest.MonkeyPatch, temp_root: Path) 
     """
     fakes_root = temp_root.resolve()
     popen_init = subprocess.Popen.__init__
-    popen_signature = inspect.signature(popen_init)
     execvp = os.execvp
 
     def real_agent_cli(program: str, search_path: str | None) -> str | None:
@@ -55,7 +56,7 @@ def refuse_real_external_agent_clis(patch: pytest.MonkeyPatch, temp_root: Path) 
         return resolved
 
     def guarded_popen_init(self: subprocess.Popen[Any], *args: Any, **kwargs: Any) -> None:
-        bound = popen_signature.bind(self, *args, **kwargs).arguments
+        bound = _POPEN_SIGNATURE.bind(self, *args, **kwargs).arguments
         command = bound["args"]
         if bound.get("executable") is not None:
             program = os.fsdecode(bound["executable"])

@@ -11,6 +11,7 @@ from agnette.agl import PipelineDriver, artifact_storage
 from agnette.agl.artifact_cache import clear_retained_artifacts
 from agnette.agl.semantics.values import IntValue
 from tests._agl_helpers import agl_roots, eval_ok, run_inline_code
+from tests.agl.scoped_cases import printed_by_case
 from tests.test_agl_repl_session import open_session
 
 # ``Secs`` reads and renders only its own notation; ``Plain`` has no instance.
@@ -131,14 +132,12 @@ print(on::[Secs]("3s"))""",
 }
 
 
-@pytest.mark.parametrize("body", _FORWARDING.values(), ids=_FORWARDING)
-def test_generic_code_reads_by_the_type_s_own_parse(
-    body: str, capsys: pytest.CaptureFixture[str]
-) -> None:
-    lines = _run(body, capsys).splitlines()
+def test_generic_code_reads_by_the_type_s_own_parse(capsys: pytest.CaptureFixture[str]) -> None:
+    printed = printed_by_case(lambda cases: _run(cases, capsys), _FORWARDING.values())
 
-    assert lines
-    assert set(lines) <= {"3s", "true"}
+    for name, body in _FORWARDING.items():
+        assert printed[body], name
+        assert set(printed[body].splitlines()) <= {"3s", "true"}, name
 
 
 def test_the_given_parse_wins(capsys: pytest.CaptureFixture[str]) -> None:
@@ -164,24 +163,24 @@ def through[T]{Decodable[T]}(s: text) -> array[T] = load(s)
 """
 
 
-@pytest.mark.parametrize(
-    ("body", "printed"),
-    [
-        ('read-array::[Secs](\'["1s", "2s"]\')', '["1s", "2s"]'),
-        ("through::[Secs]('[\"1s\"]')", '["1s"]'),
-        ("read-option::[Secs]('Some(\"3s\")')", 'Option::Some(value = "3s")'),
-        ('read-pair::[Secs](\'Pair("1s", ["2s"])\')', 'Pair(left = "1s", right = ["2s"])'),
-        ('tried::[Secs]("3s")', 'Result::Ok(value = "3s")'),
-        ('read-array::[int]("[1, 2]")', "[1, 2]"),
-        ('load::[Plain]("Plain(n = 2)")', "Plain(n = 2)"),
-        ('load::[text]("as it is")', "as it is"),
-        ('load::[unit]("()")', "()"),
-    ],
-)
 def test_types_built_from_the_parameter_read_it_by_its_own_parse(
-    body: str, printed: str, capsys: pytest.CaptureFixture[str]
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
-    assert _run(f"{_COMPOSITES}print({body})", capsys) == printed + "\n"
+    printed = {
+        f"print({body})": f"{shown}\n"
+        for body, shown in [
+            ('read-array::[Secs](\'["1s", "2s"]\')', '["1s", "2s"]'),
+            ("through::[Secs]('[\"1s\"]')", '["1s"]'),
+            ("read-option::[Secs]('Some(\"3s\")')", 'Option::Some(value = "3s")'),
+            ('read-pair::[Secs](\'Pair("1s", ["2s"])\')', 'Pair(left = "1s", right = ["2s"])'),
+            ('tried::[Secs]("3s")', 'Result::Ok(value = "3s")'),
+            ('read-array::[int]("[1, 2]")', "[1, 2]"),
+            ('load::[Plain]("Plain(n = 2)")', "Plain(n = 2)"),
+            ('load::[text]("as it is")', "as it is"),
+            ('load::[unit]("()")', "()"),
+        ]
+    }
+    assert printed_by_case(lambda cases: _run(_COMPOSITES + cases, capsys), printed) == printed
 
 
 def test_a_type_that_cannot_be_read_fails_as_a_reading(capsys: pytest.CaptureFixture[str]) -> None:
@@ -286,10 +285,9 @@ instance Parse[Secs]
 
 
 def test_a_parse_is_passed_between_modules_and_through_the_disk_cache(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     clear_retained_artifacts()
-    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
     (tmp_path / "loader.agl").write_text(_LOADER)
     (tmp_path / "units.agl").write_text(_UNITS)
     source = """\
@@ -363,25 +361,25 @@ instance[T]{St[T]} St[array[T]]
 """
 
 
-@pytest.mark.parametrize(
-    ("call", "printed"),
-    [
-        ("Secs(1).st('[\"3s\"]')", '["3s"]'),
-        ("Secs(1).opt('Some(\"3s\")')", 'Option::Some(value = "3s")'),
-        ("Secs(1).paired('Pair(\"3s\")')", 'Pair(left = "3s")'),
-        ("Secs(1).nested('[\"3s\"]')", "3s"),
-        ("Secs(1).later()('[\"3s\"]')", '["3s"]'),
-        ("Secs(1).looped('[\"3s\"]')", '["3s"]'),
-        ("Secs(1).shown-gx('[\"3s\"]')", '["Gx"]'),
-        ("Secs(1).again('[\"3s\"]')", '["3s"]'),
-        ("Secs(1).own('[\"3s\"]')", '["3s"]'),
-        ("[Secs(1)].st('[[\"3s\"]]')", '[["3s"]]'),
-    ],
-)
 def test_a_default_body_reads_types_built_from_the_trait_s_parameter(
-    call: str, printed: str, capsys: pytest.CaptureFixture[str]
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
-    assert _run(f"{_DEFAULTS}print({call})", capsys) == printed + "\n"
+    printed = {
+        f"print({call})": f"{shown}\n"
+        for call, shown in [
+            ("Secs(1).st('[\"3s\"]')", '["3s"]'),
+            ("Secs(1).opt('Some(\"3s\")')", 'Option::Some(value = "3s")'),
+            ("Secs(1).paired('Pair(\"3s\")')", 'Pair(left = "3s")'),
+            ("Secs(1).nested('[\"3s\"]')", "3s"),
+            ("Secs(1).later()('[\"3s\"]')", '["3s"]'),
+            ("Secs(1).looped('[\"3s\"]')", '["3s"]'),
+            ("Secs(1).shown-gx('[\"3s\"]')", '["Gx"]'),
+            ("Secs(1).again('[\"3s\"]')", '["3s"]'),
+            ("Secs(1).own('[\"3s\"]')", '["3s"]'),
+            ("[Secs(1)].st('[[\"3s\"]]')", '[["3s"]]'),
+        ]
+    }
+    assert printed_by_case(lambda cases: _run(_DEFAULTS + cases, capsys), printed) == printed
 
 
 def test_a_parse_passed_for_a_written_entry_needs_no_other(

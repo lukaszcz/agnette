@@ -9,9 +9,7 @@ from typing import TYPE_CHECKING
 import pytest
 import semver
 from click.testing import CliRunner, Result
-from typer.main import get_command
 
-import agnette.agm.cli as cli
 import agnette.agm.cli_dispatch as dispatch
 import agnette.agm.registered_commands as registered
 from agnette.agm.cli_support.exec_args import ExecArgs
@@ -25,6 +23,7 @@ from agnette.packages.layout import MODULE_TREE_DIRNAME
 from agnette.packages.record import write_record
 from agnette.packages.store import global_store
 from tests._agm_helpers import invoke_executable
+from tests._cli_command import agm_command
 from tests._exec_helpers import ORIGIN_TAG, put_replying_agent_on_path
 from tests._help_helpers import assert_lists_engine_settings
 from tests._package_helpers import install_directory, write_installed_package
@@ -61,9 +60,7 @@ def registered_help(
 
 
 def invoke(runner: CliRunner, argv: list[str], *, env: dict[str, str] | None = None) -> Result:
-    return runner.invoke(
-        get_command(cli.app), argv, prog_name="agm", catch_exceptions=False, env=env
-    )
+    return runner.invoke(agm_command(), argv, prog_name="agm", catch_exceptions=False, env=env)
 
 
 def test_unexpected_command_resolution_errors_are_not_treated_as_registered_fallbacks(
@@ -166,17 +163,8 @@ def install_lint(
     monkeypatch.setenv("HOME", str(home))
 
 
-@pytest.mark.parametrize(
-    ("argv", "printed"),
-    [
-        (["--level", "strict"], ["strict", False]),
-        # No spelling but the listed run options is the command's own.
-        (["--level=--dry-run"], ["--dry-run", False]),
-        (["--level", "strict", "--dry-run"], ["strict", True]),
-    ],
-)
 def test_registered_command_gives_the_program_its_trailing_arguments(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, argv: list[str], printed: list[object]
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, subtests: pytest.Subtests
 ) -> None:
     install_lint(
         monkeypatch,
@@ -185,12 +173,18 @@ def test_registered_command_gives_the_program_its_trailing_arguments(
         "  print level\n"
         "  print dry-run\n",
     )
+    for argv, printed in (
+        (["--level", "strict"], ["strict", False]),
+        # No spelling but the listed run options is the command's own.
+        (["--level=--dry-run"], ["--dry-run", False]),
+        (["--level", "strict", "--dry-run"], ["strict", True]),
+    ):
+        with subtests.test(argv=argv):
+            result = invoke(CliRunner(), ["tools", "lint", *argv])
 
-    result = invoke(CliRunner(), ["tools", "lint", *argv])
-
-    assert result.exit_code == 0, result.output
-    level, dry_run = printed
-    assert result.stdout == f"{level}\n{str(dry_run).lower()}\n"
+            assert result.exit_code == 0, result.output
+            level, dry_run = printed
+            assert result.stdout == f"{level}\n{str(dry_run).lower()}\n"
 
 
 def test_registered_command_reports_agent_cancellation_without_traceback(
@@ -242,9 +236,8 @@ def test_a_stored_manifest_field_this_build_does_not_know_still_dispatches(
     assert result.stdout == "ran\n"
 
 
-@pytest.mark.parametrize(("options", "exit_code"), [([], 0), (["--max-call-depth", "8"], 2)])
 def test_registered_command_applies_the_call_depth_option(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, options: list[str], exit_code: int
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, subtests: pytest.Subtests
 ) -> None:
     install_lint(
         monkeypatch,
@@ -252,19 +245,19 @@ def test_registered_command_applies_the_call_depth_option(
         "def countdown(n: int) -> int = if n <= 0 => 0 else => countdown(n - 1)\n\n"
         "program def main() -> unit = print(countdown(20))\n",
     )
+    for options, exit_code in (
+        ([], 0),
+        (["--max-call-depth", "8"], 2),
+    ):
+        with subtests.test(options=options):
+            result = invoke(CliRunner(), ["tools", "lint", *options])
 
-    result = invoke(CliRunner(), ["tools", "lint", *options])
-
-    assert result.exit_code == exit_code
-    assert ("RecursionError" in result.stderr) is (exit_code == 2)
+            assert result.exit_code == exit_code
+            assert ("RecursionError" in result.stderr) is (exit_code == 2)
 
 
-@pytest.mark.parametrize(
-    ("options", "echoed"),
-    [([], True), (["--no-echo"], False), (["--echo"], True), (["--no-echo", "--echo"], True)],
-)
 def test_registered_command_echo_option_overrides_the_configured_echo(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, options: list[str], echoed: bool
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, subtests: pytest.Subtests
 ) -> None:
     agent = put_replying_agent_on_path(tmp_path, monkeypatch, "streamed-reply")
     install_lint(
@@ -274,24 +267,21 @@ def test_registered_command_echo_option_overrides_the_configured_echo(
         f'  let _ = {agent}.ask("hi", sandbox = AgentSandbox::Disabled)\n',
     )
     (tmp_path / "home" / ".agm" / "config.toml").write_text("[exec]\necho = true\n")
+    for options, echoed in (
+        ([], True),
+        (["--no-echo"], False),
+        (["--echo"], True),
+        (["--no-echo", "--echo"], True),
+    ):
+        with subtests.test(options=options, echoed=echoed):
+            result = invoke(CliRunner(), ["tools", "lint", *options, "--no-trace"])
 
-    result = invoke(CliRunner(), ["tools", "lint", *options, "--no-trace"])
-
-    assert result.exit_code == 0, result.output
-    assert ("streamed-reply" in result.stderr) is echoed
+            assert result.exit_code == 0, result.output
+            assert ("streamed-reply" in result.stderr) is echoed
 
 
-@pytest.mark.parametrize(
-    "options",
-    [
-        ["--trace", "--no-trace"],
-        ["--trace", "--trace-file", "trace.jsonl"],
-        ["--trace-file", "trace.jsonl", "--no-trace"],
-        ["--timeout", "5s", "--no-timeout"],
-    ],
-)
 def test_registered_command_rejects_mutually_exclusive_engine_settings(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, options: list[str]
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, subtests: pytest.Subtests
 ) -> None:
     home = tmp_path / "home"
     write_installed_package(
@@ -301,11 +291,17 @@ def test_registered_command_rejects_mutually_exclusive_engine_settings(
         commands={"tools lint": "tools/main::main"},
     )
     monkeypatch.setenv("HOME", str(home))
+    for options in (
+        ["--trace", "--no-trace"],
+        ["--trace", "--trace-file", "trace.jsonl"],
+        ["--trace-file", "trace.jsonl", "--no-trace"],
+        ["--timeout", "5s", "--no-timeout"],
+    ):
+        with subtests.test(options=options):
+            result = invoke(CliRunner(), ["tools", "lint", *options])
 
-    result = invoke(CliRunner(), ["tools", "lint", *options])
-
-    assert result.exit_code == 1
-    assert "agm tools lint" in result.output
+            assert result.exit_code == 1
+            assert "agm tools lint" in result.output
 
 
 def test_registered_command_conflict_help_includes_module_parameters(
@@ -417,28 +413,25 @@ _DOCUMENTED_LINT = (
 )
 
 
-@pytest.mark.parametrize(
-    "argv",
-    [
+def test_registered_command_help_replaces_the_run(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, subtests: pytest.Subtests
+) -> None:
+    install_lint(monkeypatch, tmp_path, _DOCUMENTED_LINT, doc="Lint package inputs")
+    for argv in (
         ["tools", "lint", "--help"],
         ["tools", "lint", "-h"],
         ["tools", "lint", "--level", "strict", "-h"],
         ["tools", "lint", "--verbose", "-h"],
         ["help", "tools", "lint"],
-    ],
-)
-def test_registered_command_help_replaces_the_run(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, argv: list[str]
-) -> None:
-    install_lint(monkeypatch, tmp_path, _DOCUMENTED_LINT, doc="Lint package inputs")
+    ):
+        with subtests.test(argv=argv):
+            result = invoke(CliRunner(), argv)
 
-    result = invoke(CliRunner(), argv)
-
-    assert result.exit_code == 0
-    assert result.output.startswith("Usage: agm tools lint")
-    assert "Lint package inputs" in result.output
-    assert "--message" in result.output
-    assert "--dry-run" not in result.output
+            assert result.exit_code == 0
+            assert result.output.startswith("Usage: agm tools lint")
+            assert "Lint package inputs" in result.output
+            assert "--message" in result.output
+            assert "--dry-run" not in result.output
 
 
 def test_a_help_flag_given_as_a_registered_option_value_is_the_value(
@@ -695,15 +688,8 @@ def test_registered_command_binds_a_negated_bool_value_argument(
     assert result.stdout == "false\n"
 
 
-@pytest.mark.parametrize(
-    ("argv", "expected"),
-    [
-        (["tools", "run", "--", "--odd"], "--odd|y\n"),
-        (["tools", "run", "--", "--", "--odd"], "--|--odd\n"),
-    ],
-)
 def test_registered_command_reaches_the_programs_end_of_options_marker(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, argv: list[str], expected: str
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, subtests: pytest.Subtests
 ) -> None:
     """A registered command inherits ``agm exec``'s single-``--`` rule.
 
@@ -712,7 +698,6 @@ def test_registered_command_reaches_the_programs_end_of_options_marker(
     value reaches it behind that single marker. A second marker is then an
     ordinary positional value of its own.
     """
-
     home = tmp_path / "home"
     package_root = home / ".agm" / "packages" / "tools" / "1.0.0"
     module = package_root / "src" / "run.agl"
@@ -733,11 +718,15 @@ def test_registered_command_reaches_the_programs_end_of_options_marker(
         ActivationIndex({"tools": ActivePackage(semver.Version.parse("1.0.0"))}),
     )
     monkeypatch.setenv("HOME", str(home))
+    for argv, expected in (
+        (["tools", "run", "--", "--odd"], "--odd|y\n"),
+        (["tools", "run", "--", "--", "--odd"], "--|--odd\n"),
+    ):
+        with subtests.test(argv=argv):
+            result = invoke(CliRunner(), argv)
 
-    result = invoke(CliRunner(), argv)
-
-    assert result.exit_code == 0
-    assert result.stdout == expected
+            assert result.exit_code == 0
+            assert result.stdout == expected
 
 
 def test_registered_command_program_may_claim_exec_only_flags(
@@ -828,29 +817,26 @@ def test_registered_command_help_degrades_when_the_index_is_unreadable(tmp_path:
     assert result.stdout == ""
 
 
-@pytest.mark.parametrize(
-    ("argv", "suggested"),
-    [
-        (["lnit"], "'lint'"),
-        (["help", "lnit"], "'lint'"),
-        (["opne"], "'open'"),
-        (["help", "tools", "chek"], "'check'"),
-        (["tools", "chek"], "'check'"),
-    ],
-)
 def test_an_unknown_command_suggests_built_in_and_registered_ones(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, argv: list[str], suggested: str
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, subtests: pytest.Subtests
 ) -> None:
     home = tmp_path / "home"
     monkeypatch.setenv("HOME", str(home))
     commands = {"lint": "tools/main::main", "tools check": "tools/main::main"}
     write_installed_package(home, "tools", commands=commands)
+    for argv, suggested in (
+        (["lnit"], "'lint'"),
+        (["help", "lnit"], "'lint'"),
+        (["opne"], "'open'"),
+        (["help", "tools", "chek"], "'check'"),
+        (["tools", "chek"], "'check'"),
+    ):
+        with subtests.test(argv=argv, suggested=suggested):
+            result = invoke_executable(*argv)
 
-    result = invoke_executable(*argv)
-
-    assert result.exit_code == 1
-    assert f"'{' '.join(argv[argv[0] == 'help' :])}'" in result.stderr
-    assert f"did you mean {suggested}" in result.stderr
+            assert result.exit_code == 1
+            assert f"'{' '.join(argv[argv[0] == 'help' :])}'" in result.stderr
+            assert f"did you mean {suggested}" in result.stderr
 
 
 def test_builtin_commands_do_not_load_the_package_index(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -938,7 +924,7 @@ def test_exec_installed_reference_applies_every_exec_option(tmp_path: Path) -> N
         env=env,
     )
     deep = CliRunner().invoke(
-        get_command(cli.app),
+        agm_command(),
         ["exec", "--max-call-depth", "64", "tools/review::deep", "--no-trace"],
         prog_name="agm",
         env=env,
@@ -968,13 +954,8 @@ def test_exec_prefers_an_existing_file_path_containing_a_reference_separator(
     assert result.stdout == "file\n"
 
 
-@pytest.mark.parametrize(
-    "argv",
-    (["exec", "tools/main::main"], ["tools", "run"]),
-    ids=("installed-reference", "registered-command"),
-)
 def test_immutable_execution_uses_the_pinned_dependency_not_a_vendored_path_source(
-    argv: list[str], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, subtests: pytest.Subtests
 ) -> None:
     home = tmp_path / "home"
     project = tmp_path / "project"
@@ -1032,11 +1013,12 @@ def test_immutable_execution_uses_the_pinned_dependency_not_a_vendored_path_sour
     )
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.chdir(project)
+    for argv in (["exec", "tools/main::main"], ["tools", "run"]):
+        with subtests.test(argv=argv):
+            result = invoke(CliRunner(), argv)
 
-    result = invoke(CliRunner(), argv)
-
-    assert result.exit_code == 0, result.output
-    assert result.stdout == "pinned\n"
+            assert result.exit_code == 0, result.output
+            assert result.stdout == "pinned\n"
 
 
 def test_exec_runs_an_installed_reference(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -1699,28 +1681,25 @@ def _help_with_index(
 _LEVEL_PROGRAM = "program def main(@arg-named level: text) -> unit = ()\n"
 
 
-@pytest.mark.parametrize(
-    ("package", "program", "described"),
-    [
+def test_registered_help_describes_only_a_program_of_the_registering_package(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, subtests: pytest.Subtests
+) -> None:
+    home = tmp_path / "home"
+    write_installed_package(home, "tools", source=_LEVEL_PROGRAM)
+    monkeypatch.setenv("HOME", str(home))
+    for package, program, described in (
         ("tools", "tools/main::main", True),
         ("other", "tools/main::main", False),
         ("tools", "not-a-reference", False),
         ("tools", "tools/bad-name::main", False),
         ("tools", "other/lint::main", False),
-    ],
-)
-def test_registered_help_describes_only_a_program_of_the_registering_package(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, package: str, program: str, described: bool
-) -> None:
-    home = tmp_path / "home"
-    write_installed_package(home, "tools", source=_LEVEL_PROGRAM)
-    monkeypatch.setenv("HOME", str(home))
+    ):
+        with subtests.test(package=package, program=program, described=described):
+            result = _help_with_index(monkeypatch, CommandRegistration(package, program))
 
-    result = _help_with_index(monkeypatch, CommandRegistration(package, program))
-
-    assert result.exit_code == 0
-    assert "agm tools run" in result.stdout
-    assert ("--level" in result.stdout) is described
+            assert result.exit_code == 0
+            assert "agm tools run" in result.stdout
+            assert ("--level" in result.stdout) is described
 
 
 @pytest.mark.parametrize("config", ["packages = 1\n", None])

@@ -1,10 +1,10 @@
 """Cross-entry persistence of ``std/config`` engine settings in the REPL.
 
-AgL exposes the five engine settings as ``builtin var`` declarations in the
+AgL exposes the engine settings as ``builtin var`` declarations in the
 ``std/config`` stdlib module.  A REPL user reads a setting with
 ``std/config::KEY`` and writes it with ``std/config::KEY := VALUE`` after an
 ``import std/config``.  These tests assert that such writes persist across REPL
-entries with full parity for all five keys:
+entries with full parity for all keys:
 
 * reading a setting in a later entry reflects the most recent earlier write, and
 * the runtime-live effects (strict-json parsing, shell-exec timeout)
@@ -15,6 +15,7 @@ Agents are always mocked — no real agent is ever run.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from decimal import Decimal
 from pathlib import Path
 from shutil import copyfile
@@ -143,45 +144,38 @@ def _assert_setting(session: ReplSession, key: str, expected: object) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Cross-entry persistence for each of the five keys
+# Cross-entry persistence for each key
 # ---------------------------------------------------------------------------
 
 
-_PERSISTED_WRITES = [
-    pytest.param("strict-json", "true", BoolValue(True), id="strict-json"),
-    pytest.param(
-        "timeout", "Some(45)", ("Some", "value", DecimalValue(Decimal("45"))), id="timeout"
-    ),
-    pytest.param("trace", "true", BoolValue(True), id="trace"),
-    pytest.param(
-        "trace-file",
-        'Some("trace.jsonl")',
-        ("Some", "value", TextValue("trace.jsonl")),
-        id="trace-file",
-    ),
-    pytest.param(
-        "agent",
-        'AgentCommand("scripted")',
-        ("AgentCommand", "command", TextValue("scripted")),
-        id="agent",
-    ),
-    pytest.param("debug", "true", BoolValue(True), id="debug"),
-    pytest.param("parse-error-retries", "7", IntValue(7), id="parse-error-retries"),
-]
+# Per key: a value a program writes, and what a later entry then reads.
+_PERSISTED_WRITES: dict[str, tuple[str, object]] = {
+    "strict-json": ("true", BoolValue(True)),
+    "timeout": ("Some(45)", ("Some", "value", DecimalValue(Decimal("45")))),
+    "trace": ("true", BoolValue(True)),
+    "trace-file": ('Some("trace.jsonl")', ("Some", "value", TextValue("trace.jsonl"))),
+    "agent": ('AgentCommand("scripted")', ("AgentCommand", "command", TextValue("scripted"))),
+    "debug": ("true", BoolValue(True)),
+    "parse-error-retries": ("7", IntValue(7)),
+}
+
+
+def _write(session: ReplSession, written: Mapping[str, str]) -> None:
+    """Write each ``std/config`` setting of *written* in an entry of its own."""
+    for key, value in written.items():
+        _ok(session, f"std/config::{key} := {value}")
 
 
 class TestCrossEntryPersistence:
     """A write in entry N is visible to a read two entries later (N+2)."""
 
-    @pytest.mark.parametrize(("key", "written", "expected"), _PERSISTED_WRITES)
-    def test_write_persists_two_entries_later(
-        self, key: str, written: str, expected: object
-    ) -> None:
+    def test_writes_persist_two_entries_later(self) -> None:
         s = _session()
         _ok(s, "import std/config")
-        _ok(s, f"std/config::{key} := {written}")
+        _write(s, {key: written for key, (written, _) in _PERSISTED_WRITES.items()})
         _ok(s, "let unrelated = 1")
-        _assert_setting(s, key, expected)
+        for key, (_, expected) in _PERSISTED_WRITES.items():
+            _assert_setting(s, key, expected)
 
 
 # ---------------------------------------------------------------------------
@@ -225,16 +219,13 @@ class TestRuntimeLiveEffectCarryForward:
 class TestDefaultsAndSeeding:
     """A session that never writes ``std/config`` reads the engine defaults."""
 
-    def test_explicit_false_strict_json_seed_overrides_and_survives_reset(
+    def test_host_seeds_override_declared_defaults_and_survive_reset(
         self, declared_defaults_stdlib: Path
     ) -> None:
-        unseeded = _session(stdlib_root=declared_defaults_stdlib)
-        _ok(unseeded, "import std/config")
-        assert _read(unseeded, "strict-json") == BoolValue(True)
-
+        """A reset restores a host seed, even a false one, and a declared default, together."""
         s = _session(
             stdlib_root=declared_defaults_stdlib,
-            engine_base=engine_config_values({"strict-json": False}),
+            engine_base=engine_config_values({"strict-json": False, "timeout": "5s"}),
         )
 
         _ok(s, "import std/config")
@@ -242,13 +233,17 @@ class TestDefaultsAndSeeding:
         _ok(s, "let unrelated = 1")
         assert _read(s, "strict-json") == BoolValue(False)
 
-        _ok(s, "std/config::strict-json := true")
+        _write(
+            s, {"strict-json": "true", "timeout": "Some(9)", "trace-file": 'Some("written.jsonl")'}
+        )
         assert _read(s, "strict-json") == BoolValue(True)
 
         s.reset()
 
+        assert _live_exec_timeout(s) == 5.0
         _ok(s, "import std/config")
         assert _read(s, "strict-json") == BoolValue(False)
+        _assert_setting(s, "trace-file", ("Some", "value", TextValue("declared.jsonl")))
 
     def test_unwritten_agent_declaration_survives_later_entries(self) -> None:
         """An unseeded, unwritten ``agent`` keeps its declared value.
@@ -268,59 +263,19 @@ class TestDefaultsAndSeeding:
         assert _variant(result.value, result.descriptors) == "AgentPi"
 
     def test_host_timeout_seed_round_trips_without_disabling_live_timeout(self) -> None:
-        s = _session(stdlib_root=_STDLIB_ROOT, shell_exec_timeout=0.0000001)
+        """The host seed is synthesized from the driver argument, and survives a source write."""
+        seeded = ("Some", "value", DecimalValue(Decimal("0.0000001")))
+        s = _session(shell_exec_timeout=0.0000001)
         _ok(s, "import std/config")
-
-        value = _read(s, "timeout")
-        assert isinstance(value, RecordValue)
-        assert value.fields["value"] == DecimalValue(Decimal("0.0000001"))
+        _assert_setting(s, "timeout", seeded)
         _ok(s, "std/config::timeout := std/config::timeout")
         assert _live_exec_timeout(s) == 0.0000001
 
+        _ok(s, "std/config::timeout := Some(99)")
         s.reset()
-        value = _ok(s, "import std/config\nstd/config::timeout").value
-        assert isinstance(value, RecordValue)
-        assert value.fields["value"] == DecimalValue(Decimal("0.0000001"))
-
-
-def _host_seeded_session(
-    stdlib_root: Path,
-    *,
-    strict_json: bool | None = None,
-    timeout: str | None = None,
-    trace: bool | None = None,
-    trace_file: str | None = None,
-    agent: str | None = None,
-    debug: bool | None = None,
-    parse_error_retries: int | None = None,
-) -> ReplSession:
-    """Build a session with explicit host seeds ONLY for the given keys.
-
-    ``agent`` is the raw ``AgentCommand`` command text, built into the
-    same typed ``Value`` seed ``--agent``/``[exec] agent``
-    decode into via ``cli_support.engine_seeds``.
-    """
-    raw: dict[str, object] = {}
-    if strict_json is not None:
-        raw["strict-json"] = strict_json
-    if timeout is not None:
-        raw["timeout"] = timeout
-    if trace is not None:
-        raw["trace"] = trace
-    if trace_file is not None:
-        raw["trace-file"] = trace_file
-    if debug is not None:
-        raw["debug"] = debug
-    if parse_error_retries is not None:
-        raw["parse-error-retries"] = parse_error_retries
-    engine_base = engine_config_values(raw)
-    if agent is not None:
-        engine_base["agent"] = agent_value("AgentCommand", command=agent)
-    return _session(
-        stdlib_root=stdlib_root,
-        default_strict_json=strict_json if strict_json is not None else False,
-        engine_base=engine_base,
-    )
+        _ok(s, "import std/config")
+        _assert_setting(s, "timeout", seeded)
+        assert _live_exec_timeout(s) == 0.0000001
 
 
 @pytest.fixture(scope="module")
@@ -350,99 +305,42 @@ def declared_defaults_stdlib(tmp_path_factory: pytest.TempPathFactory) -> Path:
     return stdlib_root
 
 
-_HOST_SEED_PRECEDENCE = [
-    pytest.param(
-        {"timeout": "3s"},
-        "timeout",
-        "Some(99)",
-        ("Some", "value", DecimalValue(Decimal("3"))),
-        id="timeout",
-    ),
-    pytest.param({"trace": True}, "trace", "false", BoolValue(True), id="trace"),
-    pytest.param(
-        {"trace_file": "host.jsonl"},
-        "trace-file",
-        'Some("written.jsonl")',
-        ("Some", "value", TextValue("host.jsonl")),
-        id="trace-file",
-    ),
-    pytest.param(
-        {"agent": "host"},
-        "agent",
-        'AgentCommand("written")',
-        ("AgentCommand", "command", TextValue("host")),
-        id="agent",
-    ),
-    pytest.param({"debug": True}, "debug", "false", BoolValue(True), id="debug"),
-    pytest.param(
-        {"parse_error_retries": 3},
-        "parse-error-retries",
-        "8",
-        IntValue(3),
-        id="parse-error-retries",
-    ),
-]
+# Per key: what a program writes over the host seed, and what a reset restores.
+_HOST_SEED_PRECEDENCE: dict[str, tuple[str, object]] = {
+    "timeout": ("Some(99)", ("Some", "value", DecimalValue(Decimal("3")))),
+    "trace": ("false", BoolValue(True)),
+    "trace-file": ('Some("written.jsonl")', ("Some", "value", TextValue("host.jsonl"))),
+    "agent": ('AgentCommand("written")', ("AgentCommand", "command", TextValue("host"))),
+    "debug": ("false", BoolValue(True)),
+    "parse-error-retries": ("8", IntValue(3)),
+}
 
 
 class TestResetHostSeedPrecedence:
     """A host-seeded key's ``:reset`` restores the host seed, discarding a source write.
 
-    ``strict-json`` (including a falsy ``False`` host seed) is pinned in
-    :class:`TestDefaultsAndSeeding` above; this class covers the remaining
-    other keys.  The ``timeout`` case seeds through ``engine_base`` (e.g.
-    CLI/config); the driver-argument channel gets its own test below.
+    ``strict-json`` (including a falsy ``False`` host seed) and the seed
+    synthesized from a driver argument are pinned in :class:`TestDefaultsAndSeeding`.
     """
 
-    @pytest.mark.parametrize(("seed", "key", "written", "expected"), _HOST_SEED_PRECEDENCE)
-    def test_host_seed_survives_a_source_write(
-        self, seed: dict[str, object], key: str, written: str, expected: object
-    ) -> None:
-        s = _host_seeded_session(_STDLIB_ROOT, **seed)
+    def test_host_seeds_survive_source_writes(self) -> None:
+        seeds = engine_config_values(
+            {
+                "timeout": "3s",
+                "trace": True,
+                "trace-file": "host.jsonl",
+                "debug": True,
+                "parse-error-retries": 3,
+            }
+        )
+        seeds["agent"] = agent_value("AgentCommand", command="host")
+        s = _session(engine_base=seeds)
         _ok(s, "import std/config")
-        _ok(s, f"std/config::{key} := {written}")
+        _write(s, {key: written for key, (written, _) in _HOST_SEED_PRECEDENCE.items()})
         s.reset()
         _ok(s, "import std/config")
-        _assert_setting(s, key, expected)
-
-    def test_timeout_driver_synthesized_host_seed_survives_a_source_write(self) -> None:
-        # No ``engine_base["timeout"]``: the host seed is synthesized from the
-        # ``shell_exec_timeout`` driver argument instead.
-        s = _session(shell_exec_timeout=0.0000001)
-        _ok(s, "import std/config")
-        _ok(s, "std/config::timeout := Some(99)")
-        s.reset()
-        _ok(s, "import std/config")
-        _assert_setting(s, "timeout", ("Some", "value", DecimalValue(Decimal("0.0000001"))))
-        assert _live_exec_timeout(s) == 0.0000001
-
-
-class TestTimeoutSeedWinsOverDriverArgument:
-    """An ``engine_base['timeout']`` seed wins over a disagreeing ``shell_exec_timeout``.
-
-    ``shell_exec_timeout`` reaches the session twice: once as the typed
-    ``engine_base`` seed mapping and once as the raw constructor argument,
-    which is only a fallback for an unseeded key. These tests deliberately
-    make the two disagree and pin that the timeout ``exec`` runs under follows
-    the seed, not the disagreeing argument.
-    """
-
-    def test_engine_base_seed_wins_over_the_shell_exec_timeout_argument(self) -> None:
-        s = _session(
-            stdlib_root=_STDLIB_ROOT,
-            shell_exec_timeout=30.0,
-            engine_base=engine_config_values({"timeout": "5s"}),
-        )
-        assert _live_exec_timeout(s) == 5.0
-
-    def test_engine_base_seed_of_none_wins_over_the_shell_exec_timeout_argument(self) -> None:
-        # An explicit empty ``Option`` (a "no timeout" host control) must win
-        # over a disagreeing non-``None`` scalar, same as every other case.
-        s = _session(
-            stdlib_root=_STDLIB_ROOT,
-            shell_exec_timeout=30.0,
-            engine_base=engine_config_values({"timeout": None}),
-        )
-        assert _live_exec_timeout(s) is None
+        for key, (_, expected) in _HOST_SEED_PRECEDENCE.items():
+            _assert_setting(s, key, expected)
 
 
 class TestSeedGovernsRuntimeEffectOverDriverArgument:
@@ -480,27 +378,16 @@ class TestSeedGovernsRuntimeEffectOverDriverArgument:
         assert _ok(s, 'let a: int = ask """how many"""').value == IntValue(42)
 
 
-_DECLARED_DEFAULT_PRECEDENCE = [
-    pytest.param("strict-json", "false", BoolValue(True), id="strict-json"),
-    pytest.param(
-        "timeout", "Some(99)", ("Some", "value", DecimalValue(Decimal("2"))), id="timeout"
-    ),
-    pytest.param("trace", "false", BoolValue(True), id="trace"),
-    pytest.param(
-        "trace-file",
-        'Some("written.jsonl")',
-        ("Some", "value", TextValue("declared.jsonl")),
-        id="trace-file",
-    ),
-    pytest.param(
-        "agent",
-        'AgentCommand("written")',
-        ("AgentCommand", "command", TextValue("declared")),
-        id="agent",
-    ),
-    pytest.param("debug", "false", BoolValue(True), id="debug"),
-    pytest.param("parse-error-retries", "8", IntValue(9), id="parse-error-retries"),
-]
+# Per key: what a program writes over the declared default, and what a reset restores.
+_DECLARED_DEFAULT_PRECEDENCE: dict[str, tuple[str, object]] = {
+    "strict-json": ("false", BoolValue(True)),
+    "timeout": ("Some(99)", ("Some", "value", DecimalValue(Decimal("2")))),
+    "trace": ("false", BoolValue(True)),
+    "trace-file": ('Some("written.jsonl")', ("Some", "value", TextValue("declared.jsonl"))),
+    "agent": ('AgentCommand("written")', ("AgentCommand", "command", TextValue("declared"))),
+    "debug": ("false", BoolValue(True)),
+    "parse-error-retries": ("8", IntValue(9)),
+}
 
 
 class TestResetDeclaredDefaultPrecedence:
@@ -511,16 +398,24 @@ class TestResetDeclaredDefaultPrecedence:
     floor instead of the declaration) would be caught.
     """
 
-    @pytest.mark.parametrize(("key", "written", "expected"), _DECLARED_DEFAULT_PRECEDENCE)
-    def test_declared_default_survives_a_source_write(
-        self, declared_defaults_stdlib: Path, key: str, written: str, expected: object
-    ) -> None:
-        s = _session(stdlib_root=declared_defaults_stdlib)
+    def test_declared_defaults_survive_source_writes(self, declared_defaults_stdlib: Path) -> None:
+        """A reset also reapplies the strict-json parsing and exec timeout of later entries."""
+        s = _session(stdlib_root=declared_defaults_stdlib, agent_dispatcher=_FencedAgent())
         _ok(s, "import std/config")
-        _ok(s, f"std/config::{key} := {written}")
+        assert _read(s, "strict-json") == BoolValue(True)
+        _write(s, {key: written for key, (written, _) in _DECLARED_DEFAULT_PRECEDENCE.items()})
+        assert _live_exec_timeout(s) == 99.0
+        assert _ok(s, 'let lenient: int = ask """how many"""').value == IntValue(42)
+
         s.reset()
+
+        assert _live_exec_timeout(s) == 2.0
+        result = s.eval_entry('let strict: int = ask """how many"""')
+        assert result.error is not None
+        assert "AgentParseError" in result.error.type_name
         _ok(s, "import std/config")
-        _assert_setting(s, key, expected)
+        for key, (_, expected) in _DECLARED_DEFAULT_PRECEDENCE.items():
+            _assert_setting(s, key, expected)
 
 
 class TestResetSeedWinsOverDriverArgument:
@@ -549,19 +444,14 @@ class TestResetSeedWinsOverDriverArgument:
         assert _read(s, "strict-json") == BoolValue(False)
 
     def test_timeout_seed_wins_over_the_driver_argument(self) -> None:
-        s = _session(
-            stdlib_root=_STDLIB_ROOT,
-            shell_exec_timeout=30.0,
-            engine_base=engine_config_values({"timeout": "5s"}),
-        )
+        s = _session(shell_exec_timeout=30.0, engine_base=engine_config_values({"timeout": "5s"}))
+        assert _live_exec_timeout(s) == 5.0
         _ok(s, "import std/config")
         _ok(s, "std/config::timeout := Some(99)")
         s.reset()
         assert _live_exec_timeout(s) == 5.0
         _ok(s, "import std/config")
-        value = _read(s, "timeout")
-        assert isinstance(value, RecordValue)
-        assert value.fields["value"] == DecimalValue(Decimal("5"))
+        _assert_setting(s, "timeout", ("Some", "value", DecimalValue(Decimal("5"))))
 
     def test_timeout_seeded_as_none_disables_the_timeout_across_reset(self) -> None:
         # An empty ``Option`` is an explicit "no timeout" control, so it must
@@ -581,37 +471,6 @@ class TestResetSeedWinsOverDriverArgument:
         assert isinstance(result.value, RecordValue)
         assert result.descriptors is not None
         assert _variant(result.value, result.descriptors) == "None"
-
-
-class TestResetRestoresMixedSeedOrigins:
-    """One ``:reset`` restores every key together, regardless of its origin.
-
-    The per-key tests above each isolate a single key against its own session.
-    Here one session holds a host seed for one key (``timeout``) AND a
-    ``std/config`` declared default learned from source for another
-    (``trace-file``); after a source write over both, one ``:reset`` restores both.
-    """
-
-    def test_reset_restores_a_cli_seeded_key_and_a_source_learned_declared_default(
-        self, declared_defaults_stdlib: Path
-    ) -> None:
-        s = _session(
-            stdlib_root=declared_defaults_stdlib,
-            engine_base=engine_config_values({"timeout": "5s"}),
-        )
-
-        _ok(s, "import std/config")
-        # trace-file's declared default is now learned from source (recorded
-        # into the seed); write over both keys before resetting.
-        _ok(s, "std/config::timeout := Some(9)")
-        _ok(s, 'std/config::trace-file := Some("written.jsonl")')
-        s.reset()
-
-        assert _live_exec_timeout(s) == 5.0
-        _ok(s, "import std/config")
-        value = _read(s, "trace-file")
-        assert isinstance(value, RecordValue)
-        assert value.fields["value"] == TextValue("declared.jsonl")
 
 
 # ---------------------------------------------------------------------------
@@ -703,22 +562,6 @@ class TestLiveHostReconfiguration:
         assert "untraced" not in text
 
 
-def test_reset_uses_declared_live_engine_defaults(declared_defaults_stdlib: Path) -> None:
-    """Reset reapplies the declared strict-json parsing and exec timeout to later entries."""
-    session = _session(stdlib_root=declared_defaults_stdlib, agent_dispatcher=_FencedAgent())
-    _ok(session, "import std/config")
-    _ok(session, "std/config::strict-json := false\nstd/config::timeout := Some(9)")
-    assert _live_exec_timeout(session) == 9.0
-    assert _ok(session, 'let lenient: int = ask """how many"""').value == IntValue(42)
-
-    session.reset()
-
-    assert _live_exec_timeout(session) == 2.0
-    result = session.eval_entry('let strict: int = ask """how many"""')
-    assert result.error is not None
-    assert "AgentParseError" in result.error.type_name
-
-
 # ---------------------------------------------------------------------------
 # Host-supplied agent seed (--agent / [exec] agent)
 # ---------------------------------------------------------------------------
@@ -733,39 +576,24 @@ class TestAgentSeedThreading:
     directly.
     """
 
-    def test_seed_is_observed_and_persists_across_entries(self) -> None:
+    def test_seed_persists_until_a_source_write_overrides_it(self) -> None:
         s = _unopened_session(
             engine_base={"agent": agent_value("AgentCommand", command="overridden")}
         )
         _ok(s, "import std/config")
-        result = _read_result(s, "agent")
-        assert isinstance(result.value, RecordValue)
-        assert result.descriptors is not None
-        assert _variant(result.value, result.descriptors) == "AgentCommand"
-        assert result.value.fields["command"] == TextValue("overridden")
-
-        _ok(s, "let unrelated = 1")
-        value = _read(s, "agent")
-        assert isinstance(value, RecordValue)
-        assert value.fields["command"] == TextValue("overridden")
-
-    def test_source_write_still_overrides_it_afterward(self) -> None:
-        s = _unopened_session(
-            engine_base={"agent": agent_value("AgentCommand", command="overridden")}
-        )
-        _ok(s, "import std/config")
+        _assert_setting(s, "agent", ("AgentCommand", "command", TextValue("overridden")))
         initial = _read_result(s, "agent")
         assert isinstance(initial.value, RecordValue)
         assert initial.descriptors is not None
         assert initial.descriptors.nominals[initial.value.nominal].display_name == (
             "Agent::AgentCommand"
         )
+
+        _ok(s, "let unrelated = 1")
+        _assert_setting(s, "agent", ("AgentCommand", "command", TextValue("overridden")))
+
         _ok(s, 'std/config::agent := AgentClaude("haiku", "low")')
-        result = _read_result(s, "agent")
-        assert isinstance(result.value, RecordValue)
-        assert result.descriptors is not None
-        assert _variant(result.value, result.descriptors) == "AgentClaude"
-        assert result.value.fields["model"] == TextValue("haiku")
+        _assert_setting(s, "agent", ("AgentClaude", "model", TextValue("haiku")))
 
     def test_malformed_command_text_is_rejected_at_the_first_entry(self) -> None:
         """A well-typed seed whose command text does not shell-split fails eagerly.

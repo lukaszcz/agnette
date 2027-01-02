@@ -9,6 +9,7 @@ The suite mirrors the architecture: AgL is tested pass by pass and by whole prog
 - **Commands** are tested at the CLI boundary; multi-command user workflows live in `tests/test_e2e.py`, which runs the checkout's CLI in separate processes.
 - **Domain and primitives** use real archives, manifests, git, filesystem, and loopback HTTP. Agents, unavailable tools, and remote HTTP are faked.
 - **Forking tests** run through the isolated runner, because AgL can fork only from a single-threaded process and xdist workers are not. The isolated runner and the e2e harness share a launcher that forks each run from a preloaded process; `AGM_TEST_NO_ZYGOTE` turns it off to prove that nothing depends on inherited state.
+- **Parallel runs** use one xdist worker per hardware thread. The controller prepares in the background what every worker needs: the compiled standard library and coverage's static analysis, the latter kept between runs in pytest's cache.
 
 ## Gates and Invariants
 
@@ -21,7 +22,7 @@ The suite mirrors the architecture: AgL is tested pass by pass and by whole prog
 - **Documentation** — every `agl` fence in the language reference and the tutorial runs through the static pipeline, and the strict docs build validates cross-links.
 - **Grammar conformance** — the portable highlighting grammar is compared with the exact lexical tier ([highlighting.md](highlighting.md)).
 - **AgL layout style** — `tools/agl_style.py` checks AgL sources, doc fences, and embedded test snippets.
-- **Bundled packages** — `just check-packages` checks every package in `packages/` and runs their AgL tests.
+- **Bundled packages** — `just check-packages` checks every package in `packages/`, allowing no unquoted exec hole, and runs their AgL tests.
 - **Test cost** — a per-test ceiling in CPU seconds, which vary far less with machine load than elapsed time does.
 
 The suite itself enforces:
@@ -38,7 +39,7 @@ Outside `just check`, `just test-neutral-tmp` finds assertions that pass only be
 - `tests/test_agl_*.py` — AgL pass suites; `tests/test_agl_e2e.py`, `test_agl_multifile.py` — acceptance suites over `tests/agl/`.
 - `tests/agl/scenario_harness.py`, `isolated_runner.py`, `module_graph.py`, `ir_harness.py` — corpus harness, isolated runner, pass-level helpers.
 - `tests/test_e2e.py` — command e2e suite; `tests/_zygote.py`, `_agm_zygote.py` — the shared launcher and its e2e client.
-- `tests/conftest.py`, `tests/_isolation.py`, `tests/_*_helpers.py` — shared fixtures, guards, and fakes; `_agl_testing_helpers.py` runs a single AgL `@test`.
+- `tests/conftest.py`, `tests/_stdlib_seed.py`, `tests/_isolation.py`, `tests/_*_helpers.py` — shared fixtures, the compiled library, guards, and fakes; `_agl_testing_helpers.py` runs a single AgL `@test`.
 - `tests/_command_coverage.py`, `_durations.py`, `_coverage_*.py` — command coverage, CPU cost, coverage support.
 - `tests/test_agl_highlight_*.py` — highlighting suites; `tools/highlight_*.py`, `config/{kde,textmate}/tests/` — native-engine harnesses.
 - `justfile` — all gates.

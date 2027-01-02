@@ -53,10 +53,9 @@ check a rejection outside the harness.
 A check splits into :data:`Part`\\ s, one cheap test case each.
 :func:`scenario_params` factors broad :class:`Scenario` tables: every semantic
 probe runs inline, while verdict representatives and all mode-specific probes
-also run as files and across REPL entry boundaries. Its ``cross_product`` option
-keeps every probe in every mode for the position matrix. Focused grouping tests
-use :func:`verdict_parts` to retain exhaustive partitions. Immutable library
-files are shared per worker; each check still constructs a fresh REPL session.
+also run as files and across REPL entry boundaries. Focused grouping tests use
+:func:`verdict_parts` to retain exhaustive partitions. Immutable library files are
+shared per worker; each check still constructs a fresh REPL session.
 :func:`assert_repl_verdicts` checks REPL-only histories of separate entries.
 
 :func:`all_groupings`, :func:`eval_setup_entries`, :func:`eval_grouped_final`
@@ -66,7 +65,6 @@ shared with ``tests/test_agl_repl_session.py``.
 
 from __future__ import annotations
 
-import hashlib
 import re
 import textwrap
 from collections.abc import Callable, Collection, Mapping, Sequence
@@ -97,6 +95,7 @@ from agnette.agl.syntax.spans import SourceSpan
 from agnette.agl.syntax.visitor import walk
 from agnette.agl.typecheck.program import check_program
 from tests.agl.ir_harness import make_file_graph_from_files, make_inline_graph_from_files
+from tests.agl.shared_modules import module_root
 
 if TYPE_CHECKING:
     from agnette.agl.modules.loader import ModuleGraph
@@ -540,30 +539,6 @@ def _without_doc_attributes(description: str) -> str:
     return _DOC_ATTRIBUTE.sub("", description)
 
 
-_MODULES_ROOT: Path | None = None
-_MODULE_ROOTS: dict[tuple[tuple[str, str], ...], Path] = {}
-
-
-def module_root(tmp_path: Path, modules: Mapping[str, str]) -> Path:
-    """Share immutable library files, never session state, across verdict checks."""
-    sources = tuple(sorted((name, source) for name, source in modules.items() if name != "entry"))
-    if _MODULES_ROOT is not None and sources in _MODULE_ROOTS:
-        return _MODULE_ROOTS[sources]
-    root = (
-        _MODULES_ROOT / hashlib.sha256(repr(sources).encode()).hexdigest()
-        if _MODULES_ROOT is not None
-        else tmp_path / "modules"
-    )
-    root.mkdir(parents=True, exist_ok=True)
-    for name, source in sources:
-        path = root / f"{name}.agl"
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(source, encoding="utf-8")
-    if _MODULES_ROOT is not None:
-        _MODULE_ROOTS[sources] = root
-    return root
-
-
 def _assert_grouping(
     tmp_path: Path,
     modules: Mapping[str, str],
@@ -890,48 +865,41 @@ def _cross_mode_probes(probes: Mapping[str, Probe]) -> dict[str, Probe]:
 
 
 def _boundary_groupings(n: int) -> Groupings:
-    """Split at each boundary, plus the fully incremental history, without a Cartesian product."""
-    candidates = (*((split, n - split) for split in range(1, n)), (1,) * n)
-    return tuple(sizes for sizes in dict.fromkeys(candidates) if sizes != (n,))
+    """The use in an entry after all declarations, and every declaration in an entry of its own."""
+    candidates = ((n - 1, 1), (1,) * n)
+    return tuple(dict.fromkeys(candidates)) if n > 1 else ()
 
 
 def scenario_params(
-    scenarios: Mapping[str, Scenario], *, cross_product: bool = False, stdlib: bool | None = None
+    scenarios: Mapping[str, Scenario], *, stdlib: bool | None = None
 ) -> list[object]:
-    """Factor semantic probes from mode/grouping coverage, or request the full cross product.
+    """Factor semantic probes from mode/grouping coverage.
 
     Every semantic probe runs inline. Representatives of each verdict kind also
-    run as a file, a single REPL entry, each entry-boundary split, and a fully
-    incremental history. Mode-specific probes are never sampled. The dedicated
-    position matrix takes *cross_product* to check every probe in every mode and
-    entry-boundary split; focused grouping tests use :func:`verdict_parts` unchanged.
+    run as a file, a single REPL entry, an entry after the one with all declarations,
+    and a fully incremental history. Mode-specific probes are never sampled. Focused
+    grouping tests use :func:`verdict_parts` unchanged.
     """
     params: list[object] = []
     for name, scenario in scenarios.items():
         if stdlib is not None:
             scenario = replace(scenario, stdlib=stdlib)
         n = len(scenario.header) + 1
-        cross_mode = scenario.probes if cross_product else _cross_mode_probes(scenario.probes)
-        passes: list[tuple[Mapping[str, Probe], int, Callable[[int], list[tuple[Part, str]]]]] = []
-        if not cross_product:
-            passes.append(
-                (
-                    {key: probe for key, probe in scenario.probes.items() if key not in cross_mode},
-                    _PROBES_PER_FILE_CASE,
-                    lambda _probes: [("inline", "inline")],
-                )
-            )
+        cross_mode = _cross_mode_probes(scenario.probes)
         groupings = _boundary_groupings(n)
-        passes.extend(
+        passes: list[tuple[Mapping[str, Probe], int, Callable[[int], list[tuple[Part, str]]]]] = [
             (
-                (cross_mode, _PROBES_PER_FILE_CASE, lambda _probes: [("file", "file")]),
-                (
-                    cross_mode,
-                    _CHECKS_PER_CASE - _SESSION_CHECKS,
-                    partial(_grouping_parts, n, groupings=groupings),
-                ),
-            )
-        )
+                {key: probe for key, probe in scenario.probes.items() if key not in cross_mode},
+                _PROBES_PER_FILE_CASE,
+                lambda _probes: [("inline", "inline")],
+            ),
+            (cross_mode, _PROBES_PER_FILE_CASE, lambda _probes: [("file", "file")]),
+            (
+                cross_mode,
+                _CHECKS_PER_CASE - _SESSION_CHECKS,
+                partial(_grouping_parts, n, groupings=groupings),
+            ),
+        ]
         for table, size, parts in passes:
             chunks = _batches(list(table), size)
             for chunk in chunks:

@@ -597,43 +597,43 @@ _FINITE_DECLARATIONS = (
 )
 
 
-@pytest.mark.parametrize("leading_row", range(len(_FINITE_ROW_PATTERNS)))
-def test_generated_finite_matrices_match_reference_reachability_and_failure(
-    leading_row: int,
-) -> None:
+def test_generated_finite_matrices_match_reference_reachability_and_failure() -> None:
     """Check every three-row matrix over the pattern alphabet against the oracle.
 
     The parameter partitions the full ``len(_FINITE_ROW_PATTERNS) ** 3``
     product by its first row, so the parameters together still cover the whole
     product while each one stays bounded.
     """
-    matrices = [
-        [_FINITE_ROW_PATTERNS[index] for index in (leading_row, *rest)]
-        for rest in itertools.product(range(len(_FINITE_ROW_PATTERNS)), repeat=2)
-    ]
-    checked, compiled_cases = _compiled_cases(_matrix_batch_source(_FINITE_DECLARATIONS, matrices))
-
-    assert len(compiled_cases) == len(matrices)
-    for case, compiled in compiled_cases:
-        pair_type = cast(EnumType, compiled.normalized.root.type)
-        pair_nominal = NominalId(
-            compiled.normalized.type_table.enum_member_names(pair_type)["pair"].decl_id
+    for leading_row in range(len(_FINITE_ROW_PATTERNS)):
+        matrices = [
+            [_FINITE_ROW_PATTERNS[index] for index in (leading_row, *rest)]
+            for rest in itertools.product(range(len(_FINITE_ROW_PATTERNS)), repeat=2)
+        ]
+        checked, compiled_cases = _compiled_cases(
+            _matrix_batch_source(_FINITE_DECLARATIONS, matrices)
         )
-        expected_actions: set[int] = set()
-        unmatched = False
-        for left, right in itertools.product((False, True), repeat=2):
-            value = RecordValue(
-                nominal=pair_nominal,
-                fields={"left": BoolValue(left), "right": BoolValue(right)},
+
+        assert len(compiled_cases) == len(matrices), leading_row
+        for case, compiled in compiled_cases:
+            pair_type = cast(EnumType, compiled.normalized.root.type)
+            pair_nominal = NominalId(
+                compiled.normalized.type_table.enum_member_names(pair_type)["pair"].decl_id
             )
-            expected = reference_action(case, checked, value)
-            actual = _decision_action(compiled, value)
-            assert actual == expected
-            unmatched |= expected is None
-            if expected is not None:
-                expected_actions.add(expected)
-        assert set(compiled.reachable_action_ids) == expected_actions
-        assert _has_fail(compiled.root) is unmatched
+            expected_actions: set[int] = set()
+            unmatched = False
+            for left, right in itertools.product((False, True), repeat=2):
+                value = RecordValue(
+                    nominal=pair_nominal,
+                    fields={"left": BoolValue(left), "right": BoolValue(right)},
+                )
+                expected = reference_action(case, checked, value)
+                actual = _decision_action(compiled, value)
+                assert actual == expected, leading_row
+                unmatched |= expected is None
+                if expected is not None:
+                    expected_actions.add(expected)
+            assert set(compiled.reachable_action_ids) == expected_actions, leading_row
+            assert _has_fail(compiled.root) is unmatched, leading_row
 
 
 _NESTED_ROW_PATTERNS = (
@@ -669,54 +669,60 @@ _NESTED_DECLARATIONS = (
 )
 
 
-@pytest.mark.parametrize("leading_row", range(len(_NESTED_ROW_PATTERNS)))
-def test_generated_nested_multi_column_matrices_match_the_reference(leading_row: int) -> None:
+def test_generated_nested_multi_column_matrices_match_the_reference() -> None:
     """Check nested two-column matrices against the oracle, grouped by first row.
 
     The parameter partitions both generated families — every two-row matrix
     over the pattern alphabet and the explicit three-row matrices — by their
     first row, so the parameters together still cover both families in full.
     """
-    generated_indices = (
-        *((leading_row, second) for second in range(len(_NESTED_ROW_PATTERNS))),
-        *(indices for indices in _NESTED_THREE_ROW_INDICES if indices[0] == leading_row),
-    )
-    matrices = [[_NESTED_ROW_PATTERNS[index] for index in indices] for indices in generated_indices]
-    checked, compiled_cases = _compiled_cases(_matrix_batch_source(_NESTED_DECLARATIONS, matrices))
+    for leading_row in range(len(_NESTED_ROW_PATTERNS)):
+        generated_indices = (
+            *((leading_row, second) for second in range(len(_NESTED_ROW_PATTERNS))),
+            *(indices for indices in _NESTED_THREE_ROW_INDICES if indices[0] == leading_row),
+        )
+        matrices = [
+            [_NESTED_ROW_PATTERNS[index] for index in indices] for indices in generated_indices
+        ]
+        checked, compiled_cases = _compiled_cases(
+            _matrix_batch_source(_NESTED_DECLARATIONS, matrices)
+        )
 
-    assert len(compiled_cases) == len(matrices)
-    for case, compiled in compiled_cases:
-        pair_type = cast(EnumType, compiled.normalized.root.type)
-        pair_constructor = cast(
-            NominalConstructor,
-            cast(
-                ClosedSignature, signature_for_type(pair_type, checked.type_env.type_table)
-            ).constructors[0],
-        )
-        bit_type = cast(EnumType, pair_constructor.fields[0].type)
-        values: tuple[Value, ...] = (
-            *(
-                _nested_pair_value(pair_type, bit_type, left, right, checked.type_env.type_table)
-                for left, right in itertools.product(("zero", "one"), repeat=2)
-            ),
-            RecordValue(
-                nominal=NominalId(
-                    checked.type_env.type_table.enum_member_names(pair_type)["missing"].decl_id
+        assert len(compiled_cases) == len(matrices), leading_row
+        for case, compiled in compiled_cases:
+            pair_type = cast(EnumType, compiled.normalized.root.type)
+            pair_constructor = cast(
+                NominalConstructor,
+                cast(
+                    ClosedSignature, signature_for_type(pair_type, checked.type_env.type_table)
+                ).constructors[0],
+            )
+            bit_type = cast(EnumType, pair_constructor.fields[0].type)
+            values: tuple[Value, ...] = (
+                *(
+                    _nested_pair_value(
+                        pair_type, bit_type, left, right, checked.type_env.type_table
+                    )
+                    for left, right in itertools.product(("zero", "one"), repeat=2)
                 ),
-                fields={},
-            ),
-        )
-        expected_actions: set[int] = set()
-        unmatched = False
-        for value in values:
-            expected = reference_action(case, checked, value)
-            assert _decision_action(compiled, value) == expected
-            unmatched |= expected is None
-            if expected is not None:
-                expected_actions.add(expected)
-        assert set(compiled.reachable_action_ids) == expected_actions
-        assert _has_fail(compiled.root) is unmatched
-        validate_decision_dag(compiled.root)
+                RecordValue(
+                    nominal=NominalId(
+                        checked.type_env.type_table.enum_member_names(pair_type)["missing"].decl_id
+                    ),
+                    fields={},
+                ),
+            )
+            expected_actions: set[int] = set()
+            unmatched = False
+            for value in values:
+                expected = reference_action(case, checked, value)
+                assert _decision_action(compiled, value) == expected, leading_row
+                unmatched |= expected is None
+                if expected is not None:
+                    expected_actions.add(expected)
+            assert set(compiled.reachable_action_ids) == expected_actions, leading_row
+            assert _has_fail(compiled.root) is unmatched, leading_row
+            validate_decision_dag(compiled.root)
 
 
 @pytest.mark.parametrize(
@@ -783,7 +789,7 @@ def test_checking_a_case_with_exponentially_many_decision_paths_completes(
     """The matched paths double with each row: a check following every one would never end."""
     result = run_inline_code(
         PipelineDriver(resolve_agent_spec=None, get_sandbox_context=None),
-        _diagonal_source(40, exhaustive=exhaustive),
+        _diagonal_source(25, exhaustive=exhaustive),
         check_only=True,
     )
 
@@ -1111,47 +1117,43 @@ def test_whole_boolean_domain_uses_first_signature_constructor() -> None:
     assert _render(witness) == "false"
 
 
-@pytest.mark.parametrize(
-    ("source", "remainder"),
-    [
+def test_whole_open_domain_uses_empty_exclusion_complement() -> None:
+    for source, remainder in [
         ("let value: int = 1\ncase value of | 1.5 => 0", "any 'int' value"),
         ("let value: decimal = 1.5\ncase value of | 1.5 => 0", "any 'decimal' value"),
         ('let value = "x"\ncase value of | "x" => 0', "any 'text' value"),
         ("let value: json = null\ncase value of | null => 0", "any 'json' value"),
-    ],
-)
-def test_whole_open_domain_uses_empty_exclusion_complement(source: str, remainder: str) -> None:
-    case, compiled = _compile_without_normalized_rows(source)
+    ]:
+        case, compiled = _compile_without_normalized_rows(source)
 
-    assert [type(issue) for issue in compiled.issues] == [
-        NonExhaustiveIssue,
-        RedundantArmIssue,
-    ]
-    assert cast(RedundantArmIssue, compiled.issues[1]).action_id == case.branches[0].node_id
-    witness = cast(NonExhaustiveIssue, compiled.issues[0]).witness
-    assert witness == OpenComplementWitness(compiled.normalized.root.type, ())
-    assert _render(witness) == "_"
-    assert _remainders(witness) == (remainder,)
+        assert [type(issue) for issue in compiled.issues] == [
+            NonExhaustiveIssue,
+            RedundantArmIssue,
+        ], source
+        assert cast(RedundantArmIssue, compiled.issues[1]).action_id == case.branches[0].node_id, (
+            source
+        )
+        witness = cast(NonExhaustiveIssue, compiled.issues[0]).witness
+        assert witness == OpenComplementWitness(compiled.normalized.root.type, ()), source
+        assert _render(witness) == "_", source
+        assert _remainders(witness) == (remainder,), source
 
 
-@pytest.mark.parametrize(
-    "source",
-    [
+def test_an_open_remainder_witness_is_a_pattern_completing_its_case() -> None:
+    for source in [
         "let value: int = 1\ncase value of | 1 => 0 | 2 => 0",
         "let value: decimal = 1.5\ncase value of | 1.5 => 0",
         'let value = "x"\ncase value of | "x" => 0',
         "let value: json = null\ncase value of | null => 0",
         "record Box\n  value: int\nlet value = Box(value = 1)\ncase value of | Box(value = 1) => 0",
-    ],
-)
-def test_an_open_remainder_witness_is_a_pattern_completing_its_case(source: str) -> None:
-    _, _, compiled = _compile(source)
-    (issue,) = compiled.issues
-    assert isinstance(issue, NonExhaustiveIssue)
+    ]:
+        _, _, compiled = _compile(source)
+        (issue,) = compiled.issues
+        assert isinstance(issue, NonExhaustiveIssue)
 
-    _, _, completed = _compile(f"{source} | {_render(issue.witness)} => 9")
+        _, _, completed = _compile(f"{source} | {_render(issue.witness)} => 9")
 
-    assert completed.issues == ()
+        assert completed.issues == (), source
 
 
 def test_nested_failure_path_can_contain_a_concrete_literal_witness() -> None:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+from collections.abc import Mapping
 from pathlib import Path
 
 import pytest
@@ -32,38 +33,42 @@ _TREE = {
 }
 
 
-@pytest.mark.parametrize(
-    ("incomplete", "expected"),
-    [
-        ("src/a", ["src/api/", "src/app.py"]),
-        ("src/api/", ["src/api/routes.py"]),
-        ("src/", ["src/api/", "src/app.py"]),
-        ("src/.", ["src/.env"]),
-        ("~/", ["~/notes/"]),
-        ("~/notes/", ["~/notes/a.txt"]),
-        ("missing/a", []),
-    ],
-)
-def test_a_path_completes_filesystem_entries(
-    tmp_path: Path, incomplete: str, expected: list[str]
-) -> None:
-    assert complete_branch(tmp_path, _PATH, incomplete, files=_TREE) == expected
+def _answers_of(
+    tmp_path: Path,
+    programs: Mapping[str, str],
+    expected: Mapping[tuple[str, str], list[str]],
+    files: Mapping[str, str],
+) -> dict[tuple[str, str], list[str]]:
+    """Complete ``--branch`` of one of *programs*, by name, for each query of *expected*."""
+    answers = shell_answers(
+        tmp_path,
+        [(["exec", f"{name}.agl", "--branch"], word) for name, word in expected],
+        files={**files, **{f"{name}.agl": source for name, source in programs.items()}},
+    )
+    return dict(zip(expected, answers, strict=True))
 
 
-@pytest.mark.parametrize(
-    ("type_", "default", "prelude"),
-    [
-        pytest.param("Option[path]", "None", "", id="option"),
-        pytest.param("Optional[path]", "Default", "", id="optional"),
-        pytest.param("Source", '"x"', "type Source = path\n", id="alias"),
-    ],
-)
-def test_types_made_of_path_complete_alike(
-    tmp_path: Path, type_: str, default: str, prelude: str
-) -> None:
-    source = _program(type_, default, prelude=prelude)
+def test_paths_and_types_made_of_them_complete_filesystem_entries(tmp_path: Path) -> None:
+    programs = {
+        "plain": _PATH,
+        "option": _program("Option[path]", "None"),
+        "optional": _program("Optional[path]", "Default"),
+        "alias": _program("Source", '"x"', prelude="type Source = path\n"),
+    }
+    expected = {
+        ("plain", "src/a"): ["src/api/", "src/app.py"],
+        ("plain", "src/api/"): ["src/api/routes.py"],
+        ("plain", "src/"): ["src/api/", "src/app.py"],
+        ("plain", "src/."): ["src/.env"],
+        ("plain", "~/"): ["~/notes/"],
+        ("plain", "~/notes/"): ["~/notes/a.txt"],
+        ("plain", "missing/a"): [],
+        ("option", "src/ap"): ["src/api/", "src/app.py"],
+        ("optional", "src/ap"): ["src/api/", "src/app.py"],
+        ("alias", "src/ap"): ["src/api/", "src/app.py"],
+    }
 
-    assert complete_branch(tmp_path, source, "src/ap", files=_TREE) == ["src/api/", "src/app.py"]
+    assert _answers_of(tmp_path, programs, expected, _TREE) == expected
 
 
 def test_engine_settings_beside_a_program_complete_paths_and_durations(tmp_path: Path) -> None:
@@ -78,26 +83,21 @@ def test_engine_settings_beside_a_program_complete_paths_and_durations(tmp_path:
     assert found == [["src/api/", "src/app.py"], ["5s", "5m", "5h"]]
 
 
-@pytest.mark.parametrize(
-    ("incomplete", "expected"),
-    [
-        ("5", ["5s", "5m", "5h"]),
-        ("1.5", ["1.5s", "1.5m", "1.5h"]),
-        ("5m", ["5m"]),
-        ("", []),
-        ("soon", []),
-    ],
-)
-def test_a_duration_completes_units_after_a_number(
-    tmp_path: Path, incomplete: str, expected: list[str]
-) -> None:
-    assert complete_branch(tmp_path, _DURATION, incomplete) == expected
+def test_a_duration_completes_units_after_a_number(tmp_path: Path) -> None:
+    programs = {
+        "plain": _DURATION,
+        "option": _program("Option[duration]", "None", prelude="import std/time::duration\n"),
+    }
+    expected = {
+        ("plain", "5"): ["5s", "5m", "5h"],
+        ("plain", "1.5"): ["1.5s", "1.5m", "1.5h"],
+        ("plain", "5m"): ["5m"],
+        ("plain", ""): [],
+        ("plain", "soon"): [],
+        ("option", "2"): ["2s", "2m", "2h"],
+    }
 
-
-def test_an_optional_duration_completes_alike(tmp_path: Path) -> None:
-    source = _program("Option[duration]", "None", prelude="import std/time::duration\n")
-
-    assert complete_branch(tmp_path, source, "2") == ["2s", "2m", "2h"]
+    assert _answers_of(tmp_path, programs, expected, {}) == expected
 
 
 def _repository_with_every_ref(tmp_path: Path) -> Path:
@@ -114,40 +114,37 @@ _REFS = ["HEAD", "local", "main", "heads/v1", "origin/main", "origin/topic", "ta
 
 def test_a_ref_completes_head_branches_and_tags(tmp_path: Path) -> None:
     repo = _repository_with_every_ref(tmp_path)
+    programs = {
+        "plain": _REF,
+        "option": _program("Option[ref]", "None", prelude="import std/git::ref\n"),
+    }
+    expected = {
+        ("plain", ""): _REFS,
+        ("option", "origin/"): ["origin/main", "origin/topic"],
+    }
 
-    assert complete_branch(repo, _REF) == _REFS
+    assert _answers_of(repo, programs, expected, {}) == expected
 
 
-def test_ref_completion_preserves_tag_named_at(tmp_path: Path) -> None:
+def test_ref_completion_preserves_tags_named_like_a_revision(tmp_path: Path) -> None:
     repo = _repository_with_every_ref(tmp_path)
     env = dict(os.environ)
+
+    def commit_of(revision: str) -> str:
+        return subprocess.check_output(
+            ["git", "rev-parse", f"{revision}^{{commit}}"], cwd=repo, env=env, text=True
+        ).strip()
+
+    first = commit_of("HEAD")
     git_run(repo, ["tag", "@"], env)
-    git_run(repo, ["commit", "--allow-empty", "-qm", "new head"], env)
-
-    candidates = complete_branch(repo, _REF)
-    assert "refs/tags/@" in candidates
-    assert "@" not in candidates
-    tag = subprocess.check_output(["git", "rev-parse", "refs/tags/@"], cwd=repo, env=env)
-    head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo, env=env)
-    assert tag != head
-
-
-def test_ref_completion_preserves_hash_named_tag(tmp_path: Path) -> None:
-    repo = _repository_with_every_ref(tmp_path)
-    env = dict(os.environ)
-    first = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo, text=True).strip()
     git_run(repo, ["commit", "--allow-empty", "-qm", "second"], env)
     git_run(repo, ["tag", first], env)
+    assert (commit_of("refs/tags/@"), commit_of(f"refs/tags/{first}")) == (first, commit_of("HEAD"))
 
     candidates = complete_branch(repo, _REF)
-    assert f"refs/tags/{first}" in candidates
-    assert first not in candidates
-    assert (
-        subprocess.check_output(
-            ["git", "rev-parse", f"refs/tags/{first}^{{commit}}"], cwd=repo, text=True
-        ).strip()
-        != first
-    )
+
+    assert {"refs/tags/@", f"refs/tags/{first}"} <= set(candidates)
+    assert not {"@", first} & set(candidates)
 
 
 @pytest.mark.skipif(os.name == "nt", reason="non-UTF-8 ref names require POSIX byte arguments")
@@ -161,13 +158,6 @@ def test_ref_completion_omits_invalid_utf8_without_losing_valid_refs(tmp_path: P
     git_run(repo, ["pack-refs", "--all"], dict(os.environ))
 
     assert complete_branch(repo, _REF) == [*_REFS[:4], "valid-\ufffd", *_REFS[4:]]
-
-
-def test_an_optional_ref_completes_alike(tmp_path: Path) -> None:
-    repo = _repository_with_every_ref(tmp_path)
-    source = _program("Option[ref]", "None", prelude="import std/git::ref\n")
-
-    assert complete_branch(repo, source, "origin/") == ["origin/main", "origin/topic"]
 
 
 def test_an_empty_repository_has_only_head(tmp_path: Path) -> None:

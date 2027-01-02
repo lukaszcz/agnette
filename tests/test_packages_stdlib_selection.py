@@ -8,7 +8,7 @@ import shutil
 import subprocess
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from types import SimpleNamespace
 from typing import IO, Any
@@ -30,13 +30,45 @@ from agnette.packages.activation import ActivationIndex, ActivePackage, write_ac
 from agnette.packages.install import refresh_managed_stdlib
 from agnette.packages.layout import RECORD_NAME
 from agnette.packages.record import read_record, write_record
-from agnette.packages.store import global_store
+from agnette.packages.store import PackageStore, global_store
 from agnette.version import AGM_VERSION
-from tests._package_helpers import install_directory, write_installed_package
+from tests._light_package_env import use_small_stdlib, use_whole_stdlib, write_small_stdlib
+from tests._package_helpers import install_directory, write_installed_package, write_tree
 from tests._timeouts import DEADLOCK_TIMEOUT
 
-_REPO_ROOT = Path(__file__).resolve().parents[1]
+_REPO_STDLIB = Path(__file__).resolve().parents[1] / "packages" / "stdlib"
 _STD = semver.Version.parse(AGM_VERSION)
+
+
+@pytest.fixture(autouse=True)
+def small_stdlib(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> None:
+    use_small_stdlib(monkeypatch, tmp_path_factory)
+
+
+@pytest.fixture
+def copy_stdlib() -> Callable[[Path], Path]:
+    """Return a writer of a small standard library into a directory a test may edit."""
+    return write_small_stdlib
+
+
+@pytest.fixture
+def install_store_stdlib(
+    tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+) -> Callable[..., Path]:
+    """Return an installer of the managed ``std`` into a test's store, yielding its tree.
+
+    It installs the shipped library: the small one or, with *files* (relative path to text),
+    an editable copy of it carrying them, which is shipped from then on.
+    """
+
+    def install(store: PackageStore, *, files: Mapping[str, str] | None = None) -> Path:
+        if files is not None:
+            shipped = write_small_stdlib(tmp_path_factory.mktemp("shipped"))
+            write_tree(shipped, files)
+            monkeypatch.setattr(stdlib_locator, "shipped_stdlib_root", lambda: shipped)
+        return refresh_managed_stdlib(store, stdlib_locator.shipped_stdlib_root()).root
+
+    return install
 
 
 class TestResolveStdlibRoot:
@@ -59,7 +91,7 @@ class TestResolveStdlibRoot:
 
         selection = select_stdlib_root(home=home, env={})
 
-        assert selection.root == _REPO_ROOT / "packages" / "stdlib"
+        assert selection.root == stdlib_locator.shipped_stdlib_root()
         assert selection.installed
 
     def test_edited_store_stdlib_is_bypassed_until_reinstalled(
@@ -83,7 +115,7 @@ class TestResolveStdlibRoot:
         store_stdlib = install_store_stdlib(global_store(home=home, env={}))
         (store_stdlib / RECORD_NAME).unlink()
 
-        assert select_stdlib_root(home=home, env={}).root == _REPO_ROOT / "packages" / "stdlib"
+        assert select_stdlib_root(home=home, env={}).root == stdlib_locator.shipped_stdlib_root()
 
     @pytest.mark.parametrize("metadata", ["record", "signature", "source-manifest"])
     def test_store_stdlib_does_not_read_fifo_metadata(
@@ -134,7 +166,7 @@ class TestResolveStdlibRoot:
         """The selector and ``refresh_managed_stdlib`` agree on the content identity."""
         home = tmp_path / "home"
         store = global_store(home=home, env={})
-        refresh_managed_stdlib(store, _REPO_ROOT / "packages" / "stdlib")
+        refresh_managed_stdlib(store, stdlib_locator.shipped_stdlib_root())
 
         selection = select_stdlib_root(home=home, env={})
 
@@ -306,7 +338,7 @@ class TestResolveStdlibRoot:
         install_store_stdlib(store)
         store.source_manifest_digest_path("std", semver.Version.parse(AGM_VERSION)).unlink()
 
-        assert select_stdlib_root(home=home, env={}).root == _REPO_ROOT / "packages" / "stdlib"
+        assert select_stdlib_root(home=home, env={}).root == stdlib_locator.shipped_stdlib_root()
 
     def test_renaming_a_shipped_file_bypasses_the_installed_copy(
         self, tmp_path: Path, install_store_stdlib: Callable[..., Path]
@@ -399,14 +431,17 @@ class TestResolveStdlibRoot:
         assert AGM_VERSION in message
         assert "just install" in message
 
-    def test_missing_active_store_tree_falls_back_to_repo_checkout(self, tmp_path: Path) -> None:
+    def test_missing_active_store_tree_falls_back_to_repo_checkout(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        use_whole_stdlib(monkeypatch)
         home = tmp_path / "home"
         write_activation_index(
             global_store(home=home, env={}),
             ActivationIndex({"std": ActivePackage(semver.Version.parse(AGM_VERSION))}),
         )
 
-        assert select_stdlib_root(home=home, env={}).root == _REPO_ROOT / "packages" / "stdlib"
+        assert select_stdlib_root(home=home, env={}).root == _REPO_STDLIB
 
     def test_unreadable_active_store_stdlib_manifest_reports_a_resolution_error(
         self, tmp_path: Path, install_store_stdlib: Callable[..., Path]
@@ -491,15 +526,19 @@ class TestResolveStdlibRoot:
 
         assert result == synthetic_stdlib
 
-    def test_missing_active_store_stdlib_falls_back_to_repo_checkout(self, tmp_path: Path) -> None:
+    def test_missing_active_store_stdlib_falls_back_to_repo_checkout(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        use_whole_stdlib(monkeypatch)
         home = tmp_path / "home"
         home.mkdir()
 
-        assert select_stdlib_root(home=home, env={}).root == _REPO_ROOT / "packages" / "stdlib"
+        assert select_stdlib_root(home=home, env={}).root == _REPO_STDLIB
 
     def test_missing_shipped_stdlib_fails_cleanly(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
+        use_whole_stdlib(monkeypatch)
         locator = tmp_path / "site-packages" / "agnette" / "stdlib_locator.py"
         locator.parent.mkdir(parents=True)
         monkeypatch.setattr(stdlib_locator, "__file__", str(locator))
@@ -510,6 +549,7 @@ class TestResolveStdlibRoot:
     def test_clean_wheel_context_falls_back_to_bundled_stdlib(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
+        use_whole_stdlib(monkeypatch)
         locator = tmp_path / "site-packages" / "agnette" / "stdlib_locator.py"
         bundled_stdlib = locator.parent / "stdlib"
         bundled_stdlib.mkdir(parents=True)
@@ -1192,7 +1232,7 @@ class TestShippedSignatureFastPath:
         self, tmp_path: Path
     ) -> None:
         store = global_store(home=tmp_path / "home", env={})
-        shipped = _REPO_ROOT / "packages" / "stdlib"
+        shipped = stdlib_locator.shipped_stdlib_root()
         refresh_managed_stdlib(store, shipped)
         sidecar = store.shipped_signature_path("std", _STD)
         assert not sidecar.exists()
@@ -1322,7 +1362,7 @@ class TestStdlibOrigin:
     def test_the_shipped_tree_is_installed(self, tmp_path: Path) -> None:
         selection = select_stdlib_root(home=tmp_path / "home", env={})
 
-        assert (selection.root, selection.installed) == (_REPO_ROOT / "packages" / "stdlib", True)
+        assert (selection.root, selection.installed) == (stdlib_locator.shipped_stdlib_root(), True)
 
     def test_a_development_std_checkout_is_local(
         self, tmp_path: Path, install_store_stdlib: Callable[..., Path]

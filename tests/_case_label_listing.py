@@ -29,10 +29,14 @@ class Listing:
     err: str
 
     @property
-    def labels(self) -> tuple[str, ...]:
-        """The label of each listed case of the test ``check``."""
-        names = [shlex.split(line)[0] for line in self.out.splitlines()]
-        return tuple(name.partition("::check[")[2].removesuffix("]") for name in names)
+    def labels(self) -> dict[str, tuple[str, ...]]:
+        """The labels of the listed cases of each test function."""
+        labels: dict[str, tuple[str, ...]] = {}
+        for line in self.out.splitlines():
+            test, _, label = shlex.split(line)[0].partition("[")
+            function = test.rpartition("::")[2]
+            labels[function] = (*labels.get(function, ()), label.removesuffix("]"))
+        return labels
 
 
 def _shared_clock() -> memoryview[float]:

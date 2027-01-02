@@ -10,7 +10,7 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
 import pytest
@@ -89,22 +89,41 @@ assert not loaded, loaded
 """
 
 
-@pytest.mark.parametrize(
-    ("command", "installed_std"),
-    [
-        (["exec", "-c", 'print "Hello"'], False),
-        (["exec", "-c", 'print "Hello"'], True),
-        (["--version"], False),
-    ],
-)
+def _run(
+    command: Sequence[str], cwd: Path, env: Mapping[str, str], deferred: Sequence[str] = ()
+) -> subprocess.CompletedProcess[str]:
+    """Run ``agm`` in a process of its own, which fails if it loads any of *deferred*."""
+    return subprocess.run(
+        [sys.executable, "-c", _RUN.format(deferred=tuple(deferred)), *command],
+        cwd=cwd,
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+
+
+def _failures(
+    expected: Mapping[tuple[str, ...], str],
+    cwd: Path,
+    env: Mapping[str, str],
+    deferred: Sequence[str],
+) -> dict[tuple[str, ...], str]:
+    """Run each command of *expected* without *deferred*; return what went wrong, by command."""
+    runs = {command: _run(command, cwd, env, deferred) for command in expected}
+    return {
+        command: run.stderr or f"printed {run.stdout!r}"
+        for command, run in runs.items()
+        if (run.returncode, run.stdout) != (0, expected[command])
+    }
+
+
+@pytest.mark.parametrize("installed_std", [False, True])
 def test_a_repeated_trivial_run_imports_no_deferred_module(
     tmp_path: Path,
     env: dict[str, str],
     install_store_stdlib: Callable[..., Path],
-    command: list[str],
     installed_std: bool,
 ) -> None:
-    run_env = {**env, "XDG_CACHE_HOME": str(tmp_path / "cache")}
     # Configured settings are validated on every run, so a repeated one validates its values again.
     config = Path(env["HOME"]) / ".agm" / "config.toml"
     config.parent.mkdir()
@@ -112,15 +131,12 @@ def test_a_repeated_trivial_run_imports_no_deferred_module(
     if installed_std:
         install_store_stdlib(global_store(home=Path(env["HOME"]), env=env))
         # The suite pins the shipped tree; a user's run selects the installed copy.
-        del run_env["AGM_STDLIB"]
-    argv = [sys.executable, "-c", _RUN.format(deferred=()), *command]
-    warm = subprocess.run(argv, cwd=tmp_path, env=run_env, capture_output=True, text=True)
+        del env["AGM_STDLIB"]
+    command = ("exec", "-c", 'print "Hello"')
+    warm = _run(command, tmp_path, env)
     assert warm.returncode == 0, warm.stderr
 
-    argv = [sys.executable, "-c", _RUN.format(deferred=_DEFERRED), *command]
-    result = subprocess.run(argv, cwd=tmp_path, env=run_env, capture_output=True, text=True)
-
-    assert result.returncode == 0, result.stderr
+    assert _failures({command: "Hello\n"}, tmp_path, env, _DEFERRED) == {}
 
 
 _PACKAGE = {
@@ -166,84 +182,40 @@ def test_valid_agent_answers_load_no_validation_library(
         "reviewer",
         """#!/bin/sh\necho '{"issues": [{"severity": "HIGH", "line": 7}]}'\n""",
     )
+    env["PATH"] = f"{tmp_path / 'bin'}{os.pathsep}{env['PATH']}"
+    command = ("review", "--sandbox", "none", "reviewer")
+    warm = _run(command, tmp_path, env)
+    assert (warm.returncode, warm.stdout) == (0, "7\n"), warm.stderr
+
     unused = ("jsonschema", "json_repair", "typer", "inspect")
-    run_env = {
-        **env,
-        "PATH": f"{tmp_path / 'bin'}{os.pathsep}{env['PATH']}",
-        "XDG_CACHE_HOME": str(tmp_path / "cache"),
-    }
-
-    results = [
-        subprocess.run(
-            [sys.executable, "-c", script, "review", "--sandbox", "none", "reviewer"],
-            cwd=tmp_path,
-            env=run_env,
-            capture_output=True,
-            text=True,
-        )
-        for script in (_RUN.format(deferred=()), _RUN.format(deferred=unused))
-    ]
-
-    outcomes = [(result.returncode, result.stdout) for result in results]
-    assert outcomes == [(0, "7\n")] * 2, results[-1].stderr
-
-
-@pytest.mark.parametrize("arguments", [[], ["--name", "me"]])
-def test_a_repeated_package_command_loads_only_what_it_uses(
-    tmp_path: Path, env: dict[str, str], arguments: list[str]
-) -> None:
-    write_tree(tmp_path / "my-lib", _PACKAGE)
-    install_directory(tmp_path / "my-lib", home=Path(env["HOME"]), env=env)
-    run_env = {**env, "XDG_CACHE_HOME": str(tmp_path / "cache")}
-
-    results = [
-        subprocess.run(
-            [sys.executable, "-c", _RUN.format(deferred=deferred), "greet", *arguments],
-            cwd=tmp_path,
-            env=run_env,
-            capture_output=True,
-            text=True,
-        )
-        for deferred in ((), (*_BUILT_IN_INTERFACE, *_UNUSED, *_OTHER_WORK))
-    ]
-
-    assert [result.returncode for result in results] == [0, 0], results[-1].stderr
+    assert _failures({command: "7\n"}, tmp_path, env, unused) == {}
 
 
 @pytest.mark.parametrize("editable", [False, True])
-@pytest.mark.parametrize(
-    "command",
-    [
-        ["greet"],
-        ["greet", "--name", "me"],
-        ["greet", "--help"],
-        ["exec", "my-lib/main::main"],
-        ["exec", "src/main.agl"],
-        ["exec", "src/main.agl", "--name", "me"],
-        ["exec", "src/main.agl", "--help"],
-    ],
-)
 def test_a_repeated_program_run_does_not_load_the_agl_front_end(
-    tmp_path: Path, env: dict[str, str], command: list[str], editable: bool
+    tmp_path: Path, env: dict[str, str], editable: bool
 ) -> None:
     source = tmp_path / "my-lib"
     write_tree(source, _PACKAGE)
     install_directory(source, home=Path(env["HOME"]), env=env, editable=editable)
-    run_env = {**env, "XDG_CACHE_HOME": str(tmp_path / "cache")}
-
-    results = [
-        subprocess.run(
-            [sys.executable, "-c", _RUN.format(deferred=deferred), *command],
-            cwd=source,
-            env=run_env,
-            capture_output=True,
-            text=True,
+    first = {
+        command: _run(command, source, env)
+        for command in (
+            ("greet",),
+            ("greet", "--help"),
+            ("exec", "my-lib/main::main"),
+            ("exec", "src/main.agl"),
+            ("exec", "src/main.agl", "--help"),
         )
-        for deferred in ((), (*_DEFERRED, *_FRONT_END))
-    ]
+    }
+    assert {run.returncode for run in first.values()} == {0}, first
 
-    assert [result.returncode for result in results] == [0, 0], results[-1].stderr
-    assert results[0].stdout == results[1].stdout
+    repeated = {command: run.stdout for command, run in first.items()}
+    repeated["exec", "src/main.agl", "--name", "me"] = "me\n"
+    assert _failures(repeated, source, env, (*_DEFERRED, *_FRONT_END)) == {}
+    greetings = {("greet",): "you\n", ("greet", "--name", "me"): "me\n"}
+    used_elsewhere = (*_BUILT_IN_INTERFACE, *_UNUSED, *_OTHER_WORK)
+    assert _failures(greetings, source, env, (*_DEFERRED, *_FRONT_END, *used_elsewhere)) == {}
 
 
 def test_a_program_runs_in_a_branch_workspace_without_git(
@@ -265,13 +237,9 @@ def test_a_program_runs_in_a_branch_workspace_without_git(
     (tmp_path / "bin").mkdir()
     write_script(tmp_path / "bin", "git", f'#!/bin/sh\necho "$@" >> "{calls}"\nexit 1\n')
 
-    result = subprocess.run(
-        [sys.executable, "-c", _RUN.format(deferred=()), "greet"],
-        cwd=workspace,
-        env={**env, "PATH": f"{tmp_path / 'bin'}{os.pathsep}{env['PATH']}"},
-        capture_output=True,
-        text=True,
-    )
+    env["PATH"] = f"{tmp_path / 'bin'}{os.pathsep}{env['PATH']}"
+
+    result = _run(["greet"], workspace, env)
 
     assert (result.returncode, result.stdout) == (0, "branch\n"), result.stderr
     assert not calls.exists(), calls.read_text()
@@ -281,64 +249,47 @@ def test_a_program_runs_in_a_branch_workspace_without_git(
 def test_the_first_run_of_an_installed_command_does_not_load_the_agl_front_end(
     tmp_path: Path, env: dict[str, str], arguments: list[str]
 ) -> None:
-    write_tree(tmp_path / "my-lib", _PACKAGE)
-    run_env = {**env, "XDG_CACHE_HOME": str(tmp_path / "cache")}
+    # The compiler cache outlives a test, so the program is one that no other test compiles.
+    source = f"program def first-run{len(arguments)}"
+    package = {name: text.replace("program def main", source) for name, text in _PACKAGE.items()}
+    write_tree(tmp_path / "my-lib", package)
+    installed = _run(["pkg", "install", "my-lib"], tmp_path, env)
+    assert installed.returncode == 0, installed.stderr
 
-    results = [
-        subprocess.run(
-            [sys.executable, "-c", _RUN.format(deferred=deferred), *command],
-            cwd=tmp_path,
-            env=run_env,
-            capture_output=True,
-            text=True,
-        )
-        for deferred, command in (
-            ((), ["pkg", "install", "my-lib"]),
-            (_FRONT_END, ["greet", *arguments]),
-        )
-    ]
-
-    assert [result.returncode for result in results] == [0, 0], results[-1].stderr
-
-
-def test_help_does_not_load_the_agl_front_end(tmp_path: Path, env: dict[str, str]) -> None:
-    script = _RUN.format(deferred=("agnette.agl.syntax", "agnette.agl.diagnostics"))
-    argv = [sys.executable, "-c", script, "--help"]
-
-    result = subprocess.run(argv, cwd=tmp_path, env=env, capture_output=True, text=True)
+    result = _run(["greet", *arguments], tmp_path, env, _FRONT_END)
 
     assert result.returncode == 0, result.stderr
 
 
-@pytest.mark.parametrize(
-    "command",
-    [["tools", "greet", "-h"], ["tools"], ["--help"], ["config", "--help"], ["--version"]],
-)
-def test_repeated_help_loads_no_command_line_interface(
-    tmp_path: Path, env: dict[str, str], command: list[str]
-) -> None:
+def test_help_does_not_load_the_agl_front_end(tmp_path: Path, env: dict[str, str]) -> None:
+    result = _run(["--help"], tmp_path, env, ("agnette.agl.syntax", "agnette.agl.diagnostics"))
+
+    assert result.returncode == 0, result.stderr
+
+
+def test_repeated_help_loads_no_command_line_interface(tmp_path: Path, env: dict[str, str]) -> None:
     write_installed_package(
         Path(env["HOME"]),
         "tools",
         source="program def main() -> unit = ()\n",
         commands={"tools greet": "tools/main::main"},
     )
-    run_env = {**env, "XDG_CACHE_HOME": str(tmp_path / "cache")}
-    deferred = ("typer", "click", "agnette.agl", "agnette.agm.cli", "agnette.config")
-    first, repeated = (
-        subprocess.run(
-            [sys.executable, "-c", _RUN.format(deferred=names), *command],
-            cwd=tmp_path,
-            env=run_env,
-            capture_output=True,
-            text=True,
+    env["XDG_CACHE_HOME"] = str(tmp_path / "cache")
+    first = {
+        command: _run(command, tmp_path, env)
+        for command in (
+            ("tools", "greet", "-h"),
+            ("tools",),
+            ("--help",),
+            ("config", "--help"),
+            ("--version",),
         )
-        for names in ((), deferred)
-    )
+    }
+    assert all(run.returncode == 0 and run.stdout for run in first.values()), first
 
-    assert first.returncode == 0, first.stderr
-    assert first.stdout
-    assert (repeated.returncode, repeated.stdout, repeated.stderr) == (0, first.stdout, "")
+    pages = {command: run.stdout for command, run in first.items()}
+    deferred = (*_DEFERRED, "typer", "click", "agnette.agl", "agnette.agm.cli", "agnette.config")
+    assert _failures(pages, tmp_path, env, deferred) == {}
 
 
 def test_completing_an_engine_setting_does_not_load_the_library(
@@ -350,14 +301,12 @@ def test_completing_an_engine_setting_does_not_load_the_library(
         "agnette.agl.modules.loader",
         "agnette.agl.semantics.type_table",
     )
-    run_env = {
-        **env,
+    env |= {
         "_AGM_COMPLETE": "complete_zsh",
         "_TYPER_COMPLETE_ARGS": "agm exec --agent ",
     }
-    argv = [sys.executable, "-c", _RUN.format(deferred=deferred)]
 
-    result = subprocess.run(argv, cwd=tmp_path, env=run_env, capture_output=True, text=True)
+    result = _run([], tmp_path, env, deferred)
 
     assert result.returncode == 0, result.stderr
     assert "AgentClaude" in result.stdout
@@ -368,14 +317,12 @@ def test_completing_sandbox_loads_only_the_needed_library(
 ) -> None:
     # Sandbox spellings come from the selected stdlib, requiring AgL discovery.
     deferred = tuple(name for name in _DEFERRED if name != "lark")
-    run_env = {
-        **env,
+    env |= {
         "_AGM_COMPLETE": "complete_zsh",
         "_TYPER_COMPLETE_ARGS": "agm exec --sandbox ",
     }
-    argv = [sys.executable, "-c", _RUN.format(deferred=deferred)]
 
-    result = subprocess.run(argv, cwd=tmp_path, env=run_env, capture_output=True, text=True)
+    result = _run([], tmp_path, env, deferred)
 
     assert result.returncode == 0, result.stderr
     assert "native" in result.stdout

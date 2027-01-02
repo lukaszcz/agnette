@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import contextlib
 import fcntl
+import hashlib
 import os
 import pickle
+import sys
+import time
 from collections.abc import Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor, wait
 from pathlib import Path
@@ -22,14 +26,18 @@ type _Snapshot = tuple[dict[str, _Offsets], dict[_CodeKey, _Analysis]]
 
 ENVIRONMENT_KEY = "_AGM_TEST_COVERAGE_METADATA"
 _ANALYSIS_WORKERS = 4  # Bound interpreter memory and startup CPU.
+_KEPT_SECONDS = 24 * 60 * 60  # Of an analysis no source has any more.
 _path: Path | None = None
 _installed = False
 
 
 class Preparation:
-    """Publish one private snapshot while xdist creates workers; join before cleanup."""
+    """Publish one private snapshot while xdist creates workers; join before cleanup.
 
-    def __init__(self, directory: Path) -> None:
+    *kept* holds the analysis of unchanged sources between runs.
+    """
+
+    def __init__(self, directory: Path, kept: Path) -> None:
         self.path = directory / "coverage-metadata.pickle"
         gate = self.path.with_suffix(".lock").open("wb")
         self._executor = ThreadPoolExecutor(
@@ -38,7 +46,7 @@ class Preparation:
         try:
             # Acquire before publishing the path, not after the writer thread starts.
             fcntl.flock(gate, fcntl.LOCK_EX)
-            self._future = self._executor.submit(_create_ready, directory, gate)
+            self._future = self._executor.submit(_create_ready, directory, kept, gate)
         except BaseException:
             gate.close()
             self._executor.shutdown(wait=True)
@@ -68,11 +76,11 @@ class Preparation:
             raise interrupted
 
 
-def _create_ready(directory: Path, gate: BinaryIO) -> Path:
+def _create_ready(directory: Path, kept: Path, gate: BinaryIO) -> Path:
     # Closing releases waiting readers on success AND failure. A failed writer
     # publishes nothing: readers then fail on the missing file, never analyze cold.
     with gate:
-        return create(directory)
+        return create(directory, kept)
 
 
 def configure(path: Path) -> None:
@@ -104,6 +112,22 @@ def _code_key(code: CodeType) -> _CodeKey:
         code.co_linetable,
         code.co_exceptiontable,
     )
+
+
+def _analysis_version() -> bytes:
+    """What an analysis depends on besides its source: the interpreter, coverage, this module."""
+    import coverage
+
+    return b"\0".join(
+        (sys.version.encode(), coverage.__version__.encode(), Path(__file__).read_bytes())
+    )
+
+
+def _keep_analysis(path: Path, entry: Path) -> None:
+    """Write the pickled analysis of the source at *path* to *entry*, whole or not at all."""
+    pending = entry.with_suffix(f".{os.getpid()}")
+    pending.write_bytes(pickle.dumps(_analyze(path), protocol=5))
+    pending.replace(entry)
 
 
 def _analyze(path: Path) -> _Snapshot:
@@ -140,22 +164,40 @@ def source_paths() -> tuple[Path, ...]:
     )
 
 
-def create(directory: Path) -> Path:
-    """Analyze checkout bytecode without importing or executing application code."""
+def create(directory: Path, kept: Path) -> Path:
+    """Analyze checkout bytecode without importing or executing application code.
+
+    *kept* holds each source's analysis between runs, under the source's content.
+    """
     from concurrent.futures import ProcessPoolExecutor
     from multiprocessing import get_context
 
+    version = _analysis_version()
+    entries = {
+        path: kept
+        / hashlib.sha256(b"\0".join((version, os.fsencode(path), path.read_bytes()))).hexdigest()
+        for path in source_paths()
+    }
+    present = set(kept.iterdir())
+    missing = {path: entry for path, entry in entries.items() if entry not in present}
+    if missing:
+        # Spawn avoids forking the threaded xdist controller.
+        with ProcessPoolExecutor(
+            max_workers=_ANALYSIS_WORKERS, mp_context=get_context("spawn")
+        ) as pool:
+            for _ in pool.map(_keep_analysis, missing, missing.values()):
+                pass
     source_maps: dict[str, _Offsets] = {}
     analyses: dict[_CodeKey, _Analysis] = {}
-    # Spawn avoids forking the threaded xdist controller. Bound retained results too.
-    with ProcessPoolExecutor(
-        max_workers=_ANALYSIS_WORKERS, mp_context=get_context("spawn")
-    ) as pool:
-        for maps, file_analyses in pool.map(
-            _analyze, source_paths(), buffersize=2 * _ANALYSIS_WORKERS
-        ):
-            source_maps.update(maps)
-            analyses.update(file_analyses)
+    for entry in entries.values():
+        maps, file_analyses = cast(_Snapshot, pickle.loads(entry.read_bytes()))
+        source_maps.update(maps)
+        analyses.update(file_analyses)
+    # Another run may be reading or writing a recent one.
+    for outdated in present - set(entries.values()):
+        with contextlib.suppress(FileNotFoundError):
+            if time.time() - outdated.stat().st_mtime > _KEPT_SECONDS:
+                outdated.unlink()
     snapshot = directory / "coverage-metadata.pickle"
     pending_snapshot = snapshot.with_suffix(".pending")
     pending_snapshot.write_bytes(pickle.dumps((source_maps, analyses), protocol=5))

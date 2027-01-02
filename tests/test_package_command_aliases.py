@@ -5,11 +5,10 @@ from pathlib import Path
 import click
 import pytest
 from click.testing import CliRunner
-from typer.main import get_command
 
-from agnette.agm.cli import app
 from agnette.packages.manifest import ManifestError, load_manifest_text
 from tests._agm_helpers import invoke_executable
+from tests._cli_command import agm_command
 from tests._package_helpers import install_directory, write_installed_package
 
 MANIFEST = """[package]
@@ -49,48 +48,67 @@ def command_package(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return tmp_path / "home" / ".agm" / "config.toml"
 
 
-@pytest.mark.parametrize("path", ["devel", "dv", "devel nested", "dv nested"])
-@pytest.mark.parametrize("help_form", ["bare", "flag", "help"])
-def test_group_help_lists_descendants(command_package: Path, path: str, help_form: str) -> None:
-    args = path.split()
-    if help_form == "flag":
-        args.append("--help")
-    elif help_form == "help":
-        args.insert(0, "help")
-    result = CliRunner().invoke(get_command(app), args, catch_exceptions=False)
-    assert result.exit_code == 0
-    assert "check" in result.output
-    assert "Review the selected subject." in result.output
-    if "nested" not in path:
-        assert "review" in result.output
-        assert "releases" in result.output
-        assert "Choose a development workflow." in result.output
+def test_group_help_lists_descendants(command_package: Path, subtests: pytest.Subtests) -> None:
+    for path in (
+        "devel",
+        "dv",
+        "devel nested",
+        "dv nested",
+    ):
+        for help_form in (
+            "bare",
+            "flag",
+            "help",
+        ):
+            with subtests.test(path=path, help_form=help_form):
+                args = path.split()
+                if help_form == "flag":
+                    args.append("--help")
+                elif help_form == "help":
+                    args.insert(0, "help")
+                result = CliRunner().invoke(agm_command(), args, catch_exceptions=False)
+                assert result.exit_code == 0
+                assert "check" in result.output
+                assert "Review the selected subject." in result.output
+                if "nested" not in path:
+                    assert "review" in result.output
+                    assert "releases" in result.output
+                    assert "Choose a development workflow." in result.output
 
 
-@pytest.mark.parametrize("path", ["devel review", "dv review", "rev"])
 def test_leaf_help_documents_the_program_behind_the_command(
-    command_package: Path, path: str
+    command_package: Path, subtests: pytest.Subtests
 ) -> None:
-    result = CliRunner().invoke(get_command(app), [*path.split(), "--help"])
-    assert result.exit_code == 0
-    assert "<subject>" in result.output
-    assert "Review the selected subject." in result.output
-    assert "Subject to inspect." in result.output
-    assert path in result.output
+    for path in (
+        "devel review",
+        "dv review",
+        "rev",
+    ):
+        with subtests.test(path=path):
+            result = CliRunner().invoke(agm_command(), [*path.split(), "--help"])
+            assert result.exit_code == 0
+            assert "<subject>" in result.output
+            assert "Review the selected subject." in result.output
+            assert "Subject to inspect." in result.output
+            assert path in result.output
 
 
-@pytest.mark.parametrize("arguments", [[], ["against main", "extra"]])
 def test_registered_command_reports_parameter_errors_as_cli_usage(
-    command_package: Path, arguments: list[str]
+    command_package: Path, subtests: pytest.Subtests
 ) -> None:
-    result = CliRunner().invoke(
-        get_command(app), ["devel", "review", *arguments], catch_exceptions=False
-    )
-    assert result.exit_code == 1
-    assert "Usage:" in result.output
-    assert "agm devel review" in result.output
-    assert "<subject>" in result.output
-    assert "main.agl:" not in result.output
+    for arguments in (
+        [],
+        ["against main", "extra"],
+    ):
+        with subtests.test(arguments=arguments):
+            result = CliRunner().invoke(
+                agm_command(), ["devel", "review", *arguments], catch_exceptions=False
+            )
+            assert result.exit_code == 1
+            assert "Usage:" in result.output
+            assert "agm devel review" in result.output
+            assert "<subject>" in result.output
+            assert "main.agl:" not in result.output
 
 
 def test_registered_command_defaults_required_scope_to_positional_only(
@@ -106,47 +124,57 @@ def test_registered_command_defaults_required_scope_to_positional_only(
         commands={"devel review": "tools/main::main"},
     )
     runner = CliRunner()
-    result = runner.invoke(get_command(app), ["devel", "review", "against main"])
+    result = runner.invoke(agm_command(), ["devel", "review", "against main"])
     assert result.exit_code == 0, result.output
     assert result.output == "against main\n"
 
-    result = runner.invoke(get_command(app), ["devel", "review", "--scope", "against main"])
+    result = runner.invoke(agm_command(), ["devel", "review", "--scope", "against main"])
     assert result.exit_code == 1
     assert "Usage:" in result.output
 
-    result = runner.invoke(get_command(app), ["devel", "review", "--scope", "--no-trace"])
+    result = runner.invoke(agm_command(), ["devel", "review", "--scope", "--no-trace"])
     assert result.exit_code == 1
     assert "Usage:" in result.output
 
     monkeypatch.setenv("REVIEW_SCOPE", "from environment")
-    result = runner.invoke(get_command(app), ["devel", "review", "from CLI"])
+    result = runner.invoke(agm_command(), ["devel", "review", "from CLI"])
     assert result.exit_code == 0, result.output
     assert result.output == "from CLI\n"
 
-    result = runner.invoke(get_command(app), ["devel", "review"])
+    result = runner.invoke(agm_command(), ["devel", "review"])
     assert result.exit_code == 0, result.output
     assert result.output == "from environment\n"
 
 
 def test_help_command_describes_a_registered_program(command_package: Path) -> None:
-    result = CliRunner().invoke(
-        get_command(app), ["help", "devel", "refine"], catch_exceptions=False
-    )
+    result = CliRunner().invoke(agm_command(), ["help", "devel", "refine"], catch_exceptions=False)
 
     assert result.exit_code == 0
     assert "agm devel refine" in result.output
     assert "Review the selected subject." in result.output
 
 
-@pytest.mark.parametrize("section", ["rev", "dv.review", "devel.review"])
-@pytest.mark.parametrize("path", ["rev", "dv review", "devel review", "exec tools/main::main"])
 def test_alias_config_applies_to_every_invocation(
-    command_package: Path, section: str, path: str
+    command_package: Path, subtests: pytest.Subtests
 ) -> None:
-    command_package.write_text(f'[{section}]\nsubject = "configured"\nstrict-json = true\n')
-    result = CliRunner().invoke(get_command(app), path.split(), catch_exceptions=False)
-    assert result.exit_code == 0, result.output
-    assert result.output == "configured\ntrue\n"
+    for section in (
+        "rev",
+        "dv.review",
+        "devel.review",
+    ):
+        for path in (
+            "rev",
+            "dv review",
+            "devel review",
+            "exec tools/main::main",
+        ):
+            with subtests.test(section=section, path=path):
+                command_package.write_text(
+                    f'[{section}]\nsubject = "configured"\nstrict-json = true\n'
+                )
+                result = CliRunner().invoke(agm_command(), path.split(), catch_exceptions=False)
+                assert result.exit_code == 0, result.output
+                assert result.output == "configured\ntrue\n"
 
 
 @pytest.mark.parametrize(
@@ -175,13 +203,13 @@ def test_alias_config_conflicts_and_layer_precedence(command_package: Path) -> N
     local.mkdir()
     (local / "config.toml").write_text('[devel.review]\nsubject = "workspace"\n')
     runner = CliRunner()
-    result = runner.invoke(get_command(app), ["rev"], catch_exceptions=False)
+    result = runner.invoke(agm_command(), ["rev"], catch_exceptions=False)
     assert result.exit_code == 0
     assert result.output == "workspace\ntrue\n"
     (local / "config.toml").write_text(
         '[rev]\nsubject = "alias"\n[devel.review]\nsubject = "canonical"\n'
     )
-    result = runner.invoke(get_command(app), ["rev"], catch_exceptions=False)
+    result = runner.invoke(agm_command(), ["rev"], catch_exceptions=False)
     assert result.exit_code != 0
 
 
@@ -190,24 +218,26 @@ def test_alias_metadata_survives_distribution(command_package: Path) -> None:
 
     manifest = load_manifest_text(MANIFEST)
     assert load_manifest_text(normalized_manifest(manifest).decode()) == manifest
-    result = CliRunner().invoke(get_command(app), ["pkg", "info", "tools"])
+    result = CliRunner().invoke(agm_command(), ["pkg", "info", "tools"])
     assert result.exit_code == 0
     assert "dv: devel" in result.output
     assert "rev: devel review" in result.output
 
 
-@pytest.mark.parametrize(
-    ("argument", "named"), [("nestd", "did you mean 'nested'"), ("--verbose", "'--verbose'")]
-)
-def test_group_rejects_unknown_arguments(command_package: Path, argument: str, named: str) -> None:
-    result = invoke_executable("dv", argument)
-    assert result.exit_code == 1
-    assert named in result.stderr
+def test_group_rejects_unknown_arguments(command_package: Path, subtests: pytest.Subtests) -> None:
+    for argument, named in (
+        ("nestd", "did you mean 'nested'"),
+        ("--verbose", "'--verbose'"),
+    ):
+        with subtests.test(argument=argument, named=named):
+            result = invoke_executable("dv", argument)
+            assert result.exit_code == 1
+            assert named in result.stderr
 
 
 def test_group_help_remains_available_when_source_is_missing(command_package: Path) -> None:
     (command_package.parent / "packages" / "tools" / "1.0.0" / "src" / "main.agl").unlink()
-    result = CliRunner().invoke(get_command(app), ["dv", "--help"], catch_exceptions=False)
+    result = CliRunner().invoke(agm_command(), ["dv", "--help"], catch_exceptions=False)
     assert result.exit_code == 0
     assert "nested check" in result.output
     assert "review" in result.output
@@ -215,17 +245,21 @@ def test_group_help_remains_available_when_source_is_missing(command_package: Pa
     assert "Review the selected subject." in result.output
 
 
-@pytest.mark.parametrize("prefix, expected", [("--h", ["--help"]), ("--x", [])])
-def test_group_option_completion(command_package: Path, prefix: str, expected: list[str]) -> None:
+def test_group_option_completion(command_package: Path, subtests: pytest.Subtests) -> None:
     from agnette.agm.completion import registered_command_param_completion
 
-    root = click.Context(get_command(app))
-    completions = registered_command_param_completion(["dv"], prefix, root)
-    assert [item.value for item in completions] == expected
+    root = click.Context(agm_command())
+    for prefix, expected in (
+        ("--h", ["--help"]),
+        ("--x", []),
+    ):
+        with subtests.test(prefix=prefix):
+            completions = registered_command_param_completion(["dv"], prefix, root)
+            assert [item.value for item in completions] == expected
 
 
 def test_unknown_command_help_is_rejected(command_package: Path) -> None:
-    result = CliRunner().invoke(get_command(app), ["help", "absent"])
+    result = CliRunner().invoke(agm_command(), ["help", "absent"])
     assert result.exit_code != 0
 
 

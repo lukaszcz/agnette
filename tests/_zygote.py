@@ -6,10 +6,11 @@ child per request. A child is an ordinary OS process: it takes over the file
 descriptors the client passed (``SCM_RIGHTS``), and its exit status is the real one.
 A zygote never runs a request itself, so a child inherits preload state only.
 
-One zygote serves one xdist worker, which asks it for one child at a time. The worker
-cannot see a child the zygote reaped in its own :func:`os.times`, so the zygote
-sends each child's CPU back with its status and :meth:`Launcher.invoke` charges it to
-the running test (:func:`tests._durations.charge_external_cpu_seconds`).
+One zygote serves one xdist worker. Children run side by side when one asks for another, as
+an ``agm`` that runs an ``agm`` does. The worker cannot see a child the zygote reaped in
+its own :func:`os.times`, so the zygote sends each child's CPU back with its status and
+:meth:`Launcher.invoke` charges it to the running test
+(:func:`tests._durations.charge_external_cpu_seconds`).
 
 A launcher is specialized by two callables run in the zygote: ``preload`` (what to
 import before serving) and ``child`` (what a request becomes; it ends through
@@ -31,6 +32,7 @@ import functools
 import gc
 import os
 import pickle
+import select
 import signal
 import socket
 import struct
@@ -245,39 +247,45 @@ def serve(
     # A thread here would leave every child with a lock no thread releases.
     assert threading.active_count() == 1, "a zygote must stay single-threaded"
     worker = os.getppid()
+    # The running children by pid descriptor, each with its pid and its client's connection.
+    running: dict[int, tuple[int, socket.socket]] = {}
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as server:
         server.bind("\0" + name)
         server.listen(64)
-        server.settimeout(_IDLE_CHECK)
         while True:
-            try:
-                conn, _peer = server.accept()
-            except TimeoutError:
-                if os.getppid() != worker:
-                    return
+            ready = select.select([server, *running], [], [], _IDLE_CHECK)[0]
+            if not ready and os.getppid() != worker:
+                return
+            for ended in running.keys() & ready:
+                os.close(ended)
+                _reap(*running.pop(ended))
+            if server not in ready:
                 continue
-            with conn:
-                request_bytes, fds = recv_with_fds(conn)
-                if not request_bytes:
-                    for fd in fds:
-                        os.close(fd)
-                    continue
-                request = pickle.loads(request_bytes)
-                # Nothing of this process may reach the child half-written.
-                sys.stdout.flush()
-                sys.stderr.flush()
-                held, release = os.pipe()
-                pid = os.fork()
-                if pid == 0:
-                    server.close()
-                    conn.close()
-                    os.close(release)
-                    _await_release(held)
-                    child(request, fds)
-                os.close(held)
+            conn, _peer = server.accept()
+            request_bytes, fds = recv_with_fds(conn)
+            if not request_bytes:
+                conn.close()
                 for fd in fds:
                     os.close(fd)
-                _serve_one(conn, pid, release)
+                continue
+            request = pickle.loads(request_bytes)
+            # Nothing of this process may reach the child half-written.
+            sys.stdout.flush()
+            sys.stderr.flush()
+            held, release = os.pipe()
+            pid = os.fork()
+            if pid == 0:
+                for connection in (server, conn, *(other for _, other in running.values())):
+                    connection.close()
+                for descriptor in (release, *running):
+                    os.close(descriptor)
+                _await_release(held)
+                child(request, fds)
+            os.close(held)
+            for fd in fds:
+                os.close(fd)
+            _serve_one(conn, pid, release)
+            running[os.pidfd_open(pid)] = (pid, conn)
 
 
 def _await_release(held: int) -> None:
@@ -292,7 +300,7 @@ def _await_release(held: int) -> None:
 
 
 def _serve_one(conn: socket.socket, pid: int, release: int) -> None:
-    """Report forked child *pid* to its client, release it, wait for it, report how it ended.
+    """Report forked child *pid* to its client, then release it.
 
     A client that gave up (and killed the child, maybe before its release) is gone by now;
     that is not an error.
@@ -302,8 +310,12 @@ def _serve_one(conn: socket.socket, pid: int, release: int) -> None:
     with contextlib.suppress(BrokenPipeError):
         os.write(release, b"\0")
     os.close(release)
+
+
+def _reap(pid: int, conn: socket.socket) -> None:
+    """Reap the ended child *pid* and report how it ended to its client, if that is still there."""
     _waited, status, usage = os.wait4(pid, 0)
-    with contextlib.suppress(OSError):
+    with conn, contextlib.suppress(OSError):
         send(conn, pickle.dumps((status, usage.ru_utime + usage.ru_stime)))
 
 

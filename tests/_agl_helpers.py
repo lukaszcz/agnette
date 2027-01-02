@@ -73,6 +73,7 @@ from typing import TYPE_CHECKING, Any
 
 from agnette.agl import PipelineDriver
 from agnette.agl.builtin_traits import BuiltinTrait
+from agnette.agl.compiled_entry import CompiledEntry, ProgramInventory
 from agnette.agl.ir.builtin_vars import builtin_var_key
 from agnette.agl.ir.contracts import (
     DecodePlan,
@@ -100,7 +101,7 @@ from agnette.agl.ir.type_terms import UnknownTerm
 from agnette.agl.modules.ids import ENTRY_ID, STD_CONFIG_ID, ModuleId
 from agnette.agl.modules.loader import ModuleGraph
 from agnette.agl.modules.roots import RootSet, assemble_roots
-from agnette.agl.pipeline import PreparedProgram, ProgramDiscovery
+from agnette.agl.pipeline import PreparedProgram
 from agnette.agl.program_host import (
     ArgumentPreflight,
     ArgumentPreflightFailure,
@@ -406,13 +407,20 @@ def program_config_engine_seeds(
 
 
 def preflight_arguments(
-    runtime: PipelineDriver, prepared: PreparedProgram, program: ProgramDeclInfo, **values: Any
+    runtime: PipelineDriver,
+    prepared: PreparedProgram,
+    program: ProgramDeclInfo,
+    *,
+    entry: CompiledEntry | None = None,
+    **values: Any,
 ) -> Any:
     """Compile *prepared* and bind the arguments of its *program*, as ``agm exec`` does.
 
-    *values* are the host values ``ProgramHost.preflight_linked`` takes.
+    *values* are the host values ``ProgramHost.preflight_linked`` takes, and *entry* is
+    *prepared* compiled already.
     """
-    entry = runtime.compile_entry(prepared)
+    if entry is None:
+        entry = runtime.compile_entry(prepared)
     if entry.linked is None:
         diagnostics = [*entry.diagnostics, *entry.lowering_failure]
         return ArgumentPreflightFailure(
@@ -529,12 +537,12 @@ def run_inline_code(
 
 
 def module_param_values(
-    discovery: ProgramDiscovery,
+    inventory: ProgramInventory,
     program: ProgramDeclInfo,
     declaration_values: Mapping[str, object] | None,
 ) -> dict[StaticBindingKey, object]:
     """Translate scenario declaration paths into the selected program's parameter keys."""
-    params = tuple(discovery.params_for(program))
+    params = tuple(inventory.params_for(program))
     params_by_path = {param.declaration_path: param.key for param in params}
     assert len(params_by_path) == len(params), "fixture has duplicate module parameter paths"
 

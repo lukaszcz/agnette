@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shutil
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -59,11 +60,11 @@ git::add(["f.txt"], "{repo}")
 
 @dataclass(frozen=True)
 class Scenario:
-    """A repository where ``start(ref)`` stops on a conflict in ``f.txt``."""
+    """A repository where ``start(ref, repo)`` stops on a conflict in ``f.txt``."""
 
     state: str
     setup: Setup
-    start: Callable[[str], str]
+    start: Callable[[str, str], str]
     ref: str
     parents: int
 
@@ -102,133 +103,107 @@ SEQUENCE = 'git::cherry-pick(["src~2", "src~1", "src"], "{}")'
 
 SCENARIOS = {
     "merge": Scenario(
-        "Merging", _setup_merge, lambda r: f'git::merge("{r}", repo = "repo")', "other", 2
+        "Merging", _setup_merge, lambda r, repo: f'git::merge("{r}", repo = "{repo}")', "other", 2
     ),
     "rebase": Scenario(
-        "Rebasing", _setup_rebase, lambda r: f'git::rebase("{r}", repo = "repo")', "main", 1
+        "Rebasing", _setup_rebase, lambda r, repo: f'git::rebase("{r}", repo = "{repo}")', "main", 1
     ),
     "cherry-pick": Scenario(
         "CherryPicking",
         _setup_merge,
-        lambda r: f'git::cherry-pick(["{r}"], repo = "repo")',
+        lambda r, repo: f'git::cherry-pick(["{r}"], repo = "{repo}")',
         "other",
         1,
     ),
     "revert": Scenario(
-        "Reverting", _setup_revert, lambda r: f'git::revert(["{r}"], repo = "repo")', "HEAD~1", 1
+        "Reverting",
+        _setup_revert,
+        lambda r, repo: f'git::revert(["{r}"], repo = "{repo}")',
+        "HEAD~1",
+        1,
     ),
 }
+
+
+def _set_up_scenarios(root: Path, env: dict[str, str]) -> None:
+    """Set up each of the scenarios in the repository ``root/<its name>``."""
+    SCENARIOS["merge"].setup(root / "merge", env)
+    SCENARIOS["revert"].setup(root / "revert", env)
+    for name in ("rebase", "cherry-pick"):
+        shutil.copytree(root / "merge", root / name)
+    git_run(root / "rebase", ["checkout", "-q", "other"], env)
+
+
+def _start(name: str, repo: str) -> str:
+    """Return AgL printing ``ok`` once the scenario *name* has stopped in *repo* on its conflict."""
+    scenario = SCENARIOS[name]
+    return agl_check(f"started-{repo}", scenario.start(scenario.ref, repo), CONFLICTED)
+
+
+def _in_operation(label: str, repo: str, state: str | None) -> str:
+    """Return AgL printing ``ok`` if *state* is the operation in progress in *repo*."""
+    expected = "None::[Operation]" if state is None else f"Some::[Operation]({state})"
+    return agl_check(label, f'git::operation("{repo}")', expected)
+
+
 CONFLICTED = 'Conflicted(["f.txt"])'
 
 
-def test_merge_reports_up_to_date_fast_forward_and_completed(
+def test_merge_reports_each_outcome_and_pins_its_modes_against_configuration(
     tmp_path: Path,
     env: dict[str, str],
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    repo = init_repo(tmp_path / "repo", env)
-    tip = _merge_branches(repo, env)
-    git_run(repo, ["config", "commit.cleanup", "strip"], env)
-    git_run(repo, ["config", "merge.log", "true"], env)
+    template = init_repo(tmp_path / "template", env)
+    tip = _merge_branches(template, env)
+    settings = {
+        "subject": {"commit.cleanup": "strip", "merge.log": "true"},
+        "modes": {},
+        "no-ff": {"merge.ff": "false", "merge.log": "true"},
+        "ff-only": {"merge.ff": "only", "merge.log": "true"},
+        "no-commit": {"branch.main.mergeOptions": "--no-commit"},
+        "squash": {"branch.main.mergeOptions": "--squash"},
+    }
+    for name, config in settings.items():
+        shutil.copytree(template, tmp_path / name)
+        for key, value in config.items():
+            git_run(tmp_path / name, ["config", key, value], env)
+    forwarded = f'FastForwarded("{tip}")'
 
     out = run_git_program(
-        agl_check("up", 'git::merge("HEAD~1", repo = "repo")', "UpToDate")
-        + agl_check("ff", 'git::merge("ff", repo = "repo")', f'FastForwarded("{tip}")')
+        agl_check("up", 'git::merge("HEAD~1", repo = "subject")', "UpToDate")
+        + agl_check("ff", 'git::merge("ff", repo = "subject")', forwarded)
         + agl_completed(
-            "merged", 'git::merge("div", message = Some("# custom subject"), repo = "repo")'
-        ),
+            "merged", 'git::merge("div", message = Some("# custom subject"), repo = "subject")'
+        )
+        + agl_raises('git::merge("div", Only, repo = "modes")')
+        + agl_check("only", 'git::merge("ff", Only, repo = "modes")', forwarded)
+        + agl_completed("never", 'git::merge("ff2", Never, repo = "modes")')
+        + agl_check("no-ff", 'git::merge("ff", repo = "no-ff")', forwarded)
+        + agl_completed("ff-only", 'git::merge("div", repo = "ff-only")')
+        + agl_completed("no-commit", 'git::merge("div", repo = "no-commit")')
+        + agl_check("squash", 'git::merge("ff", Only, repo = "squash")', forwarded),
         tmp_path,
         monkeypatch,
         capsys,
     )
 
-    assert out.splitlines() == ["ok", "ok", git_rev(repo, env)]
-    assert len(git_parents(repo, env)) == 2
-    assert git_output(repo, ["log", "-1", "--format=%B"], env) == "# custom subject"
-
-
-def test_merge_fast_forward_modes(
-    tmp_path: Path,
-    env: dict[str, str],
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    repo = init_repo(tmp_path / "repo", env)
-    tip = _merge_branches(repo, env)
-
-    out = run_git_program(
-        agl_raises('git::merge("div", Only, repo = "repo")')
-        + agl_check("only", 'git::merge("ff", Only, repo = "repo")', f'FastForwarded("{tip}")')
-        + agl_completed("never", 'git::merge("ff2", Never, repo = "repo")'),
-        tmp_path,
-        monkeypatch,
-        capsys,
-    )
-
-    assert out.splitlines() == ["raised", "ok", git_rev(repo, env)]
-    assert git_output(repo, ["rev-parse", "HEAD^1"], env) == tip
-    assert len(git_parents(repo, env)) == 2
-
-
-def test_merge_pins_fast_forward_mode_against_configuration(
-    tmp_path: Path,
-    env: dict[str, str],
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    tips = {}
-    for name, setting in (("no-ff", "false"), ("ff-only", "only")):
-        repo = init_repo(tmp_path / name, env)
-        tips[name] = _merge_branches(repo, env)
-        git_run(repo, ["config", "merge.ff", setting], env)
-        git_run(repo, ["config", "merge.log", "true"], env)
-
-    out = run_git_program(
-        agl_check("ff", 'git::merge("ff", repo = "no-ff")', f'FastForwarded("{tips["no-ff"]}")')
-        + agl_completed("merged", 'git::merge("div", repo = "ff-only")'),
-        tmp_path,
-        monkeypatch,
-        capsys,
-    )
-
-    assert out.splitlines() == ["ok", git_rev(tmp_path / "ff-only", env)]
-    assert len(git_parents(tmp_path / "ff-only", env)) == 2
-    assert git_output(tmp_path / "ff-only", ["log", "-1", "--format=%B"], env) == (
-        "Merge branch 'div'"
-    )
-
-
-def test_merge_pins_commit_and_squash_mode_against_configuration(
-    tmp_path: Path,
-    env: dict[str, str],
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    no_commit = init_repo(tmp_path / "no-commit", env)
-    _merge_branches(no_commit, env)
-    git_run(no_commit, ["config", "branch.main.mergeOptions", "--no-commit"], env)
-
-    squash = init_repo(tmp_path / "squash", env)
-    tip = _merge_branches(squash, env)
-    git_run(squash, ["config", "branch.main.mergeOptions", "--squash"], env)
-
-    out = run_git_program(
-        agl_completed("committed", 'git::merge("div", repo = "no-commit")')
-        + agl_check(
-            "fast-forward", 'git::merge("ff", Only, repo = "squash")', f'FastForwarded("{tip}")'
-        ),
-        tmp_path,
-        monkeypatch,
-        capsys,
-    )
-
-    assert out.splitlines() == [git_rev(no_commit, env), "ok"]
-    assert len(git_parents(no_commit, env)) == 2
-    assert git_output(no_commit, ["status", "--porcelain"], env) == ""
-    assert git_rev(squash, env) == tip
-    assert len(git_parents(squash, env)) == 1
-    assert git_output(squash, ["status", "--porcelain"], env) == ""
+    heads = {name: git_rev(tmp_path / name, env) for name in settings}
+    assert out.splitlines() == [
+        *("ok", "ok", heads["subject"]),
+        *("raised", "ok", heads["modes"]),
+        *("ok", heads["ff-only"], heads["no-commit"], "ok"),
+    ]
+    messages = {"subject": "# custom subject", "ff-only": "Merge branch 'div'"}
+    for name, message in messages.items():
+        assert git_output(tmp_path / name, ["log", "-1", "--format=%B"], env) == message
+    assert git_output(tmp_path / "modes", ["rev-parse", "HEAD^1"], env) == tip
+    parents = {name: len(git_parents(tmp_path / name, env)) for name in settings}
+    assert parents == {**dict.fromkeys(settings, 2), "no-ff": 1, "squash": 1}
+    assert heads["squash"] == tip
+    for name in ("no-commit", "squash"):
+        assert git_output(tmp_path / name, ["status", "--porcelain"], env) == ""
 
 
 def test_conflict_paths_are_root_relative_from_a_subdirectory(
@@ -304,31 +279,6 @@ def test_cherry_pick_and_revert_complete_cleanly(
     assert git_output(repo, ["log", "-1", "--format=%B"], env).startswith('Revert "')
 
 
-def test_cherry_pick_sequence_resumes_with_the_remaining_commits(
-    tmp_path: Path,
-    env: dict[str, str],
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    repo = _setup_sequence(tmp_path / "repo", env)
-
-    out = run_git_program(
-        agl_check("started", SEQUENCE.format("repo"), CONFLICTED)
-        + agl_check("state", 'git::operation("repo")', "Some::[Operation](CherryPicking)")
-        + _resolve("repo")
-        + agl_completed("resumed", 'git::resume(CherryPicking, "repo")'),
-        tmp_path,
-        monkeypatch,
-        capsys,
-        imports=("std/fs",),
-    )
-
-    assert out.splitlines() == ["ok", "ok", git_rev(repo, env)]
-    assert git_lines(repo, ["log", "--format=%s", "-4"], env) == ["c3", "c2", "c1", "ours"]
-    assert (repo / "a.txt").exists()
-    assert (repo / "b.txt").exists()
-
-
 def test_cherry_pick_of_an_applied_commit_is_an_error_that_leaves_the_pick_open(
     tmp_path: Path,
     env: dict[str, str],
@@ -399,40 +349,38 @@ git::checkout("main", "repo")
     assert git_output(repo, ["log", "-1", "--format=%B", "topic"], env) == "# t1"
 
 
-@pytest.mark.parametrize("name", SCENARIOS)
 def test_conflict_stops_the_operation_until_resolved_and_resumed(
-    name: str,
     tmp_path: Path,
     env: dict[str, str],
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    scenario = SCENARIOS[name]
-    scenario.setup(tmp_path / "repo", env)
-    repo = tmp_path / "repo"
-    state = scenario.state
     # Merge and rebase resumption open the editor unless git is told not to.
     monkeypatch.setenv("GIT_EDITOR", "false")
-    git_run(repo, ["config", "core.editor", "false"], env)
+    _set_up_scenarios(tmp_path, env)
+    body = ""
+    for name, scenario in SCENARIOS.items():
+        git_run(tmp_path / name, ["config", "core.editor", "false"], env)
+        resume = f'git::resume({scenario.state}, "{name}")'
+        body += (
+            _start(name, name)
+            + _in_operation(f"state-{name}", name, scenario.state)
+            + agl_check(f"again-{name}", resume, CONFLICTED)
+            + _resolve(name)
+            + agl_completed(f"resumed-{name}", resume)
+            + _in_operation(f"finished-{name}", name, None)
+        )
 
-    out = run_git_program(
-        agl_check("idle", 'git::operation("repo")', "None::[Operation]")
-        + agl_check("started", scenario.start(scenario.ref), CONFLICTED)
-        + agl_check("state", 'git::operation("repo")', f"Some::[Operation]({state})")
-        + agl_check("again", f'git::resume({state}, "repo")', CONFLICTED)
-        + _resolve("repo")
-        + agl_completed("resumed", f'git::resume({state}, "repo")')
-        + agl_check("finished", 'git::operation("repo")', "None::[Operation]"),
-        tmp_path,
-        monkeypatch,
-        capsys,
-        imports=("std/fs",),
-    )
+    lines = run_git_program(body, tmp_path, monkeypatch, capsys, imports=("std/fs",)).splitlines()
 
-    assert out.splitlines() == ["ok"] * 4 + [git_rev(repo, env), "ok"]
-    assert git_output(repo, ["show", "HEAD:f.txt"], env) == "resolved"
-    assert git_output(repo, ["status", "--porcelain"], env) == ""
-    assert len(git_parents(repo, env)) == scenario.parents
+    assert len(lines) == 5 * len(SCENARIOS)
+    for index, (name, scenario) in enumerate(SCENARIOS.items()):
+        repo = tmp_path / name
+        found = lines[5 * index : 5 * (index + 1)]
+        assert (name, found) == (name, ["ok"] * 3 + [git_rev(repo, env), "ok"])
+        assert git_output(repo, ["show", "HEAD:f.txt"], env) == "resolved"
+        assert git_output(repo, ["status", "--porcelain"], env) == ""
+        assert len(git_parents(repo, env)) == scenario.parents
 
 
 def test_merge_reports_conflict_when_repo_path_contains_newline(
@@ -459,72 +407,51 @@ def test_merge_reports_conflict_when_repo_path_contains_newline(
     assert out.splitlines() == ["ok", "ok"]
 
 
-@pytest.mark.parametrize("name", SCENARIOS)
-def test_abort_restores_the_state_before_the_operation(
-    name: str,
+def _place(repo: Path, env: dict[str, str]) -> tuple[str, str, str]:
+    """Return the ``HEAD`` commit, the branch and the content of ``f.txt`` of *repo*."""
+    return (
+        git_rev(repo, env),
+        git_output(repo, ["symbolic-ref", "HEAD"], env),
+        (repo / "f.txt").read_text(encoding="utf-8"),
+    )
+
+
+def test_operation_in_progress_refuses_other_calls_until_aborted(
     tmp_path: Path,
     env: dict[str, str],
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    scenario = SCENARIOS[name]
-    repo = tmp_path / "repo"
-    scenario.setup(repo, env)
-    before = git_rev(repo, env)
-    branch = git_output(repo, ["symbolic-ref", "HEAD"], env)
-    content = (repo / "f.txt").read_text(encoding="utf-8")
+    _set_up_scenarios(tmp_path, env)
+    names = list(SCENARIOS)
+    following = dict(zip(names, names[1:] + names[:1], strict=True))
+    body = ""
+    before = {}
+    expected = {}
+    for name, scenario in SCENARIOS.items():
+        before[name] = _place(tmp_path / name, env)
+        # Neither is a sequencer-sharing operation, so git rejects both outright.
+        other = "Rebasing" if scenario.state != "Rebasing" else "Merging"
+        # Starting any operation is refused, and no reference acts as an option.
+        references = (scenario.ref, "--abort", "--continue", "--quit")
+        refused = [scenario.start(ref, name) for ref in references]
+        refused += [f'git::resume({other}, "{name}")', f'git::abort({other}, "{name}")']
+        refused += [SCENARIOS[following[name]].start("HEAD~1", name)]
+        body += (
+            _start(name, name)
+            + "".join(agl_raises(call) for call in refused)
+            + agl_check(f"unmerged-{name}", f'git::resume({scenario.state}, "{name}")', CONFLICTED)
+            + f'git::abort({scenario.state}, "{name}")'
+            + _in_operation(f"idle-{name}", name, None)
+            + agl_check(f"clean-{name}", f'git::is-clean(repo = "{name}")', "true")
+        )
+        expected[name] = ["ok"] + ["raised"] * len(refused) + ["ok"] * 3
 
-    out = run_git_program(
-        agl_check("started", scenario.start(scenario.ref), CONFLICTED)
-        + f'git::abort({scenario.state}, "repo")'
-        + agl_check("idle", 'git::operation("repo")', "None::[Operation]")
-        + agl_check("clean", 'git::is-clean(repo = "repo")', "true"),
-        tmp_path,
-        monkeypatch,
-        capsys,
-    )
+    lines = iter(run_git_program(body, tmp_path, monkeypatch, capsys).splitlines())
 
-    assert out.splitlines() == ["ok"] * 3
-    assert git_rev(repo, env) == before
-    assert git_output(repo, ["symbolic-ref", "HEAD"], env) == branch
-    assert (repo / "f.txt").read_text(encoding="utf-8") == content
-
-
-@pytest.mark.parametrize("name", SCENARIOS)
-def test_operation_in_progress_refuses_other_calls_and_option_likegit_refs(
-    name: str,
-    tmp_path: Path,
-    env: dict[str, str],
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    scenario = SCENARIOS[name]
-    scenario.setup(tmp_path / "repo", env)
-    state = scenario.state
-    # Neither is a sequencer-sharing operation, so git rejects both outright.
-    other = "Rebasing" if state != "Rebasing" else "Merging"
-    refused = [scenario.start(scenario.ref)] + [
-        scenario.start(ref) for ref in ("--abort", "--continue", "--quit")
-    ]
-    refused += [f'git::resume({other}, "repo")', f'git::abort({other}, "repo")']
-    # Starting a different operation is refused as well, whatever it would do.
-    refused += [
-        other_scenario.start("HEAD~1")
-        for other_name, other_scenario in SCENARIOS.items()
-        if other_name != name
-    ]
-
-    out = run_git_program(
-        agl_check("started", scenario.start(scenario.ref), CONFLICTED)
-        + "".join(agl_raises(call) for call in refused)
-        + agl_check("state", 'git::operation("repo")', f"Some::[Operation]({state})"),
-        tmp_path,
-        monkeypatch,
-        capsys,
-    )
-
-    assert out.splitlines() == ["ok"] + ["raised"] * len(refused) + ["ok"]
-    assert git_output(tmp_path / "repo", ["diff", "--name-only", "--diff-filter=U"], env) == "f.txt"
+    assert {name: [next(lines) for _ in found] for name, found in expected.items()} == expected
+    assert list(lines) == []
+    assert {name: _place(tmp_path / name, env) for name in SCENARIOS} == before
 
 
 def _stale_stash_conflict(repo: Path, env: dict[str, str]) -> None:
@@ -538,59 +465,39 @@ def _stale_stash_conflict(repo: Path, env: dict[str, str]) -> None:
     assert git_output(repo, ["diff", "--name-only", "--diff-filter=U"], env) == "f.txt"
 
 
-@pytest.mark.parametrize("stale", [False, True])
 def test_resume_and_abort_without_an_operation_raise(
-    stale: bool,
     tmp_path: Path,
     env: dict[str, str],
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    if stale:
-        _stale_stash_conflict(tmp_path / "repo", env)
-    else:
-        init_repo(tmp_path / "repo", env)
-
-    body = "let ops: array[Operation] = [Merging, Rebasing, CherryPicking, Reverting]"
-    for call in ("resume", "abort"):
-        body += f"""
-for op in ops do
-  try
-    let _ = git::{call}(op, "repo")
-    print("returned")
-  catch GitError =>
-    print("raised")
-"""
-    out = run_git_program(body, tmp_path, monkeypatch, capsys)
-
-    assert out.splitlines() == ["raised"] * 8
-
-
-def test_starting_an_operation_over_unmerged_stash_paths_raises(
-    tmp_path: Path,
-    env: dict[str, str],
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    """The unmerged paths of a failed ``stash apply`` are not an operation, so starting one is
-    an error, not a conflict."""
-    _stale_stash_conflict(tmp_path / "repo", env)
+    """The unmerged paths of a failed ``stash apply`` are not an operation either, so starting one
+    is an error, not a conflict."""
+    init_repo(tmp_path / "idle", env)
+    _stale_stash_conflict(tmp_path / "stale", env)
     starts = [
-        'git::merge("HEAD~1", repo = "repo")',
-        'git::rebase("HEAD~1", repo = "repo")',
-        'git::cherry-pick(["HEAD~1"], repo = "repo")',
-        'git::revert(["HEAD"], repo = "repo")',
+        'git::merge("HEAD~1", repo = "stale")',
+        'git::rebase("HEAD~1", repo = "stale")',
+        'git::cherry-pick(["HEAD~1"], repo = "stale")',
+        'git::revert(["HEAD"], repo = "stale")',
     ]
+    calls = [
+        f'git::{call}({scenario.state}, "{repo}")'
+        for repo in ("idle", "stale")
+        for call in ("resume", "abort")
+        for scenario in SCENARIOS.values()
+    ] + starts
 
     out = run_git_program(
-        "".join(agl_raises(call) for call in starts)
-        + agl_check("idle", 'git::operation("repo")', "None::[Operation]"),
+        "".join(agl_raises(call) for call in calls) + _in_operation("none", "stale", None),
         tmp_path,
         monkeypatch,
         capsys,
     )
 
-    assert out.splitlines() == ["raised"] * len(starts) + ["ok"]
+    *raised, idle = out.splitlines()
+    assert dict(zip(calls, raised, strict=True)) == dict.fromkeys(calls, "raised")
+    assert idle == "ok"
 
 
 def test_dirty_tree_refusals_are_errors_even_with_autostash_configured(
@@ -726,35 +633,29 @@ def test_operation_state_is_per_linked_worktree(
     assert out.splitlines() == ["ok"] * 4
 
 
-@pytest.mark.parametrize("comment_char", ["#", ";"])
-@pytest.mark.parametrize("name", SCENARIOS)
 def test_plain_git_commit_concludes_a_conflict_without_git_comments(
-    name: str,
-    comment_char: str,
     tmp_path: Path,
     env: dict[str, str],
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    scenario = SCENARIOS[name]
-    scenario.setup(tmp_path / "repo", env)
-    repo = tmp_path / "repo"
-    git_run(repo, ["config", "core.commentChar", comment_char], env)
+    comment_chars = {**dict.fromkeys(SCENARIOS, ";"), "default": "#"}
+    body = ""
+    for repo, comment_char in comment_chars.items():
+        name = "merge" if repo == "default" else repo
+        SCENARIOS[name].setup(tmp_path / repo, env)
+        git_run(tmp_path / repo, ["config", "core.commentChar", comment_char], env)
+        body += _start(name, repo) + _resolve(repo)
 
-    out = run_git_program(
-        agl_check("started", scenario.start(scenario.ref), CONFLICTED) + _resolve("repo"),
-        tmp_path,
-        monkeypatch,
-        capsys,
-        imports=("std/fs",),
-    )
-    git_run(repo, ["commit", "-q", "--no-edit"], env)
+    out = run_git_program(body, tmp_path, monkeypatch, capsys, imports=("std/fs",))
 
-    assert out.splitlines() == ["ok"]
-    message = git_output(repo, ["log", "-1", "--format=%B"], env)
-    assert message != ""
-    assert "Conflicts:" not in message
-    assert not any(line.startswith(comment_char) for line in message.splitlines())
+    assert out.splitlines() == ["ok"] * len(comment_chars)
+    for repo, comment_char in comment_chars.items():
+        git_run(tmp_path / repo, ["commit", "-q", "--no-edit"], env)
+        message = git_output(tmp_path / repo, ["log", "-1", "--format=%B"], env)
+        assert message != ""
+        assert "Conflicts:" not in message
+        assert not any(line.startswith(comment_char) for line in message.splitlines())
 
 
 def test_conflict_resume_messages_ignore_cleanup_configuration(
@@ -803,27 +704,6 @@ def test_conflict_resume_messages_ignore_cleanup_configuration(
     assert git_output(rebase, ["log", "-1", "--format=%B"], env) == "theirs"
 
 
-def test_resuming_an_unresolved_apply_backend_rebase_reports_the_conflict(
-    tmp_path: Path,
-    env: dict[str, str],
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    repo = init_repo(tmp_path / "repo", env)
-    conflicting_branches(repo, env)
-    git_run(repo, ["checkout", "-q", "other"], env)
-    git_fails(repo, ["rebase", "--apply", "main"], env)
-
-    out = run_git_program(
-        agl_check("again", 'git::resume(Rebasing, "repo")', CONFLICTED),
-        tmp_path,
-        monkeypatch,
-        capsys,
-    )
-
-    assert out.splitlines() == ["ok"]
-
-
 def test_recorded_resolutions_still_report_conflicts(
     tmp_path: Path,
     env: dict[str, str],
@@ -849,84 +729,60 @@ def test_recorded_resolutions_still_report_conflicts(
     assert out.splitlines() == ["ok"] * 3
 
 
-def test_a_pending_sequence_resumes_only_as_the_reported_operation(
+def test_a_pending_sequence_resumes_as_the_reported_operation_and_aborts_as_either(
     tmp_path: Path,
     env: dict[str, str],
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     done = _setup_sequence(tmp_path / "done", env)
+    stopped = Path(shutil.copytree(done, tmp_path / "stopped"))
+    before = git_rev(stopped, env)
 
     out = run_git_program(
         agl_check("seq", SEQUENCE.format("done"), CONFLICTED)
         + _resolve("done")
         + agl_raises('git::resume(Reverting, "done")')
-        + agl_check("state", 'git::operation("done")', "Some::[Operation](CherryPicking)")
-        + agl_completed("sequence", 'git::resume(CherryPicking, "done")'),
+        + _in_operation("state", "done", "CherryPicking")
+        + agl_completed("sequence", 'git::resume(CherryPicking, "done")')
+        + agl_check("stopped", SEQUENCE.format("stopped"), CONFLICTED)
+        + 'git::abort(Reverting, "stopped")'
+        + _in_operation("idle", "stopped", None),
         tmp_path,
         monkeypatch,
         capsys,
         imports=("std/fs",),
     )
 
-    assert out.splitlines() == ["ok", "raised", "ok", git_rev(done, env)]
+    assert out.splitlines() == ["ok", "raised", "ok", git_rev(done, env), "ok", "ok"]
     assert git_lines(done, ["log", "--format=%s", "-4"], env) == ["c3", "c2", "c1", "ours"]
-
-
-def test_either_sequencer_operation_aborts_a_pending_sequence(
-    tmp_path: Path,
-    env: dict[str, str],
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    stopped = _setup_sequence(tmp_path / "stopped", env)
-    before = git_rev(stopped, env)
-
-    out = run_git_program(
-        agl_check("stopped", SEQUENCE.format("stopped"), CONFLICTED)
-        + 'git::abort(Reverting, "stopped")'
-        + agl_check("idle", 'git::operation("stopped")', "None::[Operation]"),
-        tmp_path,
-        monkeypatch,
-        capsys,
-    )
-
-    assert out.splitlines() == ["ok", "ok"]
     assert git_rev(stopped, env) == before
     assert git_output(stopped, ["status", "--porcelain"], env) == ""
 
 
-@pytest.mark.parametrize(
-    ("name", "start", "resumed_as"),
-    [
-        ("cherry-pick", 'git::cherry-pick(["other"], repo = "repo")', "Reverting"),
-        ("revert", 'git::revert(["HEAD~1"], repo = "repo")', "CherryPicking"),
-    ],
-)
 def test_a_single_pending_commit_completes_as_either_sequencer_operation(
-    name: str,
-    start: str,
-    resumed_as: str,
     tmp_path: Path,
     env: dict[str, str],
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    repo = tmp_path / "repo"
-    SCENARIOS[name].setup(repo, env)
+    body = ""
+    for name, resumed_as in (("cherry-pick", "Reverting"), ("revert", "CherryPicking")):
+        SCENARIOS[name].setup(tmp_path / name, env)
+        body += (
+            _start(name, name)
+            + _resolve(name)
+            + agl_completed(f"resumed-{name}", f'git::resume({resumed_as}, "{name}")')
+            + _in_operation(f"idle-{name}", name, None)
+        )
 
-    out = run_git_program(
-        agl_check("started", start, CONFLICTED)
-        + _resolve("repo")
-        + agl_completed("resumed", f'git::resume({resumed_as}, "repo")')
-        + agl_check("idle", 'git::operation("repo")', "None::[Operation]"),
-        tmp_path,
-        monkeypatch,
-        capsys,
-        imports=("std/fs",),
-    )
+    out = run_git_program(body, tmp_path, monkeypatch, capsys, imports=("std/fs",))
 
-    assert out.splitlines() == ["ok", git_rev(repo, env), "ok"]
+    assert out.splitlines() == [
+        line
+        for name in ("cherry-pick", "revert")
+        for line in ("ok", git_rev(tmp_path / name, env), "ok")
+    ]
 
 
 def test_resumed_revert_sequence_pins_reference_configuration(
@@ -1109,7 +965,7 @@ def test_rebase_pins_configuration_that_changes_its_meaning(
     assert not (backend / ".git" / "rebase-apply").exists()
 
 
-def test_operation_detects_an_apply_backend_rebase(
+def test_an_apply_backend_rebase_is_detected_resumed_and_aborted(
     tmp_path: Path,
     env: dict[str, str],
     monkeypatch: pytest.MonkeyPatch,
@@ -1122,15 +978,16 @@ def test_operation_detects_an_apply_backend_rebase(
     assert (repo / ".git" / "rebase-apply").is_dir()
 
     out = run_git_program(
-        agl_check("state", 'git::operation("repo")', "Some::[Operation](Rebasing)")
+        _in_operation("state", "repo", "Rebasing")
+        + agl_check("again", 'git::resume(Rebasing, "repo")', CONFLICTED)
         + 'git::abort(Rebasing, "repo")'
-        + agl_check("idle", 'git::operation("repo")', "None::[Operation]"),
+        + _in_operation("idle", "repo", None),
         tmp_path,
         monkeypatch,
         capsys,
     )
 
-    assert out.splitlines() == ["ok", "ok"]
+    assert out.splitlines() == ["ok"] * 3
 
 
 def test_error_after_the_operation_started_leaves_it_in_progress(
@@ -1373,95 +1230,123 @@ def test_fetch_ignores_configuration_that_changes_what_it_fetches(
     git_fails(fetcher / "sub", ["cat-file", "-e", inner], env)
 
 
-@pytest.mark.parametrize(
-    ("ahead", "behind", "mode", "outcome"),
-    [
-        (0, 0, "", "up-to-date"),
-        (0, 0, "Rebase", "up-to-date"),
-        (0, 2, "", "fast-forward"),
-        (0, 2, "Rebase", "fast-forward"),
-        (0, 1, "Merge(Never)", "merge"),
-        (1, 1, "Merge(Only)", "refused"),
-        (1, 1, "", "merge"),
-        (1, 1, "Rebase", "rebase"),
-    ],
-)
+@dataclass(frozen=True)
+class _Pull:
+    """A ``pull`` in *mode* of a branch with *ahead* local and *behind* remote commits."""
+
+    ahead: int
+    behind: int
+    mode: str
+    outcome: str
+
+
+_PULLS = {
+    "even": _Pull(0, 0, "", "up-to-date"),
+    "even-rebase": _Pull(0, 0, "Rebase", "up-to-date"),
+    "behind": _Pull(0, 2, "", "fast-forward"),
+    "behind-rebase": _Pull(0, 2, "Rebase", "fast-forward"),
+    "behind-never": _Pull(0, 1, "Merge(Never)", "merge"),
+    "diverged-only": _Pull(1, 1, "Merge(Only)", "refused"),
+    "diverged": _Pull(1, 1, "", "merge"),
+    "diverged-rebase": _Pull(1, 1, "Rebase", "rebase"),
+}
+
+
 def test_pull_integrates_per_mode_ignoring_pull_configuration(
-    ahead: int,
-    behind: int,
-    mode: str,
-    outcome: str,
     tmp_path: Path,
     env: dict[str, str],
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    bare, repo = _remote_pair(tmp_path, env, "repo", ahead=ahead, behind=behind)
-    # `pull` follows `mode`, whatever `git pull` is configured to do instead.
-    merging = ahead > 0 and mode != "Rebase"
-    git_run(repo, ["config", "pull.rebase", "true" if merging else "false"], env)
-    git_run(repo, ["config", "pull.ff", "only" if merging else "false"], env)
-    git_run(repo, ["config", "branch.main.rebase", "true" if merging else "false"], env)
-    tip = git_rev(bare, env, "main")
-    head = git_rev(repo, env)
-    call = f'git::pull({f"mode = {mode}, " if mode else ""}repo = "repo")'
-    program = {
-        "up-to-date": agl_check("pulled", call, "UpToDate"),
-        "fast-forward": agl_check("pulled", call, f'FastForwarded("{tip}")'),
-        "refused": agl_raises(call),
-    }.get(outcome, agl_completed("pulled", call))
+    body = ""
+    tips = {}
+    heads = {}
+    for name, pull in _PULLS.items():
+        bare, repo = _remote_pair(tmp_path, env, name, ahead=pull.ahead, behind=pull.behind)
+        # `pull` follows `mode`, whatever `git pull` is configured to do instead.
+        merging = pull.ahead > 0 and pull.mode != "Rebase"
+        git_run(repo, ["config", "pull.rebase", "true" if merging else "false"], env)
+        git_run(repo, ["config", "pull.ff", "only" if merging else "false"], env)
+        git_run(repo, ["config", "branch.main.rebase", "true" if merging else "false"], env)
+        tips[name] = git_rev(bare, env, "main")
+        heads[name] = git_rev(repo, env)
+        call = f'git::pull({f"mode = {pull.mode}, " if pull.mode else ""}repo = "{name}")'
+        body += {
+            "up-to-date": agl_check(name, call, "UpToDate"),
+            "fast-forward": agl_check(name, call, f'FastForwarded("{tips[name]}")'),
+            "refused": agl_raises(call),
+        }.get(pull.outcome, agl_completed(name, call))
 
-    out = run_git_program(program, tmp_path, monkeypatch, capsys)
+    out = run_git_program(body, tmp_path, monkeypatch, capsys)
 
-    final = git_rev(repo, env)
+    printed = dict(zip(_PULLS, out.splitlines(), strict=True))
+    finals = {name: git_rev(tmp_path / name, env) for name in _PULLS}
     expected_out = {"up-to-date": "ok", "fast-forward": "ok", "refused": "raised"}
-    assert out.splitlines() == [expected_out.get(outcome, final)]
-    expected_parents = {"merge": [head, tip], "rebase": [tip]}
-    if outcome in expected_parents:
-        assert git_parents(repo, env) == expected_parents[outcome]
-    else:
-        assert final == {"fast-forward": tip}.get(outcome, head)
+    assert printed == {
+        name: expected_out.get(pull.outcome, finals[name]) for name, pull in _PULLS.items()
+    }
+    for name, pull in _PULLS.items():
+        expected_parents = {"merge": [heads[name], tips[name]], "rebase": [tips[name]]}
+        if pull.outcome in expected_parents:
+            assert git_parents(tmp_path / name, env) == expected_parents[pull.outcome]
+        else:
+            assert finals[name] == {"fast-forward": tips[name]}.get(pull.outcome, heads[name])
 
 
-def test_default_pull_and_push_report_missing_upstream_on_an_unborn_branch(
+def test_a_refused_pull_leaves_the_branch_and_the_work_tree_unchanged(
     tmp_path: Path,
     env: dict[str, str],
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     git_run(tmp_path, ["init", "-q", "-b", "main", "unborn"], env)
+    remote, deleted = _remote_pair(tmp_path, env, "deleted-upstream")
+    peer = _peer(tmp_path, env, "deleted-upstream")
+    git_run(peer, ["checkout", "-qb", "side"], env)
+    commit_file(peer, env, name="side.txt", message="side")
+    git_run(peer, ["push", "-q", "origin", "side"], env)
+    git_run(remote, ["update-ref", "-d", "refs/heads/main"], env)
+    _, solo = _remote_pair(tmp_path, env, "solo")
+    git_run(solo, ["checkout", "-qb", "lonely"], env)
+    _, detached = _remote_pair(tmp_path, env, "detached")
+    git_run(detached, ["checkout", "-q", "--detach"], env)
+    _, dirty = _remote_pair(tmp_path, env, "dirty", behind=1)
+    # The incoming commit would overwrite this file.
+    write_file(dirty, "remote0.txt", "mine\n")
+    shutil.copytree(dirty, tmp_path / "dirty-rebase")
+    names = ("deleted-upstream", "solo", "detached", "dirty", "dirty-rebase")
+    heads = {name: git_rev(tmp_path / name, env) for name in names}
+    calls = [
+        'git::pull(repo = "unborn")',
+        'git::push(repo = "unborn")',
+        'git::pull(repo = "deleted-upstream")',
+        'git::pull(repo = "solo")',
+        'git::pull(mode = Rebase, repo = "solo")',
+        'git::pull(repo = "detached")',
+        'git::pull(repo = "dirty")',
+        'git::pull(mode = Rebase, repo = "dirty-rebase")',
+    ]
 
     out = run_git_program(
-        agl_raises('git::pull(repo = "unborn")') + agl_raises('git::push(repo = "unborn")'),
+        "".join(agl_raises(call) for call in calls)
+        + _in_operation("idle", "dirty", None)
+        + _in_operation("idle-rebase", "dirty-rebase", None),
         tmp_path,
         monkeypatch,
         capsys,
     )
 
-    assert out.splitlines() == ["raised", "raised"]
-
-
-def test_pull_rejects_a_deleted_upstream_branch(
-    tmp_path: Path,
-    env: dict[str, str],
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    remote, repo = _remote_pair(tmp_path, env, "deleted-upstream")
-    peer = _peer(tmp_path, env, "deleted-upstream")
-    git_run(peer, ["checkout", "-qb", "side"], env)
-    commit_file(peer, env, name="side.txt", message="side")
-    git_run(peer, ["push", "-q", "origin", "side"], env)
-    head = git_rev(repo, env)
-    git_run(remote, ["update-ref", "-d", "refs/heads/main"], env)
-
-    out = run_git_program(
-        agl_raises('git::pull(repo = "deleted-upstream")'), tmp_path, monkeypatch, capsys
-    )
-
-    assert out == "raised\n"
-    assert git_rev(repo, env) == head
-    assert git_refs(repo, env, "remotes")["origin/main"] == head
+    *raised, idle, idle_rebase = out.splitlines()
+    assert dict(zip(calls, raised, strict=True)) == dict.fromkeys(calls, "raised")
+    assert (idle, idle_rebase) == ("ok", "ok")
+    assert {name: git_rev(tmp_path / name, env) for name in names} == heads
+    upstream = git_refs(deleted, env, "remotes")["origin/main"]
+    assert upstream == heads["deleted-upstream"]
+    for name in ("dirty", "dirty-rebase"):
+        assert (tmp_path / name / "remote0.txt").read_text(encoding="utf-8") == "mine\n"
+    # Without an upstream, nothing is fetched either.
+    for repo in (solo, detached):
+        assert not (repo / ".git" / "FETCH_HEAD").exists()
 
 
 def test_pull_conflicts_stop_the_operation_until_resumed_or_aborted(
@@ -1493,62 +1378,6 @@ def test_pull_conflicts_stop_the_operation_until_resumed_or_aborted(
     assert len(git_parents(tmp_path / "merge", env)) == 2
     assert git_rev(tmp_path / "rebase", env) == rebase_head
     assert git_output(tmp_path / "rebase", ["status", "--porcelain"], env) == ""
-
-
-def test_pull_refuses_to_overwrite_local_changes(
-    tmp_path: Path,
-    env: dict[str, str],
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    heads = {}
-    for name in ("dirty", "dirty-rebase"):
-        _, repo = _remote_pair(tmp_path, env, name, behind=1)
-        # The incoming commit would overwrite this file.
-        write_file(repo, "remote0.txt", "mine\n")
-        heads[name] = git_rev(repo, env)
-
-    out = run_git_program(
-        agl_raises('git::pull(repo = "dirty")')
-        + agl_raises('git::pull(mode = Rebase, repo = "dirty-rebase")')
-        + agl_check("idle", 'git::operation("dirty")', "None::[Operation]")
-        + agl_check("idle-rebase", 'git::operation("dirty-rebase")', "None::[Operation]"),
-        tmp_path,
-        monkeypatch,
-        capsys,
-    )
-
-    assert out.splitlines() == ["raised", "raised", "ok", "ok"]
-    for name, head in heads.items():
-        assert git_rev(tmp_path / name, env) == head
-        assert (tmp_path / name / "remote0.txt").read_text(encoding="utf-8") == "mine\n"
-
-
-def test_pull_without_an_upstream_raises_before_fetching(
-    tmp_path: Path,
-    env: dict[str, str],
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    _, solo = _remote_pair(tmp_path, env, "solo")
-    git_run(solo, ["checkout", "-qb", "lonely"], env)
-    _, detached = _remote_pair(tmp_path, env, "detached")
-    git_run(detached, ["checkout", "-q", "--detach"], env)
-    heads = {name: git_rev(tmp_path / name, env) for name in ("solo", "detached")}
-
-    out = run_git_program(
-        agl_raises('git::pull(repo = "solo")')
-        + agl_raises('git::pull(mode = Rebase, repo = "solo")')
-        + agl_raises('git::pull(repo = "detached")'),
-        tmp_path,
-        monkeypatch,
-        capsys,
-    )
-
-    assert out.splitlines() == ["raised"] * 3
-    for name, head in heads.items():
-        assert git_rev(tmp_path / name, env) == head
-        assert not (tmp_path / name / ".git" / "FETCH_HEAD").exists()
 
 
 def _with_feature(

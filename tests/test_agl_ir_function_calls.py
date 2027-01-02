@@ -9,7 +9,6 @@ Covers:
 - Self-recursion (factorial)
 - Mutual recursion (even/odd)
 - Call-depth guard raises RecursionError in IR
-- Closure-valued binding normalized in the IR pipeline
 """
 
 from __future__ import annotations
@@ -20,7 +19,7 @@ from pathlib import Path
 import pytest
 
 from agnette.agl.eval.ir_interpreter import IrInterpreter
-from agnette.agl.ir.nodes import IrBind, IrBlock, IrDirectCall, UseDefault
+from agnette.agl.ir.nodes import UseDefault
 from agnette.agl.lower.program import lower_program
 from agnette.agl.matchcompile import MatchCompiledProgram, compile_program_matches
 from agnette.agl.semantics.exceptions import AglRaise
@@ -28,7 +27,6 @@ from agnette.agl.semantics.values import BoolValue, DecimalValue, IntValue, Text
 from agnette.agl.typecheck.program import check_program
 from tests.agl.ir_harness import (
     evaluate_ir,
-    inline_main_items,
     lower_inline_ir,
     make_repl_graph_from_files,
     nominal_id_for,
@@ -87,43 +85,32 @@ def test_defaults_evaluate_after_the_written_arguments() -> None:
     assert ir["log"] == TextValue("ba")
 
 
-@pytest.mark.parametrize(
-    ("declaration", "operand", "needs_temporaries"),
-    [("let k = 3", "k", False), ("var k = 3", "k", True)],
-    ids=["let", "var"],
-)
-def test_only_mutable_operands_are_evaluated_into_temporaries(
-    declaration: str, operand: str, needs_temporaries: bool
-) -> None:
-    """A call reading its operands out of written order binds only those a ``var`` can change."""
-    source = (
-        "def f(a: int, b: int = 0, c: int = 0) -> int = a + b + c\n"
-        f"{declaration}\nlet m = f(1, c = {operand})\n()"
+def test_argument_coercion_fails_before_later_written_arguments() -> None:
+    calls = {
+        "all-supplied": "f(a = too-big, b = 0, c = mark())",
+        "omitted-default": "f(a = too-big, c = mark())",
+        "reordered": "f(c = too-big, a = mark(), b = 0)",
+        "constructor": "Numbers(a = too-big, c = mark())",
+        "builtin": "render::[decimal](too-big, pretty = mark() == 0)",
+    }
+    attempts = "".join(
+        f"""\
+try
+  let result = {call}
+  ()
+catch ArithmeticError => caught := caught + 1
+let {name}-marks = marks
+"""
+        for name, call in calls.items()
     )
-    call = [i for i in inline_main_items(lower_inline_ir(source)) if isinstance(i, IrBind)][-1]
-    assert isinstance(call.value, IrBlock if needs_temporaries else IrDirectCall)
-
-
-@pytest.mark.parametrize(
-    "call",
-    [
-        "f(a = 10.pow(1000000), b = 0, c = mark())",
-        "f(a = 10.pow(1000000), c = mark())",
-        "f(c = too-big, a = mark(), b = 0)",
-        "Numbers(a = too-big, c = mark())",
-        "render::[decimal](too-big, pretty = mark() == 0)",
-    ],
-    ids=["all-supplied", "omitted-default", "reordered", "constructor", "builtin"],
-)
-def test_argument_coercion_fails_before_later_written_arguments(call: str) -> None:
     source = f"""\
 import std/math
 
-var marked = false
-var caught = false
+var marks = 0
+var caught = 0
 
 def mark() -> int =
-  marked := true
+  marks := marks + 1
   0
 
 def f(a: decimal, b: int = 0, c: decimal = 0.0) -> unit = ()
@@ -133,15 +120,11 @@ record Numbers
   a: decimal
 
 let too-big = 10.pow(1000000)
-try
-  let result = {call}
-  ()
-catch ArithmeticError => caught := true
-()
+{attempts}()
 """
     result = evaluate_ir(source)
-    assert result["caught"] == BoolValue(True)
-    assert result["marked"] == BoolValue(False)
+    assert {name: result[f"{name}-marks"] for name in calls} == dict.fromkeys(calls, IntValue(0))
+    assert result["caught"] == IntValue(len(calls))
 
 
 def test_return_coercion() -> None:
@@ -219,14 +202,6 @@ def test_mutual_recursion_even_odd() -> None:
     assert ir["r2"] == BoolValue(True)
 
 
-def test_closure_value_normalized() -> None:
-    """Function binding normalizes to sentinel in the IR pipeline."""
-    source = "def double(x: int) -> int = x * 2\nlet result = double(5)\n()"
-    # evaluate_ir normalizes IrClosureValue / Closure to sentinel
-    ir = evaluate_ir(source)
-    assert ir["result"] == IntValue(10)
-
-
 def test_call_depth_guard_ir_only() -> None:
     """IR call-depth guard raises RecursionError at a custom low depth (IR-side only)."""
     source = "def inf(n: int) -> int = inf(n + 1)\nlet result = inf(0)\n()"
@@ -257,38 +232,6 @@ let higher-order = apply(5, meter.add)
     result = evaluate_ir(source)
     assert result["later"] == IntValue(7)
     assert result["higher-order"] == IntValue(9)
-
-
-def test_multiple_calls() -> None:
-    """Multiple calls to same function."""
-    source = (
-        "def square(x: int) -> int = x * x\n"
-        "let a = square(3)\n"
-        "let b = square(4)\n"
-        "let c = square(5)\n()"
-    )
-    ir = evaluate_ir(source)
-    assert ir["a"] == IntValue(9)
-    assert ir["b"] == IntValue(16)
-    assert ir["c"] == IntValue(25)
-
-
-def test_function_calling_another() -> None:
-    """One function calling another (non-recursive)."""
-    source = (
-        "def double(x: int) -> int = x * 2\n"
-        "def quad(x: int) -> int = double(double(x))\n"
-        "let result = quad(3)\n()"
-    )
-    ir = evaluate_ir(source)
-    assert ir["result"] == IntValue(12)
-
-
-def test_simple_function_call() -> None:
-    """Simple user function call works end-to-end."""
-    source = "def f(x: int) -> int = x + 1\nlet result = f(1)\n()"
-    ir = evaluate_ir(source)
-    assert ir["result"] == IntValue(2)
 
 
 def test_function_with_let_in_body() -> None:

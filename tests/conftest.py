@@ -6,8 +6,10 @@ import atexit
 import dataclasses
 import gc
 import inspect
+import itertools
 import json
 import os
+import re
 import resource
 import shutil
 import signal
@@ -37,17 +39,20 @@ from tests import (
     _coverage_reports,
     _durations,
     _isolation,
+    _stdlib_seed,
     _zygote,
 )
 from tests._coverage_signals import make_coverage_signal_safe
 from tests._exec_helpers import write_home_config
 from tests._package_helpers import PythonInstaller
-from tests.agl import isolated_runner
+from tests.agl import isolated_runner, shared_modules
 
 _GC_THRESHOLDS = pytest.StashKey[tuple[int, int, int]]()
 _GC_COLLECTIONS = pytest.StashKey[int]()
 _COVERAGE_METADATA = pytest.StashKey[Path]()
 _STDLIB_SNAPSHOT = pytest.StashKey[Path]()
+_STDLIB_SEED = pytest.StashKey[Path]()
+_TEMP_ROOT = pytest.StashKey[Path]()
 
 # Enable the optional invariant self-checks — match-compilation self-checks, IR
 # structural validation, and completion's re-raising of the failures it would
@@ -148,6 +153,16 @@ def pytest_sessionstart(session: pytest.Session) -> None:
     make_coverage_signal_safe()
 
 
+def pytest_sessionfinish(session: pytest.Session) -> None:
+    """Have a worker no test failed on delete its temporary files as it ends.
+
+    The workers do so at the same time; pytest's controller deletes an old run's files alone.
+    """
+    root = session.config.stash.get(_TEMP_ROOT, None)
+    if hasattr(session.config, "workerinput") and root is not None and not session.testsfailed:
+        atexit.register(shutil.rmtree, root, ignore_errors=True)
+
+
 def _exit_without_finalization() -> None:
     """End an xdist worker without deallocating its heap object by object.
 
@@ -193,15 +208,29 @@ def _stdlib_snapshot(config: pytest.Config) -> Path:
 
 @pytest.hookimpl(optionalhook=True)
 def pytest_configure_node(node: WorkerController) -> None:
-    """Share the standard-library snapshot; start static analysis once without blocking workers."""
+    """Share the standard library, source and compiled, and coverage's static analysis.
+
+    The last two are made once, in the background, without blocking workers.
+    """
     config = node.config
     node.workerinput["agm_stdlib_snapshot"] = str(_stdlib_snapshot(config))
+    if _STDLIB_SEED not in config.stash:
+        directory = tempfile.TemporaryDirectory(prefix="agm-stdlib-seed-")
+        config.add_cleanup(directory.cleanup)
+        config.stash[_STDLIB_SEED] = Path(directory.name) / "cache"
+        # Cleanups are LIFO: the compilation ends before its directory goes.
+        config.add_cleanup(_stdlib_seed.start(config.stash[_STDLIB_SEED]))
+    node.workerinput["agm_stdlib_seed"] = str(config.stash[_STDLIB_SEED])
     if os.environ.get("COVERAGE_CORE") != "sysmon" or config.getoption("no_cov", default=False):
         return
     if _COVERAGE_METADATA not in config.stash:
         directory = tempfile.TemporaryDirectory(prefix="agm-coverage-metadata-")
         config.add_cleanup(directory.cleanup)
-        preparation = _coverage_metadata.Preparation(Path(directory.name))
+        # Absent when pytest runs without its cache plugin.
+        cache: pytest.Cache | None = getattr(config, "cache", None)
+        kept = Path(directory.name) / "kept" if cache is None else cache.mkdir("agm-coverage")
+        kept.mkdir(exist_ok=True)
+        preparation = _coverage_metadata.Preparation(Path(directory.name), kept)
         # Pytest cleanups are LIFO: join the writer before removing its directory.
         config.add_cleanup(preparation.close)
         config.stash[_COVERAGE_METADATA] = preparation.path
@@ -277,11 +306,19 @@ def compiler_gc_policy(
 
 @pytest.fixture(scope="session", autouse=True)
 def isolated_compiler_cache(
-    tmp_path_factory: pytest.TempPathFactory,
+    pytestconfig: pytest.Config, tmp_path_factory: pytest.TempPathFactory
 ) -> Generator[None, None, None]:
-    """Keep compiler artifacts and inherited child-process caches disposable."""
+    """Keep compiler artifacts and inherited child-process caches disposable.
+
+    A worker's cache starts with the compiled standard library.
+    """
+    pytestconfig.stash[_TEMP_ROOT] = tmp_path_factory.getbasetemp()
+    cache = tmp_path_factory.mktemp("compiler-cache")
+    worker_input = getattr(pytestconfig, "workerinput", {})
+    if "agm_stdlib_seed" in worker_input:
+        _stdlib_seed.plant(Path(worker_input["agm_stdlib_seed"]), cache)
     with pytest.MonkeyPatch.context() as patch:
-        patch.setenv("XDG_CACHE_HOME", str(tmp_path_factory.mktemp("compiler-cache")))
+        patch.setenv("XDG_CACHE_HOME", str(cache))
         yield
 
 
@@ -361,18 +398,11 @@ def fail_on_blocked_program(program_guard: ProgramGuard) -> Generator[None, None
 
 
 @pytest.fixture(scope="session", autouse=True)
-def shared_qualifier_modules(
-    tmp_path_factory: pytest.TempPathFactory,
-) -> Generator[None, None, None]:
+def shared_qualifier_modules(tmp_path_factory: pytest.TempPathFactory) -> Generator[None]:
     """Reuse immutable qualifier libraries while keeping every REPL session fresh."""
-    from tests.agl import qualifier_support
-
     with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(
-            qualifier_support, "_MODULES_ROOT", tmp_path_factory.mktemp("qualifier-modules")
-        )
+        patch.setattr(shared_modules, "directory", tmp_path_factory.mktemp("qualifier-modules"))
         yield
-    qualifier_support._MODULE_ROOTS.clear()
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -464,11 +494,15 @@ def unhurried_cleanup(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
-def refuse_real_external_agent_clis(
+def install_test_guards(
     monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory
 ) -> None:
-    """Refuse every in-process spawn of an external agent CLI that no test faked."""
-    _isolation.refuse_real_external_agent_clis(monkeypatch, tmp_path_factory.getbasetemp())
+    """Keep the test off real agent CLIs, the network, the host's projects and installed AgM.
+
+    Tests that exercise the installation-prefix fallback take the
+    ``installed_agm_prefix`` fixture besides.
+    """
+    _isolation.install_test_guards(monkeypatch, tmp_path_factory.getbasetemp())
 
 
 @pytest.fixture(autouse=True)
@@ -485,12 +519,6 @@ def reset_dry_run_state() -> Generator[None, None, None]:
     dry_run.set_enabled(False)
     yield
     dry_run.set_enabled(False)
-
-
-@pytest.fixture(autouse=True)
-def clear_project_env(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv("PROJ_DIR", raising=False)
-    monkeypatch.delenv("REPO_DIR", raising=False)
 
 
 @pytest.fixture(autouse=True)
@@ -588,14 +616,6 @@ def isolate_host_environment(
 
 
 @pytest.fixture(autouse=True)
-def fence_project_discovery_at_temp_root(
-    tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Stop ancestor-walking project discovery at the suite's temporary root."""
-    _isolation.fence_project_discovery_at_temp_root(monkeypatch, tmp_path_factory.getbasetemp())
-
-
-@pytest.fixture(autouse=True)
 def start_outside_any_project(
     tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -629,16 +649,6 @@ def pin_agm_stdlib_to_repo(
     monkeypatch.setenv("AGM_STDLIB", str(_REPO_STDLIB_ROOT))
 
 
-@pytest.fixture(autouse=True)
-def detach_installed_agm_prefix(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Hide any AgM installed at the test runner's own prefix from the suite.
-
-    Tests that exercise the installation-prefix fallback take the
-    ``installed_agm_prefix`` fixture instead.
-    """
-    _isolation.detach_installed_agm_prefix(monkeypatch)
-
-
 @pytest.fixture()
 def installed_agm_prefix(monkeypatch: pytest.MonkeyPatch) -> Callable[[Path], None]:
     """Opt out of ``detach_installed_agm_prefix`` for one test by pinning a staged prefix."""
@@ -647,22 +657,6 @@ def installed_agm_prefix(monkeypatch: pytest.MonkeyPatch) -> Callable[[Path], No
         monkeypatch.setattr("agnette.config.home.agm_installation_prefix", lambda: prefix)
 
     return pin
-
-
-@pytest.fixture(autouse=True)
-def refuse_real_http_requests(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Default every test's HTTP transport to one that refuses any request.
-
-    A test that scripts HTTP overrides this by patching ``agnette.core.http.open_session``
-    again afterward.
-    """
-    _isolation.refuse_real_http_requests(monkeypatch)
-
-
-@pytest.fixture(autouse=True)
-def refuse_real_httpx2_requests(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Fail any real ``httpx2`` network send and strip the TypeSafe SDK's environment."""
-    _isolation.refuse_real_httpx2_requests(monkeypatch)
 
 
 @pytest.fixture()
@@ -805,20 +799,26 @@ def fake_agent_transport(monkeypatch: pytest.MonkeyPatch) -> FakeAgentTransport:
     return transport
 
 
-# pytest names each test's ``tmp_path`` directory after the test itself, so an
-# absolute path embedded in a message can supply the very word an assertion is
-# looking for — ``assert "ambiguous" in message`` has passed on the strength of
-# a ``..._ambiguous_module_fails0`` path component alone, with the production
-# wording deleted.  Setting AGM_TEST_NEUTRAL_TMP_PATH=1 hands out neutrally
-# named directories instead, so any assertion resting on its own test's name
-# fails.  Off by default: test-named temp directories are worth keeping when
-# reading a failure.
-if os.environ.get("AGM_TEST_NEUTRAL_TMP_PATH") == "1":
+_TEMP_DIRECTORY_NUMBERS = itertools.count()
+# Read before a fixture drops the host's ``AGM_*`` variables.
+_NEUTRAL_TEMP_DIRECTORIES = os.environ.get("AGM_TEST_NEUTRAL_TMP_PATH") == "1"
 
-    @pytest.fixture
-    def tmp_path(tmp_path_factory: pytest.TempPathFactory) -> Path:
-        """Temp directory whose name cannot leak the test name into assertions."""
-        return tmp_path_factory.mktemp("t")
+
+@pytest.fixture
+def tmp_path(request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """A directory of the test's own, named after it to help reading a failure.
+
+    Pytest's own fixture lists every directory made so far to number the next one.
+
+    An absolute path embedded in a message can thus supply the very word an assertion is
+    looking for: ``assert "ambiguous" in message`` has passed on the strength of a
+    ``..._ambiguous_module_fails0`` path component alone, with the production wording deleted.
+    Setting ``AGM_TEST_NEUTRAL_TMP_PATH=1`` names directories neutrally instead, so any
+    assertion resting on its own test's name fails.
+    """
+    name = "t" if _NEUTRAL_TEMP_DIRECTORIES else re.sub(r"\W", "_", request.node.name)[:30]
+    number = next(_TEMP_DIRECTORY_NUMBERS)
+    return tmp_path_factory.mktemp(f"{name}-{number}", numbered=False)
 
 
 @pytest.fixture

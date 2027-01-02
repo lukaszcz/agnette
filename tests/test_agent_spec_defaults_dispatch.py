@@ -6,17 +6,16 @@ from pathlib import Path
 
 import pytest
 from click.testing import CliRunner, Result
-from typer.main import get_command
 
-import agnette.agm.cli as cli
 from agnette.packages.layout import MODULE_TREE_DIRNAME
 from tests._agent_cli_helpers import AgentOutput, FakeAgentCli
 from tests._agl_helpers import write_file_program
+from tests._cli_command import agm_command
 from tests._package_helpers import install_directory
 from tests._rpc_helpers import RpcStub
 from tests.conftest import FakeAgentTransport
 
-_AGM_COMMAND = get_command(cli.app)
+_AGM_COMMAND = agm_command()
 
 _OPUS_HIGH = '[agent.claude]\neffort = "low"\n[agent.claude.opus]\neffort = "high"\n'
 

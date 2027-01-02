@@ -246,52 +246,47 @@ def _snapshot(repo: Path, env: dict[str, str]) -> dict[str, object]:
 
 # Each operand is an option its subcommand accepts (`--force`, `--hard`, `--squash`, `--abort`,
 # `--quit`, `--quiet`, ...), and would act as one if it reached git unguarded.
-@pytest.mark.parametrize(
-    ("template", "operands"),
-    [
-        ('git::checkout({}, "repo")', ["--force", "-f", "--orphan=x"]),
-        ('git::reset({}, Mixed, "repo")', ["--hard", "--force", "--orphan=x"]),
-        ('git::merge({}, repo = "repo")', ["--force", "--orphan=x", "--squash"]),
-        ('git::merge({}, repo = "merging")', ["--abort", "--quit", "--orphan=x"]),
-        ('git::branch::delete({}, repo = "repo")', ["--force", "--orphan=x", "--list"]),
-        ('git::stash::drop({}, "repo")', ["--force", "--orphan=x", "--quiet"]),
-    ],
-)
+_OPTION_LIKE = {
+    'git::checkout({}, "repo")': ["--force", "-f", "--orphan=x"],
+    'git::reset({}, Mixed, "repo")': ["--hard", "--force", "--orphan=x"],
+    'git::merge({}, repo = "repo")': ["--force", "--orphan=x", "--squash"],
+    'git::merge({}, repo = "merging")': ["--abort", "--quit", "--orphan=x"],
+    'git::branch::delete({}, repo = "repo")': ["--force", "--orphan=x", "--list"],
+    'git::stash::drop({}, "repo")': ["--force", "--orphan=x", "--quiet"],
+}
+
+
 def test_option_like_operands_never_act_as_options(
-    template: str,
-    operands: list[str],
     tmp_path: Path,
     env: dict[str, str],
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    if '"merging"' in template:
-        repo = conflicted_merge(tmp_path / "merging", env)
-    else:
-        repo = init_repo(tmp_path / "repo", env)
-        commit_file(repo, env, name="f.txt", content="base\n")
-        git_run(repo, ["checkout", "-qb", "other"], env)
-        commit_file(repo, env, name="o.txt")
-        git_run(repo, ["checkout", "-q", "main"], env)
-        for content in ("stash one", "stash two"):
-            write_file(repo, "f.txt", content + "\n")
-            git_run(repo, ["stash", "push", "-q"], env)
-        write_file(repo, "f.txt", "staged\n")
-        git_run(repo, ["add", "f.txt"], env)
-        write_file(repo, "f.txt", "unstaged\n")
-        write_file(repo, "u.txt", "untracked\n")
-    before = _snapshot(repo, env)
+    merging = conflicted_merge(tmp_path / "merging", env)
+    repo = init_repo(tmp_path / "repo", env)
+    commit_file(repo, env, name="f.txt", content="base\n")
+    git_run(repo, ["checkout", "-qb", "other"], env)
+    commit_file(repo, env, name="o.txt")
+    git_run(repo, ["checkout", "-q", "main"], env)
+    for content in ("stash one", "stash two"):
+        write_file(repo, "f.txt", content + "\n")
+        git_run(repo, ["stash", "push", "-q"], env)
+    write_file(repo, "f.txt", "staged\n")
+    git_run(repo, ["add", "f.txt"], env)
+    write_file(repo, "f.txt", "unstaged\n")
+    write_file(repo, "u.txt", "untracked\n")
+    before = [_snapshot(merging, env), _snapshot(repo, env)]
+    calls = [
+        template.format(f'"{operand}"')
+        for template, operands in _OPTION_LIKE.items()
+        for operand in operands
+    ]
 
-    out = run_git_program(
-        "".join(agl_raises(template.format(f'"{operand}"')) for operand in operands),
-        tmp_path,
-        monkeypatch,
-        capsys,
-    )
+    out = run_git_program("".join(map(agl_raises, calls)), tmp_path, monkeypatch, capsys)
 
-    # Rejected before any state change: the repository is left exactly as it was.
-    assert _snapshot(repo, env) == before
-    assert out.splitlines() == ["raised"] * len(operands)
+    # Rejected before any state change: each repository is left exactly as it was.
+    assert [_snapshot(merging, env), _snapshot(repo, env)] == before
+    assert dict(zip(calls, out.splitlines(), strict=True)) == dict.fromkeys(calls, "raised")
 
 
 def _resolved(repo: Path, env: dict[str, str]) -> Path:

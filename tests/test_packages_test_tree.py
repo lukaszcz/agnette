@@ -10,9 +10,7 @@ from pathlib import Path
 
 import pytest
 from click.testing import CliRunner, Result
-from typer.main import get_command
 
-import agnette.agm.cli as cli
 from agnette.agl import artifact_cache
 from agnette.agl.modules.errors import (
     AmbiguousModule,
@@ -28,6 +26,7 @@ from agnette.config.module_roots import select_stdlib_root
 from agnette.core.path import display_path
 from agnette.packages.model import PackageInfo, owning_package
 from agnette.packages.walk import in_nested_package, iter_module_files
+from tests._cli_command import agm_command
 from tests._package_helpers import package_info, write_file, write_installed_package
 from tests.agl.module_graph import load_graph
 
@@ -379,7 +378,7 @@ def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 def _agm(*argv: str) -> Result:
-    return CliRunner().invoke(get_command(cli.app), list(argv), catch_exceptions=False)
+    return CliRunner().invoke(agm_command(), list(argv), catch_exceptions=False)
 
 
 class TestCommands:

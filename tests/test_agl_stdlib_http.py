@@ -129,26 +129,25 @@ program def main() -> unit =
     assert capsys.readouterr().out == "GET\n"
 
 
-def test_module_default_timeout_is_forwarded(
+def test_the_timeout_reaches_the_transport_in_seconds(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    outcomes = [{"status": 200, "body": "", "expect": {"timeout": (30.0, 30.0)}}]
-    source = """import std/http
+    timeouts = {
+        "Some(5)": (5.0, 5.0),
+        "Some(30 * second)": (30.0, 30.0),
+        "Some(1.5 * minute)": (90.0, 90.0),
+        "None": None,
+    }
+    expected = [(30.0, 30.0), *timeouts.values(), (2.0, 2.0)]
+    outcomes = [{"status": 200, "body": "", "expect": {"timeout": seconds}} for seconds in expected]
+    calls = "".join(
+        f'  let _ = http::get("https://x/y", timeout = {timeout})\n' for timeout in timeouts
+    )
+    source = f"""import std/http
+import std/time::{{second, minute}}
 program def main() -> unit =
   let _ = http::get("https://x/y")
-  ()
-"""
-    result, adapter = _run(monkeypatch, tmp_path, outcomes, source)
-    assert result.ok, result.error
-    adapter.assert_complete()
-
-
-def test_timeout_override_via_the_module_var_reaches_the_transport(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    outcomes = [{"status": 200, "body": "", "expect": {"timeout": (2.0, 2.0)}}]
-    source = """import std/http
-program def main() -> unit =
+{calls}\
   http::timeout := Some(2)
   let _ = http::get("https://x/y")
   ()
@@ -158,53 +157,26 @@ program def main() -> unit =
     adapter.assert_complete()
 
 
-@pytest.mark.parametrize(
-    ("timeout", "seconds"),
-    [("Some(5)", 5.0), ("Some(30 * second)", 30.0), ("Some(1.5 * minute)", 90.0)],
-)
-def test_a_call_timeout_is_forwarded_in_seconds(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, timeout: str, seconds: float
-) -> None:
-    outcomes = [{"status": 200, "body": "", "expect": {"timeout": (seconds, seconds)}}]
-    source = f"""import std/http
-import std/time::{{second, minute}}
-program def main() -> unit =
-  let _ = http::get("https://x/y", timeout = {timeout})
-  ()
-"""
-    result, adapter = _run(monkeypatch, tmp_path, outcomes, source)
-    assert result.ok, result.error
-    adapter.assert_complete()
-
-
-@pytest.mark.parametrize("timeout", ["0", "0.0", "-1", "9" * 11, "9" * 400])
 def test_unusable_timeout_raises_type_error_before_any_transport_call(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, timeout: str
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    source = f"""import std/http
-program def main() -> unit =
-  let _ = http::get("https://x/y", timeout = Some({timeout}))
-  ()
+    timeouts = ("0", "0.0", "-1", "9" * 11, "9" * 400)
+    calls = "".join(
+        f"""\
+  try
+    let _ = http::get("https://x/y", timeout = Some({timeout}))
+    print "answered"
+  catch TypeError as error => print "TypeError"
 """
+        for timeout in timeouts
+    )
+    source = f"import std/http\nprogram def main() -> unit =\n{calls}"
     result, adapter = _run(monkeypatch, tmp_path, [], source)
-    assert not result.ok
-    assert result.error is not None
-    assert result.error.type_name == "TypeError"
-    assert len(adapter.sent) == 0
 
-
-def test_timeout_none_disables_the_inactivity_bound(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    outcomes = [{"status": 200, "body": "", "expect": {"timeout": None}}]
-    source = """import std/http
-program def main() -> unit =
-  let _ = http::get("https://x/y", timeout = None)
-  ()
-"""
-    result, adapter = _run(monkeypatch, tmp_path, outcomes, source)
     assert result.ok, result.error
-    adapter.assert_complete()
+    raised = dict(zip(timeouts, capsys.readouterr().out.splitlines(), strict=True))
+    assert raised == dict.fromkeys(timeouts, "TypeError")
+    assert adapter.sent == []
 
 
 @pytest.mark.parametrize(
@@ -498,112 +470,112 @@ program def main() -> unit =
     assert isinstance(elapsed, int | float) and elapsed >= 0
 
 
-@pytest.mark.parametrize(
-    ("call_expr", "wire_method"),
-    [
-        ('http::try-request(http::Method::Get, "https://x/y")', "GET"),
-        ('http::try-get("https://x/y")', "GET"),
-        ('http::try-post("https://x/y")', "POST"),
-        ('http::try-put("https://x/y")', "PUT"),
-        ('http::try-patch("https://x/y")', "PATCH"),
-        ('http::try-delete("https://x/y")', "DELETE"),
-        ('http::try-head("https://x/y")', "HEAD"),
-    ],
-)
 def test_try_twins_return_ok_on_success_and_err_on_failure(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-    capsys: pytest.CaptureFixture[str],
-    call_expr: str,
-    wire_method: str,
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    methods = {
+        'http::try-request(http::Method::Get, "https://x/y")': "GET",
+        'http::try-get("https://x/y")': "GET",
+        'http::try-post("https://x/y")': "POST",
+        'http::try-put("https://x/y")': "PUT",
+        'http::try-patch("https://x/y")': "PATCH",
+        'http::try-delete("https://x/y")': "DELETE",
+        'http::try-head("https://x/y")': "HEAD",
+    }
     outcomes = [
-        {"fail": "connection", "expect": {"method": wire_method}},
-        {"status": 200, "body": "hi", "expect": {"method": wire_method}},
+        {**outcome, "expect": {"method": method}}
+        for method in methods.values()
+        for outcome in ({"fail": "connection"}, {"status": 200, "body": "hi"})
     ]
-    source = f"""import std/http
-program def main() -> unit =
-  let failure = {call_expr}
-  print(failure.is-err())
-  let success = {call_expr}
-  print(success.is-ok())
-"""
+    calls = "".join(f"  print [{call}.is-err(), {call}.is-ok()]\n" for call in methods)
+    source = f"import std/http\nprogram def main() -> unit =\n{calls}"
     result, adapter = _run(monkeypatch, tmp_path, outcomes, source)
+
     assert result.ok, result.error
     adapter.assert_complete()
-    assert capsys.readouterr().out == "true\ntrue\n"
+    printed = dict(zip(methods, capsys.readouterr().out.splitlines(), strict=True))
+    assert printed == dict.fromkeys(methods, "[true, true]")
 
 
-@pytest.mark.parametrize(
-    "call",
-    [
-        'http::request(http::Method::Get, "https://x/a"{policy})',
-        'http::get("https://x/a"{policy})',
-        'http::post("https://x/a"{policy})',
-        'http::put("https://x/a"{policy})',
-        'http::patch("https://x/a"{policy})',
-        'http::delete("https://x/a"{policy})',
-        'http::head("https://x/a"{policy})',
-        'http::download("https://x/a", target{policy})',
-        'http::try-request(http::Method::Get, "https://x/a"{policy}).unwrap()',
-        'http::try-get("https://x/a"{policy}).unwrap()',
-        'http::try-post("https://x/a"{policy}).unwrap()',
-        'http::try-put("https://x/a"{policy}).unwrap()',
-        'http::try-patch("https://x/a"{policy}).unwrap()',
-        'http::try-delete("https://x/a"{policy}).unwrap()',
-        'http::try-head("https://x/a"{policy}).unwrap()',
-        'http::client({client}).get("https://x/a")',
-    ],
+_CALLS = (
+    'http::request(http::Method::Get, "https://x/a"{policy})',
+    'http::get("https://x/a"{policy})',
+    'http::post("https://x/a"{policy})',
+    'http::put("https://x/a"{policy})',
+    'http::patch("https://x/a"{policy})',
+    'http::delete("https://x/a"{policy})',
+    'http::head("https://x/a"{policy})',
+    'http::download("https://x/a", target{policy})',
+    'http::try-request(http::Method::Get, "https://x/a"{policy}).unwrap()',
+    'http::try-get("https://x/a"{policy}).unwrap()',
+    'http::try-post("https://x/a"{policy}).unwrap()',
+    'http::try-put("https://x/a"{policy}).unwrap()',
+    'http::try-patch("https://x/a"{policy}).unwrap()',
+    'http::try-delete("https://x/a"{policy}).unwrap()',
+    'http::try-head("https://x/a"{policy}).unwrap()',
+    'http::client({client}).get("https://x/a")',
 )
+
+
 def test_calls_verify_tls_and_follow_redirects_unless_told_otherwise(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-    capsys: pytest.CaptureFixture[str],
-    call: str,
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     moved = {"status": 302, "headers": {"location": "https://x/b"}, "body": ""}
     outcomes = [
         {**moved, "expect": {"url": "https://x/a", "verify": True}},
         {"status": 200, "body": "", "expect": {"url": "https://x/b", "verify": True}},
         {**moved, "expect": {"url": "https://x/a", "verify": False}},
-    ]
+    ] * len(_CALLS)
     policy = "follow-redirects = false, verify-tls = false"
+    calls = "".join(
+        f"""\
+  print [
+    {call.format(policy="", client="")}.status,
+    {call.format(policy=f", {policy}", client=policy)}.status
+  ]
+"""
+        for call in _CALLS
+    )
     source = f"""import std/http
 program def main() -> unit =
   let target: path = "{tmp_path / "saved"}"
-  print({call.format(policy="", client="")}.status)
-  print({call.format(policy=f", {policy}", client=policy)}.status)
-"""
+{calls}"""
     result, adapter = _run(monkeypatch, tmp_path, outcomes, source)
 
     assert result.ok, result.error
     adapter.assert_complete()
-    assert capsys.readouterr().out == "200\n302\n"
+    statuses = dict(zip(_CALLS, capsys.readouterr().out.splitlines(), strict=True))
+    assert statuses == dict.fromkeys(_CALLS, "[200, 302]")
 
 
-@pytest.mark.parametrize(
-    ("status", "ok"), [(199, False), (200, True), (299, True), (300, False), (500, False)]
-)
 def test_only_a_2xx_status_is_ok(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-    capsys: pytest.CaptureFixture[str],
-    status: int,
-    ok: bool,
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    expected = {
+        199: "false raised true",
+        200: "true returned true",
+        299: "true returned true",
+        300: "false raised true",
+        500: "false raised true",
+    }
     source = """import std/http
 import std/http::HttpStatusError
-program def main() -> unit =
+def check() -> text =
   let response = http::get("https://x/y")
-  print response.ok()
-  try
-    print "returned %{response.raise-for-status() == response}"
-  catch HttpStatusError as error => print "raised %{error.response == response}"
+  let checked = try "returned %{response.raise-for-status() == response}"
+    catch HttpStatusError as error => "raised %{error.response == response}"
+  "%{response.ok()} %{checked}"
+program def main() -> unit =
+  for _ in 1 to 5 do
+    print(check())
+  done
 """
-    result, _ = _run(monkeypatch, tmp_path, [{"status": status, "body": ""}], source)
+    outcomes = [{"status": status, "body": ""} for status in expected]
+    result, adapter = _run(monkeypatch, tmp_path, outcomes, source)
 
     assert result.ok, result.error
-    assert capsys.readouterr().out == ("true\nreturned true\n" if ok else "false\nraised true\n")
+    adapter.assert_complete()
+    assert dict(zip(expected, capsys.readouterr().out.splitlines(), strict=True)) == expected
 
 
 # ---------------------------------------------------------------------------

@@ -40,7 +40,7 @@ def _run(root: Path) -> RunResult:
 
 
 def test_a_module_cached_after_another_derived_its_descriptor_runs_from_the_cache_alone(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """``b`` reuses the descriptor ``a`` derived. Once ``a`` stops using it, ``b``'s cached
     artifact is the only provider, so it must carry the descriptor and the shapes of every
@@ -50,7 +50,6 @@ def test_a_module_cached_after_another_derived_its_descriptor_runs_from_the_cach
     for name, source in sources.items():
         (tmp_path / f"{name}.agl").write_text(source)
     (tmp_path / "lib.py").write_text(_COMPANION)
-    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
     assert _run(tmp_path).ok
     assert capsys.readouterr().out == "14\n"
     (tmp_path / "a.agl").write_text("def make-a() -> int = 5\n")
@@ -87,11 +86,10 @@ def _write_error_modules(root: Path) -> None:
 
 
 def test_programs_sharing_a_cache_may_declare_different_exception_descendants(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """A descendant in one program changes nothing another program caches of its base."""
     _write_error_modules(tmp_path)
-    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
     main = tmp_path / "main.agl"
     for imports in ("import errors\n", "import errors\nimport extension\n"):
         main.write_text(imports + "program def main() = errors::report()\n")
@@ -101,11 +99,9 @@ def test_programs_sharing_a_cache_may_declare_different_exception_descendants(
 
 
 def test_a_session_may_extend_an_imported_exception_after_using_it(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     _write_error_modules(tmp_path)
-    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
-    clear_retained_artifacts()
     session = repl_session_with_root(tmp_path)
     assert session.open() == ()
     try:

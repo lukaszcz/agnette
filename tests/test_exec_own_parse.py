@@ -40,10 +40,11 @@ def _execute(workdir: Path, *, tokens: list[str]) -> str:
 def run(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> Run:
     """Execute a program file of the given source and return what it prints."""
 
-    def execute(source: str, *tokens: str) -> str:
+    def execute(source: str, *tokens: str, program: str | None = None) -> str:
         agl_file = tmp_path / "prog.agl"
         write_file_program(agl_file, source)
-        exec_command.run(exec_args_no_trace(agl_file, argument_tokens=list(tokens)))
+        args = exec_args_no_trace(agl_file, argument_tokens=list(tokens), program=program)
+        exec_command.run(args)
         return capsys.readouterr().out
 
     return execute
@@ -337,26 +338,23 @@ instance Parse[Tag]
 program def main(tag: Tag, other: int = 0, @arg-named need: text) = ()
 """
 
-    @pytest.mark.parametrize(
-        ("tokens", "named"),
-        [
+    def test_no_parse_runs_once_the_invocation_is_refused(
+        self, run: Run, capsys: pytest.CaptureFixture[str], subtests: pytest.Subtests
+    ) -> None:
+        for tokens, named in (
             (["x"], "need"),
             (["x", "--need=n", "--nope"], "--nope"),
             (["x", "1", "2", "--need=n"], "positional"),
             (["x", "--need=n", "--timeout=never"], "timeout"),
             (["x", "1", "--need=n", "--other=2"], "other"),
-        ],
-        ids=["missing", "unknown", "too-many", "engine-setting", "duplicate"],
-    )
-    def test_no_parse_runs_once_the_invocation_is_refused(
-        self, run: Run, capsys: pytest.CaptureFixture[str], tokens: list[str], named: str
-    ) -> None:
-        with pytest.raises(SystemExit):
-            run(self._NOISY, *tokens)
+        ):
+            with subtests.test(tokens=tokens, named=named):
+                with pytest.raises(SystemExit):
+                    run(self._NOISY, *tokens)
 
-        captured = capsys.readouterr()
-        assert "reading" not in captured.out
-        assert named in captured.err
+                captured = capsys.readouterr()
+                assert "reading" not in captured.out
+                assert named in captured.err
 
     def test_no_parse_runs_once_a_config_attribute_is_refused(
         self, run: Run, capsys: pytest.CaptureFixture[str]
@@ -724,9 +722,32 @@ record Job
             '{"4s argument": "5s argument"}',
         ]
 
-    @pytest.mark.parametrize(
-        ("config", "printed"),
-        [
+    def test_strings_of_native_config_data_are_read_with_their_components_parse(
+        self, run: Run, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, subtests: pytest.Subtests
+    ) -> None:
+        source = self._SOURCE + (
+            "type Waits = Option[array[Secs]]\n"
+            "instance Parse[Waits]\n"
+            "  def parse(source, origin) = None\n"
+            "type Count = int\n"
+            "instance Parse[Count]\n"
+            "  def parse(source, origin) =\n"
+            '    if source != "dozen" => raise Abort(message = "no count")\n'
+            "    12\n"
+        )
+        for name, type_ in {
+            "job": "Job",
+            "list": "array[Secs]",
+            "one": "Option[array[Secs]]",
+            "table": "dict[Secs, Secs]",
+            "whole": "Option[Job]",
+            "deep": "array[array[Secs]]",
+            "same": "Waits",
+            "counts": "array[Count]",
+        }.items():
+            source += f"program def {name}({name}: {type_}) = print({name})\n"
+        config_file = write_home_config(tmp_path, monkeypatch, "") / ".agm" / "config.toml"
+        for config, printed in (
             ('job = { waits = ["1s"] }', 'Job(waits = ["1s config"])'),
             ('job = { waits = "[\\"1s\\"]" }', 'Job(waits = ["1s config"])'),
             ('list = ["2s", { total = 3, from = "f" }]', '["2s config", "3s f"]'),
@@ -738,38 +759,11 @@ record Job
             ('same = ["8s"]', 'Option::Some(value = ["8s config"])'),
             # What the component's own reading refuses is read as its type is.
             ('counts = ["7", "dozen", 1]', "[7, 12, 1]"),
-        ],
-    )
-    def test_strings_of_native_config_data_are_read_with_their_components_parse(
-        self, run: Run, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, config: str, printed: str
-    ) -> None:
-        write_home_config(tmp_path, monkeypatch, f"[prog.main]\n{config}\n")
-        name = config.partition(" ")[0]
-        declared = {
-            "job": "Job",
-            "list": "array[Secs]",
-            "one": "Option[array[Secs]]",
-            "table": "dict[Secs, Secs]",
-            "whole": "Option[Job]",
-            "deep": "array[array[Secs]]",
-            "same": "Waits",
-            "counts": "array[Count]",
-        }[name]
-        source = self._SOURCE + (
-            "type Waits = Option[array[Secs]]\n"
-            "instance Parse[Waits]\n"
-            "  def parse(source, origin) = None\n"
-            "type Count = int\n"
-            "instance Parse[Count]\n"
-            "  def parse(source, origin) =\n"
-            '    if source != "dozen" => raise Abort(message = "no count")\n'
-            "    12\n"
-            f"program def main({name}: {declared}) = print({name})\n"
-        )
-
-        out = run(source)
-
-        assert out == printed + "\n"
+        ):
+            with subtests.test(config=config):
+                name = config.partition(" ")[0]
+                config_file.write_text(f"[prog.{name}]\n{config}\n")
+                assert run(source, program=name) == printed + "\n"
 
     def test_text_refused_as_a_whole_option_reads_components_with_their_parse(
         self, run: Run
@@ -785,12 +779,8 @@ record Job
 
         assert out == 'Option::Some(value = ["9s argument"])\n'
 
-    @pytest.mark.parametrize(
-        ("token", "expected"),
-        [("hello", "tag-hello"), ('"hello"', 'tag-\\"hello\\"'), ("refused", "refused")],
-    )
     def test_whole_option_refusal_reads_payload_token_first(
-        self, run: Run, token: str, expected: str
+        self, run: Run, subtests: pytest.Subtests
     ) -> None:
         source = (
             "type Tag = text\n"
@@ -803,8 +793,13 @@ record Job
             '  def parse(source, origin) = raise Abort(message = "not whole")\n'
             "program def main(@arg-named value: Tags) = print(value)\n"
         )
-
-        assert run(source, "--value", token) == f'Option::Some(value = "{expected}")\n'
+        for token, expected in (
+            ("hello", "tag-hello"),
+            ('"hello"', 'tag-\\"hello\\"'),
+            ("refused", "refused"),
+        ):
+            with subtests.test(token=token):
+                assert run(source, "--value", token) == f'Option::Some(value = "{expected}")\n'
 
     def test_refused_payload_does_not_read_nested_slots_twice(
         self, run: Run, capsys: pytest.CaptureFixture[str]
@@ -995,19 +990,9 @@ def test_a_refused_invocation_reads_no_structured_value_by_the_programs_parse(
     assert "could not parse" not in error
 
 
-@pytest.mark.parametrize(
-    ("config", "tokens"),
-    [("", ['["5s"]']), ('[prog.main]\nvalues = ["5s"]\n', [])],
-    ids=["argument", "config"],
-)
 def test_nested_readers_of_a_parameter_receive_what_their_bodies_need(
-    run: Run,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    config: str,
-    tokens: list[str],
+    run: Run, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, subtests: pytest.Subtests
 ) -> None:
-    write_home_config(tmp_path, monkeypatch, config)
     source = (
         "record Secs\n  total: int\n"
         'instance Show[Secs]\n  def show(self) = "%{self.total}s"\n'
@@ -1021,10 +1006,17 @@ def test_nested_readers_of_a_parameter_receive_what_their_bodies_need(
         '    Probe(value, "%{show(value)} %{completions::[T]("t")} %{ints}")\n'
         "program def main(values: array[Probe[Secs]]) = print(values)\n"
     )
+    config_file = write_home_config(tmp_path, monkeypatch, "") / ".agm" / "config.toml"
+    for config, tokens in (
+        ("", ['["5s"]']),
+        ('[prog.main]\nvalues = ["5s"]\n', []),
+    ):
+        with subtests.test(config=config, tokens=tokens):
+            config_file.write_text(config)
 
-    out = run(source, *tokens)
+            out = run(source, *tokens)
 
-    assert out == '[Probe(value = "5s", note = "5s [] Option::None")]\n'
+            assert out == '[Probe(value = "5s", note = "5s [] Option::None")]\n'
 
 
 def test_a_parameter_with_a_component_whose_instance_does_not_apply_is_refused(
@@ -1049,33 +1041,27 @@ def test_a_parameter_with_a_component_whose_instance_does_not_apply_is_refused(
     assert "$[].box" in captured.err
 
 
-@pytest.mark.parametrize(
-    ("type_", "config", "tokens", "printed"),
-    [
-        ("array[duration]", 'p = ["5m", "1h"]', [], "[300, 3600]"),
-        ("array[duration]", "", ["--p", '["5m", "1h"]'], "[300, 3600]"),
-        ("Waits", 'p = { waits = ["5m"] }', [], "Waits(waits = [300])"),
-        ("Waits", "", ["--p", 'Waits(waits = ["5m"])'], "Waits(waits = [300])"),
-        ("dict[duration, int]", 'p = { "5m" = 1 }', [], "{300: 1}"),
-        ("dict[duration, int]", "", ["--p", '{"5m": 1}'], "{300: 1}"),
-    ],
-)
 def test_nested_durations_are_read_from_config_and_command_line(
-    run: Run,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    type_: str,
-    config: str,
-    tokens: list[str],
-    printed: str,
+    run: Run, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, subtests: pytest.Subtests
 ) -> None:
-    write_home_config(tmp_path, monkeypatch, f"[prog.main]\n{config}\n")
     source = (
         "record Waits\n  waits: array[duration]\n\n"
-        f"program def main(@arg-named p: {type_}) = print(p)\n"
+        "program def many(@arg-named p: array[duration]) = print(p)\n"
+        "program def waits(@arg-named p: Waits) = print(p)\n"
+        "program def table(@arg-named p: dict[duration, int]) = print(p)\n"
     )
-
-    assert run(source, *tokens) == printed + "\n"
+    config_file = write_home_config(tmp_path, monkeypatch, "") / ".agm" / "config.toml"
+    for program, config, tokens, printed in (
+        ("many", 'p = ["5m", "1h"]', [], "[300, 3600]"),
+        ("many", "", ["--p", '["5m", "1h"]'], "[300, 3600]"),
+        ("waits", 'p = { waits = ["5m"] }', [], "Waits(waits = [300])"),
+        ("waits", "", ["--p", 'Waits(waits = ["5m"])'], "Waits(waits = [300])"),
+        ("table", 'p = { "5m" = 1 }', [], "{300: 1}"),
+        ("table", "", ["--p", '{"5m": 1}'], "{300: 1}"),
+    ):
+        with subtests.test(program=program, config=config, tokens=tokens):
+            config_file.write_text(f"[prog.{program}]\n{config}\n")
+            assert run(source, *tokens, program=program) == printed + "\n"
 
 
 def test_nested_path_uses_invocation_directory_after_sibling_changes_directory(
@@ -1098,64 +1084,42 @@ def test_nested_path_uses_invocation_directory_after_sibling_changes_directory(
     assert run(source) == f"{tmp_path / 'missing'}\n"
 
 
-@pytest.mark.parametrize(
-    ("type_", "config", "tokens", "printed"),
-    [
+def test_nested_paths_are_resolved_like_top_level_paths(
+    run: Run, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, subtests: pytest.Subtests
+) -> None:
+    home = write_home_config(tmp_path, monkeypatch, "")
+    (home / ".agm" / "data.txt").write_text("")
+    source = "record Files\n  all: array[path]\n\n" + "".join(
+        f"program def {name}(@arg-named p: {type_}) = print(render(p, pretty = false))\n"
+        for name, type_ in {
+            "many": "array[path]",
+            "values": "dict[text, path]",
+            "keys": "dict[path, int]",
+            "files": "Files",
+        }.items()
+    )
+    config_file = home / ".agm" / "config.toml"
+    for program, config, tokens, printed in (
         (
-            "array[path]",
+            "many",
             'p = ["~/x", "data.txt", "missing"]',
             [],
             '["{home}/x", "{config}/data.txt", "{cwd}/missing"]',
         ),
-        ("array[path]", "", ["--p", '["~/x", "data.txt"]'], '["{home}/x", "data.txt"]'),
-        ("dict[text, path]", 'p = { a = "data.txt" }', [], '{{"a": "{config}/data.txt"}}'),
-        ("dict[path, int]", 'p = { "data.txt" = 1 }', [], '{{"{config}/data.txt": 1}}'),
-        ("Files", 'p = { all = ["data.txt"] }', [], 'Files(all = ["{config}/data.txt"])'),
-    ],
-)
-def test_nested_paths_are_resolved_like_top_level_paths(
-    run: Run,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    type_: str,
-    config: str,
-    tokens: list[str],
-    printed: str,
-) -> None:
-    home = write_home_config(tmp_path, monkeypatch, f"[prog.main]\n{config}\n")
-    (home / ".agm" / "data.txt").write_text("")
-    source = (
-        "record Files\n  all: array[path]\n\n"
-        f"program def main(@arg-named p: {type_}) = print(render(p, pretty = false))\n"
-    )
-
-    out = run(source, *tokens)
-
-    assert out == printed.format(home=home, config=home / ".agm", cwd=tmp_path) + "\n"
+        ("many", "", ["--p", '["~/x", "data.txt"]'], '["{home}/x", "data.txt"]'),
+        ("values", 'p = { a = "data.txt" }', [], '{{"a": "{config}/data.txt"}}'),
+        ("keys", 'p = { "data.txt" = 1 }', [], '{{"{config}/data.txt": 1}}'),
+        ("files", 'p = { all = ["data.txt"] }', [], 'Files(all = ["{config}/data.txt"])'),
+    ):
+        with subtests.test(program=program, config=config, tokens=tokens):
+            config_file.write_text(f"[prog.{program}]\n{config}\n")
+            out = run(source, *tokens, program=program)
+            assert out == printed.format(home=home, config=home / ".agm", cwd=tmp_path) + "\n"
 
 
-@pytest.mark.parametrize(
-    ("type_", "config", "tokens", "printed"),
-    [
-        ("array[Tags]", 'p = ["a b"]', [], '[["own", "a b"]]'),
-        ("dict[text, Tags]", 'p = { k = "a b" }', [], '{"k": ["own", "a b"]}'),
-        ("array[Tags]", "", ["--p", '["a b"]'], '[["own", "a b"]]'),
-        ("array[Tags]", 'p = [["kept"]]', [], '[["kept"]]'),
-        ("array[Tags]", 'p = ["refused"]', [], '["refused"]'),
-        ("array[Tags]", 'p = ["7"]', [], '["7"]'),
-        ("Whole", 'p = "7"', [], 'Option::Some(value = "7")'),
-    ],
-)
 def test_a_nested_json_alias_reads_strings_in_its_own_notation(
-    run: Run,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    type_: str,
-    config: str,
-    tokens: list[str],
-    printed: str,
+    run: Run, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, subtests: pytest.Subtests
 ) -> None:
-    write_home_config(tmp_path, monkeypatch, f"[prog.main]\n{config}\n")
     source = (
         "type Tags = json\n\n"
         "instance Parse[Tags]\n"
@@ -1165,10 +1129,27 @@ def test_a_nested_json_alias_reads_strings_in_its_own_notation(
         "type Whole = Option[Tags]\n"
         "instance Parse[Whole]\n"
         '  def parse(source, origin) = raise Abort(message = "not whole")\n'
-        f"program def main(@arg-named p: {type_}) = print(render(p, pretty = false))\n"
+    ) + "".join(
+        f"program def {name}(@arg-named p: {type_}) = print(render(p, pretty = false))\n"
+        for name, type_ in {
+            "many": "array[Tags]",
+            "table": "dict[text, Tags]",
+            "whole": "Whole",
+        }.items()
     )
-
-    assert run(source, *tokens) == printed + "\n"
+    config_file = write_home_config(tmp_path, monkeypatch, "") / ".agm" / "config.toml"
+    for program, config, tokens, printed in (
+        ("many", 'p = ["a b"]', [], '[["own", "a b"]]'),
+        ("table", 'p = { k = "a b" }', [], '{"k": ["own", "a b"]}'),
+        ("many", "", ["--p", '["a b"]'], '[["own", "a b"]]'),
+        ("many", 'p = [["kept"]]', [], '[["kept"]]'),
+        ("many", 'p = ["refused"]', [], '["refused"]'),
+        ("many", 'p = ["7"]', [], '["7"]'),
+        ("whole", 'p = "7"', [], 'Option::Some(value = "7")'),
+    ):
+        with subtests.test(program=program, config=config, tokens=tokens):
+            config_file.write_text(f"[prog.{program}]\n{config}\n")
+            assert run(source, *tokens, program=program) == printed + "\n"
 
 
 def test_nested_durations_are_read_by_parse_and_a_parse_bound(run: Run) -> None:

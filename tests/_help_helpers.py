@@ -5,12 +5,10 @@ from __future__ import annotations
 from collections.abc import Collection
 from unittest import mock
 
-from typer.main import get_command
-
-import agnette.agm.cli as cli
 import agnette.agm.commands.exec as exec_command
 from agnette.agm.cli_support.execution_options import EXECUTION_OPTION_SPECS
 from agnette.config.engine_keys import ENGINE_KEY_NAMES
+from tests._cli_command import agm_command
 
 #: Every flag spelling of the shared execution options.
 EXECUTION_OPTION_FLAGS = frozenset(
@@ -71,7 +69,7 @@ def print_exec_help(
     source = () if file is None else (file,)
     with mock.patch.object(exec_command, "run") as run:
         try:
-            get_command(cli.app).main(
+            agm_command().main(
                 ["exec", *options, *source, *tokens], prog_name="agm", standalone_mode=False
             )
         except SystemExit as exit_request:

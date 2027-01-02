@@ -54,6 +54,7 @@ from tests._agl_helpers import (
     module_param_values,
     run_inline_code,
 )
+from tests._cli_command import agm_command
 from tests._process_helpers import FakeShell
 from tests.agl.isolated_runner import run_scenario
 from tests.agl.scenario_harness import (
@@ -523,6 +524,10 @@ def test_scripted_session_ask_closes_an_ephemeral_session() -> None:
     )
 
 
+# Scenarios of one program that share its compilation, so that one test stays cheap.
+_BATCH = 12
+
+
 def _scenario_params() -> list[Any]:
     params: list[Any] = []
     for program in sorted(PROGRAMS_DIR.rglob("*.agl")):
@@ -552,7 +557,7 @@ def _scenario_params() -> list[Any]:
                 batch = []
             if shareable:
                 batch.append(scenario)
-            if not shareable or len(batch) == 4:
+            if not shareable or len(batch) == _BATCH:
                 group = tuple(batch) if shareable else (scenario,)
                 groups.append(group)
                 batch = []
@@ -1306,9 +1311,6 @@ def test_builtin_ask_can_be_passed_as_a_contextually_typed_function_value(
 def test_program_def_entries_execute_via_agm_exec(tmp_path: Path) -> None:
     """Exec runs a sole program and selects a declaration path among several."""
     from click.testing import CliRunner
-    from typer.main import get_command
-
-    import agnette.agm.cli as cli
 
     sole = tmp_path / "sole.agl"
     sole.write_text('program def main() -> unit = print "sole"\n')
@@ -1324,10 +1326,10 @@ def test_program_def_entries_execute_via_agm_exec(tmp_path: Path) -> None:
 
     runner = CliRunner()
     sole_result = runner.invoke(
-        get_command(cli.app), ["exec", "--no-trace", str(sole)], catch_exceptions=False
+        agm_command(), ["exec", "--no-trace", str(sole)], catch_exceptions=False
     )
     selected_result = runner.invoke(
-        get_command(cli.app),
+        agm_command(),
         ["exec", "--no-trace", "-p", "review::main", str(selected)],
         catch_exceptions=False,
     )

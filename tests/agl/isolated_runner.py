@@ -79,12 +79,15 @@ def bind_session(invocation_dir: Path | None, temp_root: Path | None) -> None:
     The invocation directory resolves coverage's relative data file; the temporary root lets
     the subprocess apply the suite's in-process guards (``tests/_isolation.py``). Binding
     fixes the coverage the worker's zygote runs under and whether it may be used at all;
-    unbinding stops it.
+    unbinding stops it and merges what the runs measured.
     """
     global _session, _session_coverage, _zygote_enabled
     _stop_warm()
     if invocation_dir is None or temp_root is None:
         _session = None
+        if _session_coverage:
+            _merge_coverage(Path(_session_coverage.pop(COVERAGE_DATA_VARIABLE)))
+        _session_coverage = {}
         return
     _session = (invocation_dir, temp_root)
     _session_coverage = _coverage_environment(invocation_dir, None)
@@ -143,8 +146,8 @@ def run_callable(
 def _coverage_environment(invocation_dir: Path, coverage_data: Path | None) -> dict[str, str]:
     """Environment starting coverage in a subprocess, or empty when nothing is measured.
 
-    Data goes to *coverage_data*, else to the data file of the coverage active in this process,
-    a relative one resolved against *invocation_dir*.
+    Data goes to *coverage_data*, else beside the data file of the coverage active in this
+    process, a relative one resolved against *invocation_dir*.
     """
     import coverage
 
@@ -152,11 +155,30 @@ def _coverage_environment(invocation_dir: Path, coverage_data: Path | None) -> d
         active = coverage.Coverage.current()
         if active is None:
             return {}
-        coverage_data = invocation_dir / active.config.data_file
+        coverage_data = _own_coverage_data(invocation_dir / active.config.data_file)
     return {
         "COVERAGE_PROCESS_START": str(COVERAGE_CONFIG),
         COVERAGE_DATA_VARIABLE: str(coverage_data),
     }
+
+
+def _own_coverage_data(suite_data: Path) -> Path:
+    """The data file, beside *suite_data*, whose suffixed files hold this worker's runs."""
+    worker = os.environ.get("PYTEST_XDIST_WORKER", "main")
+    return suite_data.with_name(f"{suite_data.name}.isolated-{worker}")
+
+
+def _merge_coverage(data: Path) -> None:
+    """Merge the files the processes of this worker's runs saved for *data* into it.
+
+    The suite then combines one file a worker, which the workers made at the same time. A
+    process killed while it saved leaves a file without data, as one killed sooner leaves none.
+    """
+    from coverage.data import CoverageData, combine_parallel_data
+
+    combine_parallel_data(CoverageData(basename=str(data)))
+    for unfinished in data.parent.glob(f"{data.name}.*"):
+        unfinished.unlink()
 
 
 def _kill_session(sid: int) -> None:
@@ -458,6 +480,7 @@ _PRELOADED = (
     "agnette.packages.stdlib",
     "tests._isolation",
     "tests.agl.scenario_harness",
+    "agnette.agl.parser",
 )
 
 

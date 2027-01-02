@@ -9,8 +9,6 @@ import signal
 import threading
 from pathlib import Path
 
-import pytest
-
 from agnette.core.record_log import append_record, count_records, read_records
 from tests.agl.isolated_runner import run_callable
 
@@ -66,8 +64,14 @@ def test_concurrent_processes_neither_mix_records_nor_share_indices(tmp_path: Pa
     )
 
 
-def _append_until_killed(workdir: Path, *, whole: int, kept: int) -> list[object]:
-    log = workdir / "log"
+def _forgo_core_dump() -> None:
+    """Keep the kernel from dumping core, which it pipes to a handler even at a limit of 0."""
+    _, hard = resource.getrlimit(resource.RLIMIT_CORE)
+    limit = 0 if hard == 0 else 1
+    resource.setrlimit(resource.RLIMIT_CORE, (limit, limit))
+
+
+def _append_until_killed(log: Path, *, whole: int, kept: int) -> list[object]:
     log.touch()
     for number in range(whole):
         append_record(log, str(number).encode())
@@ -76,7 +80,7 @@ def _append_until_killed(workdir: Path, *, whole: int, kept: int) -> list[object
     if pid == 0:
         # The kernel cuts a write off at the limit and kills the process at the next one.
         signal.signal(signal.SIGXFSZ, signal.SIG_DFL)
-        resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+        _forgo_core_dump()
         resource.setrlimit(resource.RLIMIT_FSIZE, (end + kept, end + kept))
         append_record(log, b"cut off" * 100)
         os._exit(0)
@@ -87,20 +91,25 @@ def _append_until_killed(workdir: Path, *, whole: int, kept: int) -> list[object
     return [os.waitstatus_to_exitcode(status), left, index, after, count_records(log)]
 
 
-@pytest.mark.parametrize("kept", [1, 8, 20, 300])
-@pytest.mark.parametrize("whole", [0, 2])
-def test_a_record_cut_off_by_a_killed_writer_is_dropped(
-    kept: int, whole: int, tmp_path: Path
-) -> None:
-    records = [str(number) for number in range(whole)]
+_CUT_OFF = [(whole, kept) for whole in (0, 2) for kept in (1, 8, 20, 300)]
 
-    assert run_callable(_append_until_killed, tmp_path, {"whole": whole, "kept": kept}).value == [
-        -signal.SIGXFSZ,
-        records,
-        whole,
-        [*records, "next"],
-        whole + 1,
+
+def _append_until_killed_each(workdir: Path) -> list[list[object]]:
+    return [
+        _append_until_killed(workdir / f"log-{whole}-{kept}", whole=whole, kept=kept)
+        for whole, kept in _CUT_OFF
     ]
+
+
+def test_a_record_cut_off_by_a_killed_writer_is_dropped(tmp_path: Path) -> None:
+    results = run_callable(_append_until_killed_each, tmp_path).value
+
+    expected = {}
+    for whole, kept in _CUT_OFF:
+        records = [str(number) for number in range(whole)]
+        after = [*records, "next"]
+        expected[whole, kept] = [-signal.SIGXFSZ, records, whole, after, whole + 1]
+    assert dict(zip(_CUT_OFF, results, strict=True)) == expected
 
 
 def test_a_reader_waits_for_the_writer_holding_the_log(tmp_path: Path) -> None:

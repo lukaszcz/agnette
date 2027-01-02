@@ -35,6 +35,7 @@ import io
 import textwrap
 from contextlib import redirect_stdout
 from dataclasses import dataclass
+from itertools import groupby
 from pathlib import Path
 
 import pytest
@@ -83,14 +84,13 @@ def _discover_snippets(directory: Path) -> list[Snippet]:
 _SNIPPETS = [snippet for directory in _SNIPPET_DIRS for snippet in _discover_snippets(directory)]
 
 
-@pytest.mark.parametrize("prefix", ["", "    ", "> ", "  > >   "])
-@pytest.mark.parametrize("header", ["agl", "{.agl}", ".agl"])
-def test_document_context_is_compiled(tmp_path: Path, prefix: str, header: str) -> None:
-    """Hidden declarations participate in the same static check as the body."""
-    document = tmp_path / "example.md"
-    document.write_text(
+def test_document_context_is_compiled(tmp_path: Path) -> None:
+    """Hidden declarations participate in the same static check as the body, in any container."""
+    (tmp_path / "example.md").write_text(
         "\n".join(
             prefix + line
+            for prefix in ("", "    ", "> ", "  > >   ")
+            for header in ("agl", "{.agl}", ".agl")
             for line in [
                 "<!-- agl-context: record Point -->",
                 "<!-- agl-context:   x: int -->",
@@ -103,43 +103,41 @@ def test_document_context_is_compiled(tmp_path: Path, prefix: str, header: str) 
                 "```" + header,
                 'let n: int = "wrong"',
                 "```",
+                "",
             ]
         ),
         encoding="utf-8",
     )
     snippets = _discover_snippets(tmp_path)
-    assert len(snippets) == 2
-    assert snippets[0].marker is None
-    assert snippets[1].marker == "error"
-    for snippet in snippets:
-        test_doc_snippet(snippet)
+    accepted = (None, "record Point\n  x: int\nlet p = Point(x = 1)")
+    rejected = ("error", 'let x = 1\nlet n: int = "wrong"')
+    assert [(snippet.marker, snippet.source) for snippet in snippets] == [accepted, rejected] * 12
+    assert [_failure(snippet) for snippet in snippets[:2]] == [None, None]
     assert not _statically_compiles("let p = Point(x = 1)")[0]
 
 
-@pytest.mark.parametrize("delimiter", ["```", "~~~"])
-@pytest.mark.parametrize("gap", ["", " ", "\t"])
-@pytest.mark.parametrize(("prefix", "blank"), [("", ""), ("> ", ">"), ("  > >   ", "  >>")])
-def test_document_fence_variants_compile(
-    tmp_path: Path, delimiter: str, gap: str, prefix: str, blank: str
-) -> None:
-    document = tmp_path / "example.md"
-    document.write_text(
+def test_document_fence_variants_compile(tmp_path: Path) -> None:
+    (tmp_path / "example.md").write_text(
         "\n".join(
-            [
+            line
+            for delimiter in ("```", "~~~")
+            for gap in ("", " ", "\t")
+            for prefix, blank in (("", ""), ("> ", ">"), ("  > >   ", "  >>"))
+            for line in [
                 prefix + "<!-- agl-context: let x = 1 -->",
                 prefix + delimiter + gap + "agl",
                 prefix + "let y = x",
                 blank,
                 prefix + "let z = y",
                 prefix + delimiter,
+                "",
             ]
         ),
         encoding="utf-8",
     )
     snippets = _discover_snippets(tmp_path)
-    assert len(snippets) == 1
-    assert snippets[0].source == "let x = 1\nlet y = x\n\nlet z = y"
-    test_doc_snippet(snippets[0])
+    assert [snippet.source for snippet in snippets] == ["let x = 1\nlet y = x\n\nlet z = y"] * 18
+    assert _failure(snippets[0]) is None
 
 
 def test_compiling_fragment_with_context_must_drop_marker(tmp_path: Path) -> None:
@@ -149,8 +147,7 @@ def test_compiling_fragment_with_context_must_drop_marker(tmp_path: Path) -> Non
         encoding="utf-8",
     )
     snippet = _discover_snippets(tmp_path)[0]
-    with pytest.raises(AssertionError):
-        test_doc_snippet(snippet)
+    assert _failure(snippet) is not None
 
 
 _WARNING_SNIPPET = '```agl\nprogram def main(name: text) -> unit =\n  exec "echo %{name}"\n```\n'
@@ -159,17 +156,15 @@ _WARNING_SNIPPET = '```agl\nprogram def main(name: text) -> unit =\n  exec "echo
 def test_unmarked_snippet_must_not_warn(tmp_path: Path) -> None:
     (tmp_path / "example.md").write_text(_WARNING_SNIPPET, encoding="utf-8")
     snippet = _discover_snippets(tmp_path)[0]
-    with pytest.raises(AssertionError):
-        test_doc_snippet(snippet)
+    assert _failure(snippet) is not None
 
 
 def test_warns_snippet_must_warn(tmp_path: Path) -> None:
     document = tmp_path / "example.md"
     document.write_text("<!-- agl-check: warns -->\n" + _WARNING_SNIPPET, encoding="utf-8")
-    test_doc_snippet(_discover_snippets(tmp_path)[0])
+    assert _failure(_discover_snippets(tmp_path)[0]) is None
     document.write_text("<!-- agl-check: warns -->\n```agl\nlet x = 1\n```\n", encoding="utf-8")
-    with pytest.raises(AssertionError):
-        test_doc_snippet(_discover_snippets(tmp_path)[0])
+    assert _failure(_discover_snippets(tmp_path)[0]) is not None
 
 
 def test_docs_do_not_skip_snippets() -> None:
@@ -208,16 +203,29 @@ def _statically_compiles(source: str) -> tuple[bool, list[str], list[str]]:
     return result.ok, diagnostics, warnings
 
 
-@pytest.mark.parametrize("snippet", _SNIPPETS, ids=[snippet.id for snippet in _SNIPPETS])
-def test_doc_snippet(snippet: Snippet) -> None:
+def _failure(snippet: Snippet) -> str | None:
+    """How *snippet* breaks the expectation its marker declares, if it does."""
     compiles, diagnostics, warnings = _statically_compiles(snippet.source)
     if snippet.marker in {"error", "fragment"}:
-        assert not compiles, (
-            f"{snippet.id}: marked 'agl-check: {snippet.marker}' but it statically compiled"
-        )
-        return
-    assert compiles, f"{snippet.id}: expected a static compile but got diagnostics: {diagnostics}"
-    if snippet.marker == "warns":
-        assert warnings, f"{snippet.id}: marked 'agl-check: warns' but drew no warning"
-    else:
-        assert not warnings, f"{snippet.id}: unexpected static warnings: {warnings}"
+        if compiles:
+            return f"{snippet.id}: marked 'agl-check: {snippet.marker}' but it statically compiled"
+    elif not compiles:
+        return f"{snippet.id}: expected a static compile but got diagnostics: {diagnostics}"
+    elif snippet.marker == "warns":
+        if not warnings:
+            return f"{snippet.id}: marked 'agl-check: warns' but drew no warning"
+    elif warnings:
+        return f"{snippet.id}: unexpected static warnings: {warnings}"
+    return None
+
+
+_DOCUMENTS = {
+    f"{path.parent.name}/{path.name}": list(snippets)
+    for path, snippets in groupby(_SNIPPETS, key=lambda snippet: snippet.path)
+}
+
+
+@pytest.mark.parametrize("document", _DOCUMENTS)
+def test_doc_snippets(document: str) -> None:
+    failures = [failure for snippet in _DOCUMENTS[document] if (failure := _failure(snippet))]
+    assert not failures

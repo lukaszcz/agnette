@@ -212,7 +212,13 @@ class Prefetch:
         )
 
     def start(self) -> None:
-        self.thread.start()
+        """Start the job, unless it was started."""
+        if self.thread.ident is None:
+            self.thread.start()
+
+    def pytest_xdist_node_collection_finished(self) -> None:
+        """Start once a worker is ready: the controller is busy creating them until then."""
+        self.start()
 
     def _run(self) -> None:
         try:
@@ -232,6 +238,7 @@ class Prefetch:
             self.error = error
 
     def join(self) -> None:
+        self.start()
         interrupted: KeyboardInterrupt | None = None
         while True:
             try:
@@ -250,7 +257,8 @@ class Prefetch:
 
     def close(self) -> None:
         try:
-            self.join()
+            if self.thread.ident is not None:
+                self.join()
         finally:
             self.cache.close()
 
@@ -298,4 +306,4 @@ def configure(config: pytest.Config) -> None:
     controller.summary = summary
     config.add_cleanup(cleanup)
     if prefetch is not None:
-        prefetch.start()
+        config.pluginmanager.register(prefetch, "agm_coverage_report_prefetch")

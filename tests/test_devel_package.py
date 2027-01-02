@@ -7,9 +7,8 @@ from pathlib import Path
 
 import pytest
 from click.testing import CliRunner
-from typer.main import get_command
 
-import agnette.agm.cli as cli
+from tests._cli_command import agm_command
 from tests._package_helpers import install_directory
 from tests.conftest import FakeAgentTransport
 
@@ -42,7 +41,7 @@ def test_refine_alternates_the_review_and_revise_agents_configured_for_their_com
     )
 
     result = CliRunner().invoke(
-        get_command(cli.app),
+        agm_command(),
         ["devel", "refine", "the last commit"],
         prog_name="agm",
         catch_exceptions=False,

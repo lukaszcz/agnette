@@ -89,43 +89,28 @@ def _use_command_stdlib(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, config:
     return config_dir
 
 
-class TestCommandEngineSeeding:
-    """The command passes only explicit host controls into builtin registers.
+def test_a_non_positive_timeout_is_refused_when_declared_and_unsets_it_when_configured(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The command passes only explicit host controls into builtin registers."""
+    config_dir = _use_command_stdlib(
+        tmp_path,
+        monkeypatch,
+        "builtin var timeout: Option[decimal] = Option[decimal]::Some(0)\n",
+    )
+    agl_file = tmp_path / "prog.agl"
+    write_file_program(agl_file, "import std/config\nprint std/config::timeout\n")
 
-    Each test compiles its own stdlib copy, the cost of a declared initializer of its own.
-    """
-
-    def test_non_positive_config_timeout_unsets_the_declared_initializer(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-    ) -> None:
-        config_dir = _use_command_stdlib(
-            tmp_path,
-            monkeypatch,
-            "builtin var timeout: Option[decimal] = Option[decimal]::Some(2)\n",
-        )
-        (config_dir / "config.toml").write_text("[exec]\ntimeout = 0\n")
-        agl_file = tmp_path / "prog.agl"
-        write_file_program(agl_file, "import std/config\nprint std/config::timeout\n")
-
+    with pytest.raises(SystemExit) as exc_info:
         exec_command.run(_exec_args(agl_file))
 
-        assert capsys.readouterr().out == "Option::None\n"
+    assert exc_info.value.code == 2
+    assert capsys.readouterr().out == ""
+    (config_dir / "config.toml").write_text("[exec]\ntimeout = 0\n")
 
-    def test_declared_invalid_timeout_returns_agl_run_error(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        _use_command_stdlib(
-            tmp_path,
-            monkeypatch,
-            "builtin var timeout: Option[decimal] = Option[decimal]::Some(0)\n",
-        )
-        agl_file = tmp_path / "prog.agl"
-        write_file_program(agl_file, "import std/config\n()\n")
+    exec_command.run(_exec_args(agl_file))
 
-        with pytest.raises(SystemExit) as exc_info:
-            exec_command.run(_exec_args(agl_file))
-
-        assert exc_info.value.code == 2
+    assert capsys.readouterr().out == "Option::None\n"
 
 
 class TestAgentReconfiguration:

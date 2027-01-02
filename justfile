@@ -51,9 +51,8 @@ check_cpu_budget := "10"
 clean-coverage:
     @find . -maxdepth 1 -type f -name '.coverage*' -delete
 
-# Each worker holds the whole collected suite and a compiled standard library, 0.8 GB at
-# first and up to 1.8 GB at the end, so their number is bounded: a run peaks near 18 GB.
-test_workers := "-n auto --maxprocesses 12 --dist worksteal"
+# One worker per hardware thread
+test_workers := "-n logical --dist worksteal"
 
 # Run the test suite
 test:
@@ -105,13 +104,14 @@ check_packages_batch := "4"
 # An empty AgM home makes the packages resolve the checkout's standard library
 # rather than one installed in the user's store.
 #
-# Check every bundled package and run its AgL tests, in parallel
+# Check every bundled package, allowing no unquoted exec hole, and run its AgL tests, in parallel
 check-packages:
     @agm_home=$(mktemp -d); \
     trap 'rm -rf "$agm_home"' EXIT; \
     { \
         for manifest in packages/*/package.toml; do echo "pkg check ${manifest%/package.toml}"; done; \
-        find packages -name '*.agl' | sort | xargs -n {{check_packages_batch}} echo check; \
+        find packages -name '*.agl' | sort | xargs -n {{check_packages_batch}} \
+            echo check --warning unquoted-exec-hole=deny --warning shell-quoted-hole=deny; \
         for tests in packages/*/tests; do echo "test --quiet ${tests%/tests}"; done; \
     } | env -u AGM_STDLIB AGM_HOME="$agm_home" xargs -L 1 -P {{num_cpus()}} uv run agm
 

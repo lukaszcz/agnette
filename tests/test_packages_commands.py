@@ -9,9 +9,7 @@ from pathlib import Path
 import pytest
 import semver
 from click.testing import CliRunner, Result
-from typer.main import get_command
 
-import agnette.agm.cli as cli
 import agnette.agm.commands.pkg.check as check_command
 import agnette.agm.commands.pkg.create as create_command
 import agnette.agm.commands.pkg.info as info_command
@@ -41,7 +39,9 @@ from agnette.packages.model import PackageInfo
 from agnette.packages.record import write_record
 from agnette.packages.store import global_store
 from agnette.version import AGM_VERSION
+from tests._cli_command import agm_command
 from tests._dry_run_helpers import unplanned_lines
+from tests._light_package_env import use_small_stdlib
 from tests._package_helpers import (
     PythonInstaller,
     install_archive,
@@ -100,7 +100,10 @@ def _write_command_manifest(
 
 
 @pytest.fixture(autouse=True)
-def isolate_package_commands(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def isolate_package_commands(
+    tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    use_small_stdlib(monkeypatch, tmp_path_factory)
     monkeypatch.setenv("HOME", str(_context(tmp_path).home))
     monkeypatch.chdir(tmp_path)
 
@@ -579,7 +582,7 @@ def test_list_reports_every_stored_version_and_each_editable_package(
 
 
 def _invoke(argv: list[str]) -> Result:
-    return CliRunner().invoke(get_command(cli.app), argv, prog_name="agm", catch_exceptions=False)
+    return CliRunner().invoke(agm_command(), argv, prog_name="agm", catch_exceptions=False)
 
 
 def test_version_targets_switch_and_remove_only_the_selected_tree(tmp_path: Path) -> None:

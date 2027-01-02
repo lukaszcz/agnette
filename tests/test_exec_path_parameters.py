@@ -77,19 +77,21 @@ def test_a_supplied_path_expands_the_home_directory(
     assert printed == shown.format(home / "x") + "\n"
 
 
-@pytest.mark.parametrize(("written", "read"), [("~/x", "home/x"), ("a/../b", None)])
 def test_a_positional_path_expands_only_the_home_directory(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
-    written: str,
-    read: str | None,
+    subtests: pytest.Subtests,
 ) -> None:
     _home(tmp_path, monkeypatch)
+    for written, read in (
+        ("~/x", "home/x"),
+        ("a/../b", None),
+    ):
+        with subtests.test(written=written, read=read):
+            printed = _printed(capsys, tmp_path, _POSITIONAL.format(type="path"), written)
 
-    printed = _printed(capsys, tmp_path, _POSITIONAL.format(type="path"), written)
-
-    assert printed == f'"{written if read is None else tmp_path / read}"\n'
+            assert printed == f'"{written if read is None else tmp_path / read}"\n'
 
 
 def test_a_named_users_home_is_expanded(

@@ -7,9 +7,7 @@ from pathlib import Path
 import pytest
 import semver
 from click.testing import CliRunner, Result
-from typer.main import get_command
 
-import agnette.agm.cli as cli
 from agnette.config.qualified_keys import ConfigRoute, resolve_route_leaf
 from agnette.packages.discipline import DisciplineError, validate_package
 from agnette.packages.errors import PackageInstallError
@@ -17,6 +15,7 @@ from agnette.packages.layout import MODULE_TREE_DIRNAME
 from agnette.packages.manifest import CommandSpec, PackageManifest
 from agnette.packages.model import PackageInfo
 from agnette.packages.record import write_record
+from tests._cli_command import agm_command
 from tests._config_helpers import memory_config
 from tests._package_helpers import install_directory
 
@@ -70,7 +69,7 @@ def test_agent_tables_never_configure_an_agent_module(
 
 
 def _invoke(argv: list[str]) -> Result:
-    return CliRunner().invoke(get_command(cli.app), argv, prog_name="agm", catch_exceptions=False)
+    return CliRunner().invoke(agm_command(), argv, prog_name="agm", catch_exceptions=False)
 
 
 def _package_source(root: Path, *, root_word: str) -> Path:

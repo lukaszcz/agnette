@@ -278,6 +278,35 @@ def _raises_keyboard_interrupt(number: signal.Signals) -> bool:
     return False
 
 
+def _run_each(workdir: Path, scenario: str, cases: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    results: dict[str, Any] = {}
+    for name, args in cases.items():
+        directory = workdir / name.replace(" ", "-")
+        directory.mkdir()
+        try:
+            results[name] = globals()[scenario](directory, **args)
+        except BaseException as error:
+            error.add_note(f"in the case {name!r}")
+            raise
+        finally:
+            # A scenario may leave patches it started.
+            mock.patch.stopall()
+    return results
+
+
+def _run_cases(
+    scenario: Callable[..., Any], tmp_path: Path, cases: dict[str, dict[str, Any]]
+) -> dict[str, Any]:
+    """The results of *scenario* called with each of *cases*, in turn in one isolated process.
+
+    Each case has a directory of its own.
+    """
+    args = {"scenario": scenario.__name__, "cases": cases}
+    results = run_callable(_run_each, tmp_path, args, timeout=RUN_TIMEOUT).value
+    assert isinstance(results, dict)
+    return results
+
+
 # ---------------------------------------------------------------------------
 # Outcomes
 # ---------------------------------------------------------------------------
@@ -1246,19 +1275,17 @@ def _settle_with_the_pipe_held(workdir: Path, bounded: bool, killed: bool) -> li
         return [index, _show(host.outcome(info.id))]
 
 
-@pytest.mark.parametrize("bounded", [False, True])
-@pytest.mark.parametrize("killed", [False, True])
-def test_a_process_has_finished_though_a_descendant_holds_its_pipe(
-    tmp_path: Path, bounded: bool, killed: bool
-) -> None:
-    result = run_callable(
-        _settle_with_the_pipe_held,
-        tmp_path,
-        {"bounded": bounded, "killed": killed},
-        timeout=RUN_TIMEOUT,
-    ).value
+def test_a_process_has_finished_though_a_descendant_holds_its_pipe(tmp_path: Path) -> None:
+    cases = {
+        f"{end} {wait}": {"killed": end == "killed", "bounded": wait == "bounded"}
+        for end in ("killed", "done")
+        for wait in ("bounded", "unbounded")
+    }
 
-    assert result == [0, ["E", None, signal.SIGKILL] if killed else ["D", "done"]]
+    assert _run_cases(_settle_with_the_pipe_held, tmp_path, cases) == {
+        name: [0, ["E", None, signal.SIGKILL] if args["killed"] else ["D", "done"]]
+        for name, args in cases.items()
+    }
 
 
 def _settle_after_early_eof(workdir: Path) -> int | None:
@@ -1331,17 +1358,16 @@ def _exit_after_pipe_eof(workdir: Path, pidfd_available: bool) -> float:
         return clock[0] - start
 
 
-@pytest.mark.parametrize("pidfd_available", [True, False])
 def test_an_exit_after_the_pipe_closed_ends_a_wait_without_a_noticeable_delay(
-    tmp_path: Path, pidfd_available: bool
+    tmp_path: Path,
 ) -> None:
     if not hasattr(os, "pidfd_open"):
         pytest.skip("pidfds are unavailable")
-    delay = run_callable(
-        _exit_after_pipe_eof, tmp_path, {"pidfd_available": pidfd_available}, timeout=RUN_TIMEOUT
-    ).value
+    cases = {"pidfd": {"pidfd_available": True}, "no pidfd": {"pidfd_available": False}}
+    delays = _run_cases(_exit_after_pipe_eof, tmp_path, cases)
 
-    assert delay == 0 if pidfd_available else 0 < delay <= 0.25
+    assert delays["pidfd"] == 0
+    assert 0 < delays["no pidfd"] <= 0.25
 
 
 def _settle_any_deadlines(workdir: Path) -> dict[str, Any]:
@@ -1605,23 +1631,25 @@ def _leave_by_a_signal(workdir: Path, late: int | None, ends: bool) -> list[Any]
         return _show(host.outcome(host.fork(child, ()).id))
 
 
-@pytest.mark.parametrize(
-    ("late", "ends", "expected"),
-    [
-        (None, True, ["E", None, signal.SIGINT]),
-        # Should its own signal not end it, a child must still never outlive its end.
-        (None, False, ["E", 128 + signal.SIGINT, None]),
-        (signal.SIGTERM, False, ["E", 128 + signal.SIGTERM, None]),
-    ],
-)
 def test_an_interrupted_child_leaves_by_its_signal_even_if_it_holds_that_back(
-    tmp_path: Path, late: int | None, ends: bool, expected: list[Any]
+    tmp_path: Path,
 ) -> None:
-    outcome = run_callable(
-        _leave_by_a_signal, tmp_path, {"late": late, "ends": ends}, timeout=RUN_TIMEOUT
-    ).value
+    outcomes = _run_cases(
+        _leave_by_a_signal,
+        tmp_path,
+        {
+            "ends": {"late": None, "ends": True},
+            "survives": {"late": None, "ends": False},
+            "signalled late": {"late": int(signal.SIGTERM), "ends": False},
+        },
+    )
 
-    assert outcome == expected
+    assert outcomes == {
+        "ends": ["E", None, signal.SIGINT],
+        # Should its own signal not end it, a child must still never outlive its end.
+        "survives": ["E", 128 + signal.SIGINT, None],
+        "signalled late": ["E", 128 + signal.SIGTERM, None],
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -2225,21 +2253,23 @@ def _signal_while_leaving(workdir: Path, kind: str, number: int) -> dict[str, An
     return {"outcome": outcome, "marker": marker.read_text()}
 
 
-@pytest.mark.parametrize("number", [signal.SIGTERM, signal.SIGINT, signal.SIGHUP])
-@pytest.mark.parametrize(
-    ("kind", "expected"),
-    [("delivered", lambda number: ["D", "x"]), ("term", lambda number: ["E", None, number])],
-    ids=["delivered", "terminated"],
-)
 def test_a_signal_arriving_as_a_child_leaves_never_unwinds_into_the_callers_stack(
-    tmp_path: Path, kind: str, expected: Callable[[int], list[Any]], number: signal.Signals
+    tmp_path: Path,
 ) -> None:
-    report = run_callable(
-        _signal_while_leaving, tmp_path, {"kind": kind, "number": int(number)}, timeout=RUN_TIMEOUT
-    ).value
+    cases = {
+        f"{kind} {number.name}": {"kind": kind, "number": int(number)}
+        for kind in ("delivered", "terminated")
+        for number in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
+    }
 
     # Only the parent comes out of `fork`; a late signal ends the child as that signal.
-    assert report == {"outcome": expected(int(number)), "marker": "x"}
+    assert _run_cases(_signal_while_leaving, tmp_path, cases) == {
+        name: {
+            "outcome": ["D", "x"] if args["kind"] == "delivered" else ["E", None, args["number"]],
+            "marker": "x",
+        }
+        for name, args in cases.items()
+    }
 
 
 def _interrupt_between_read_and_append(workdir: Path, number: int) -> list[Any]:
@@ -2263,16 +2293,13 @@ def _interrupt_between_read_and_append(workdir: Path, number: int) -> list[Any]:
         return [_show(host.outcome(info.id)), len(interrupts)]
 
 
-@pytest.mark.parametrize("number", [signal.SIGINT, signal.SIGUSR1])
-def test_an_interrupt_right_after_a_read_does_not_lose_the_chunk(
-    tmp_path: Path, number: signal.Signals
-) -> None:
+def test_an_interrupt_right_after_a_read_does_not_lose_the_chunk(tmp_path: Path) -> None:
     # SIGUSR1's handler raises too: not only terminating signals may interrupt.
-    report = run_callable(
-        _interrupt_between_read_and_append, tmp_path, {"number": int(number)}, timeout=RUN_TIMEOUT
-    ).value
+    cases = {number.name: {"number": int(number)} for number in (signal.SIGINT, signal.SIGUSR1)}
 
-    assert report == [["D", "done"], 0]
+    assert _run_cases(_interrupt_between_read_and_append, tmp_path, cases) == dict.fromkeys(
+        cases, [["D", "done"], 0]
+    )
 
 
 def _wait_for_the_exit_unheld(workdir: Path) -> dict[str, Any]:
@@ -2429,14 +2456,11 @@ def test_duplicate_termination_allows_child_cleanup_to_finish(tmp_path: Path) ->
     assert run_callable(_duplicate_termination, tmp_path, timeout=RUN_TIMEOUT).value
 
 
-@pytest.mark.parametrize("how", ["terminate", "end", "settle"])
-def test_cleanup_rechecks_groups_before_the_grace_deadline(tmp_path: Path, how: str) -> None:
-    assert (
-        run_callable(
-            _group_disappears_during_poll, tmp_path, {"how": how}, timeout=RUN_TIMEOUT
-        ).value
-        < 1.0
-    )
+def test_cleanup_rechecks_groups_before_the_grace_deadline(tmp_path: Path) -> None:
+    cases = {how: {"how": how} for how in ("terminate", "end", "settle")}
+    elapsed = _run_cases(_group_disappears_during_poll, tmp_path, cases)
+
+    assert {how: seconds < 1.0 for how, seconds in elapsed.items()} == dict.fromkeys(cases, True)
 
 
 def _group_disappears_during_poll(workdir: Path, how: str) -> float:
@@ -2563,29 +2587,18 @@ def _surviving_process_group(workdir: Path, how: str, completed: bool) -> dict[s
         return {"gone": gone, "interrupted": interrupted, "reaped": _is_reaped(info.pid)}
 
 
-@pytest.mark.parametrize(
-    ("how", "completed"),
-    [
-        ("terminate", False),
-        ("terminate", True),
-        ("end", False),
-        ("end", True),
-        ("settle", False),
-        ("settle", True),
-        ("interrupt", False),
-    ],
-)
-def test_cleanup_ends_a_process_group_after_its_leader_exits(
-    tmp_path: Path, how: str, completed: bool
-) -> None:
-    report = run_callable(
-        _surviving_process_group,
-        tmp_path,
-        {"how": how, "completed": completed},
-        timeout=RUN_TIMEOUT,
-    ).value
+def test_cleanup_ends_a_process_group_after_its_leader_exits(tmp_path: Path) -> None:
+    cases = {
+        f"{how} {'completed' if completed else 'running'}": {"how": how, "completed": completed}
+        for how in ("terminate", "end", "settle", "interrupt")
+        for completed in (False, True)
+        if (how, completed) != ("interrupt", True)
+    }
 
-    assert report == {"gone": True, "interrupted": how == "interrupt", "reaped": True}
+    assert _run_cases(_surviving_process_group, tmp_path, cases) == {
+        name: {"gone": True, "interrupted": args["how"] == "interrupt", "reaped": True}
+        for name, args in cases.items()
+    }
 
 
 def _kill_the_stubborn_among_the_finished(workdir: Path) -> list[Any]:
@@ -2686,18 +2699,15 @@ def _wait_late_for_a_started_termination(workdir: Path, how: str) -> dict[str, A
     return {"outcome": outcome, "sigterms": 1 + len(os.read(termed.read_fd, 16)), "took": elapsed}
 
 
-@pytest.mark.parametrize("how", ["terminate", "end"])
-def test_waiting_for_a_started_termination_keeps_its_signal_and_deadline(
-    tmp_path: Path, how: str
-) -> None:
-    report = run_callable(
-        _wait_late_for_a_started_termination, tmp_path, {"how": how}, timeout=RUN_TIMEOUT
-    ).value
+def test_waiting_for_a_started_termination_keeps_its_signal_and_deadline(tmp_path: Path) -> None:
+    cases = {how: {"how": how} for how in ("terminate", "end")}
+    reports = _run_cases(_wait_late_for_a_started_termination, tmp_path, cases)
 
-    assert report["outcome"] == ["E", None, signal.SIGKILL]
-    assert report["sigterms"] == 1
     # A new deadline would be a whole grace period away.
-    assert report["took"] < RUN_TIMEOUT
+    assert {
+        how: (report["outcome"], report["sigterms"], report["took"] < RUN_TIMEOUT)
+        for how, report in reports.items()
+    } == dict.fromkeys(cases, (["E", None, signal.SIGKILL], 1, True))
 
 
 def _jump_the_clock_at_polls(seconds: float, until: float) -> None:
@@ -2934,16 +2944,15 @@ def _interrupt_at_every_step(workdir: Path, how: str) -> list[dict[str, Any]]:
     return reports
 
 
-@pytest.mark.parametrize("how", ["end", "terminate", "settle", "settle finished"])
-def test_an_interrupt_is_never_lost_and_never_abandons_a_terminated_child(
-    tmp_path: Path, how: str
-) -> None:
-    reports = run_callable(
-        _interrupt_at_every_step, tmp_path, {"how": how}, timeout=RUN_TIMEOUT
-    ).value
+def test_an_interrupt_is_never_lost_and_never_abandons_a_terminated_child(tmp_path: Path) -> None:
+    cases = {how: {"how": how} for how in ("end", "terminate", "settle", "settle finished")}
+    found = _run_cases(_interrupt_at_every_step, tmp_path, cases)
 
-    assert reports
-    assert [report for report in reports if not report["interrupted"] or report["abandoned"]] == []
+    assert all(found.values())
+    assert {
+        how: [report for report in reports if not report["interrupted"] or report["abandoned"]]
+        for how, reports in found.items()
+    } == {how: [] for how in cases}
 
 
 def _scopes(workdir: Path) -> dict[str, Any]:
@@ -3236,15 +3245,15 @@ def _child_terminates_its_grandchildren(workdir: Path, stubborn: bool) -> dict[s
         }
 
 
-@pytest.mark.parametrize("stubborn", [False, True], ids=["cooperative", "stubborn"])
 def test_a_child_that_fails_terminates_its_grandchildren_escalating_to_sigkill(
-    tmp_path: Path, stubborn: bool
+    tmp_path: Path,
 ) -> None:
-    report = run_callable(
-        _child_terminates_its_grandchildren, tmp_path, {"stubborn": stubborn}, timeout=RUN_TIMEOUT
-    ).value
+    cases = {"cooperative": {"stubborn": False}, "stubborn": {"stubborn": True}}
 
-    assert report == {"outcome": "F", "unwound": not stubborn, "gone": True}
+    assert _run_cases(_child_terminates_its_grandchildren, tmp_path, cases) == {
+        "cooperative": {"outcome": "F", "unwound": True, "gone": True},
+        "stubborn": {"outcome": "F", "unwound": False, "gone": True},
+    }
 
 
 def _terminated_while_settling(workdir: Path) -> dict[str, Any]:
@@ -3472,19 +3481,15 @@ def _interrupted_last_resort_termination(workdir: Path, exits: bool) -> dict[str
     return {"outcome": outcome, "gone": gone}
 
 
-@pytest.mark.parametrize(
-    ("exits", "expected"),
-    [(False, ["E", None, signal.SIGINT]), (True, ["E", 7, None])],
-    ids=["signal", "exit"],
-)
 def test_an_interrupt_during_the_last_resort_termination_ends_the_child_that_way(
-    tmp_path: Path, exits: bool, expected: list[Any]
+    tmp_path: Path,
 ) -> None:
-    report = run_callable(
-        _interrupted_last_resort_termination, tmp_path, {"exits": exits}, timeout=RUN_TIMEOUT
-    ).value
+    cases = {"signal": {"exits": False}, "exit": {"exits": True}}
 
-    assert report == {"outcome": expected, "gone": True}
+    assert _run_cases(_interrupted_last_resort_termination, tmp_path, cases) == {
+        "signal": {"outcome": ["E", None, signal.SIGINT], "gone": True},
+        "exit": {"outcome": ["E", 7, None], "gone": True},
+    }
 
 
 def _unconsumed_failures_after_terminations(workdir: Path) -> dict[str, Any]:
@@ -3652,22 +3657,20 @@ def _pipe_held_outside_the_group(workdir: Path, how: str, state: str) -> dict[st
     return {"alive": alive, "outcome": outcome, "rest": os.read(alive_read, 1).decode()}
 
 
-@pytest.mark.parametrize("state", ["running", "writing", "exited"])
-@pytest.mark.parametrize("how", ["terminate", "end"])
-def test_termination_does_not_wait_for_a_descendant_that_left_the_group(
-    tmp_path: Path, how: str, state: str
-) -> None:
-    report = run_callable(
-        _pipe_held_outside_the_group,
-        tmp_path,
-        {"how": how, "state": state},
-        timeout=RUN_TIMEOUT,
-    ).value
+def test_termination_does_not_wait_for_a_descendant_that_left_the_group(tmp_path: Path) -> None:
+    cases = {
+        f"{how} {state}": {"how": how, "state": state}
+        for how in ("terminate", "end")
+        for state in ("running", "writing", "exited")
+    }
 
-    assert report == {
-        "alive": True,
-        "outcome": ["D", "done"] if state == "exited" else ["E", None, signal.SIGKILL],
-        "rest": "",
+    assert _run_cases(_pipe_held_outside_the_group, tmp_path, cases) == {
+        name: {
+            "alive": True,
+            "outcome": ["D", "done"] if args["state"] == "exited" else ["E", None, signal.SIGKILL],
+            "rest": "",
+        }
+        for name, args in cases.items()
     }
 
 
@@ -3800,29 +3803,21 @@ def _terminate_a_child_running_a_shell(workdir: Path, kind: str, grace: float, d
         return _kill_survivors(shells)
 
 
-# Stopping a stubborn shell takes two seconds, one for its cleanup command, if nothing bounds it:
-# longer than each grace period leaves for the shells it covers.
-@pytest.mark.parametrize(
-    ("kind", "grace", "depth"),
-    [
-        ("exec", 1.5, 1),
-        ("forking", 1.6, 1),
-        ("hosting", 1.6, 1),
-        ("sessions", 4.0, 1),
-        ("session", 1.6, 3),
-    ],
-)
-def test_a_terminated_child_ends_its_subprocesses_within_its_grace_period(
-    tmp_path: Path, kind: str, grace: float, depth: int
-) -> None:
-    survivors = run_callable(
+def test_a_terminated_child_ends_its_subprocesses_within_its_grace_period(tmp_path: Path) -> None:
+    cases: dict[str, dict[str, Any]] = {
+        "exec": {"grace": 1.5, "depth": 1},
+        "forking": {"grace": 1.6, "depth": 1},
+        "hosting": {"grace": 1.6, "depth": 1},
+        "sessions": {"grace": 4.0, "depth": 1},
+        "session": {"grace": 1.6, "depth": 3},
+    }
+    survivors = _run_cases(
         _terminate_a_child_running_a_shell,
         tmp_path,
-        {"kind": kind, "grace": grace, "depth": depth},
-        timeout=RUN_TIMEOUT,
-    ).value
+        {kind: {"kind": kind, **args} for kind, args in cases.items()},
+    )
 
-    assert survivors == 0
+    assert survivors == dict.fromkeys(cases, 0)
 
 
 def _stop_a_process(mark: Path) -> None:
@@ -3917,13 +3912,14 @@ def _stop_after_a_survived_interrupt(workdir: Path) -> bool:
     return mark.exists()
 
 
-@pytest.mark.parametrize("how", ["teardown", "scope", "terminate"])
 def test_a_child_still_has_time_to_stop_its_subprocesses_after_its_forks_took_their_half(
-    tmp_path: Path, how: str
+    tmp_path: Path,
 ) -> None:
-    assert run_callable(
-        _stop_after_the_forks_took_their_half, tmp_path, {"how": how}, timeout=RUN_TIMEOUT
-    ).value
+    cases = {how: {"how": how} for how in ("teardown", "scope", "terminate")}
+
+    assert _run_cases(_stop_after_the_forks_took_their_half, tmp_path, cases) == dict.fromkeys(
+        cases, True
+    )
 
 
 def test_a_child_still_has_time_to_stop_its_subprocesses_after_a_survived_interrupt(
@@ -3985,24 +3981,19 @@ def _stop_late_in_a_terminated_child(workdir: Path, case: str) -> bool:
     return mark.exists()
 
 
-@pytest.mark.parametrize(
-    ("case", "stopped"),
-    [
-        ("alone", True),
-        ("another host", True),
-        ("group left", False),
-        ("again", False),
-        ("fork", True),
-    ],
-)
 def test_a_terminated_childs_time_to_stop_subprocesses_runs_from_its_first_signal(
-    tmp_path: Path, case: str, stopped: bool
+    tmp_path: Path,
 ) -> None:
-    report = run_callable(
-        _stop_late_in_a_terminated_child, tmp_path, {"case": case}, timeout=RUN_TIMEOUT
-    )
+    stopped = {
+        "alone": True,
+        "another host": True,
+        "group left": False,
+        "again": False,
+        "fork": True,
+    }
+    cases = {case: {"case": case} for case in stopped}
 
-    assert report.value is stopped
+    assert _run_cases(_stop_late_in_a_terminated_child, tmp_path, cases) == stopped
 
 
 def _terminate_late_in_a_terminated_child(workdir: Path, own: bool) -> float:
@@ -4038,11 +4029,11 @@ def _terminate_late_in_a_terminated_child(workdir: Path, own: bool) -> float:
     return float(took.read_text())
 
 
-@pytest.mark.parametrize("own", [True, False])
-def test_a_terminated_child_cuts_its_late_terminations_short(tmp_path: Path, own: bool) -> None:
-    took = run_callable(
-        _terminate_late_in_a_terminated_child, tmp_path, {"own": own}, timeout=RUN_TIMEOUT
-    ).value
+def test_a_terminated_child_cuts_its_late_terminations_short(tmp_path: Path) -> None:
+    cases = {"own": {"own": True}, "further host": {"own": False}}
+    took = _run_cases(_terminate_late_in_a_terminated_child, tmp_path, cases)
 
     # Half the grace period of the child's processes, which a late termination does not get.
-    assert took < RUN_TIMEOUT / 2
+    assert {name: seconds < RUN_TIMEOUT / 2 for name, seconds in took.items()} == dict.fromkeys(
+        cases, True
+    )

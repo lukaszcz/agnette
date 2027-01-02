@@ -56,8 +56,14 @@ from agnette.packages.store import (
     project_store,
 )
 from agnette.version import AGM_VERSION
+from tests._light_package_env import use_small_stdlib
 
 V1 = semver.Version.parse("1.0.0")
+
+
+@pytest.fixture(autouse=True)
+def small_stdlib(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> None:
+    use_small_stdlib(monkeypatch, tmp_path_factory)
 
 
 def _source(

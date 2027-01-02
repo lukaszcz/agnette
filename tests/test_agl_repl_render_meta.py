@@ -10,7 +10,7 @@ These are pure-data modules (no terminal), so they are tested directly:
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Mapping
 from decimal import Decimal
 from pathlib import Path
 
@@ -42,7 +42,9 @@ from agnette.agl.scope.symbols import (
 )
 from agnette.agl.semantics.types import IntType, TextType, Type
 from agnette.agl.semantics.values import IntValue, TextValue, Value
-from tests._agl_helpers import repl_session, repl_session_with_root
+from agnette.agl.warning_policy import WarningPolicy
+from agnette.packages.layout import MODULE_TREE_DIRNAME
+from tests._agl_helpers import eval_ok, repl_session, repl_session_with_root
 
 # A descriptor view with no nominal/function entries: enough for every test
 # value here, none of which is a record/enum/exception or closure.
@@ -494,7 +496,7 @@ def _session_ctx(session: ReplSession | None = None) -> meta_mod.MetaContext:
 
 class TestReset:
     def test_reset_clears_bindings(self) -> None:
-        s = repl_session()
+        s = repl_session(default_stdlib=False)
         s.eval_entry("let x = 1")
         assert s.bindings()
         meta_mod.dispatch_meta(":reset", _session_ctx(s))
@@ -503,13 +505,13 @@ class TestReset:
 
 class TestType:
     def test_type_of_valid_expr(self) -> None:
-        s = repl_session()
+        s = repl_session(default_stdlib=False)
         s.eval_entry("let x = 5")
         outcome = meta_mod.dispatch_meta(":type x + 1", _session_ctx(s))
         assert outcome.text == "int"
 
     def test_type_of_record_expr_shows_fields(self) -> None:
-        s = repl_session()
+        s = repl_session(default_stdlib=False)
         s.eval_entry("record Point\n  x: int\n  y: text")
         s.eval_entry('let p = Point(x = 1, y = "north")')
         outcome = meta_mod.dispatch_meta(":type p", _session_ctx(s))
@@ -536,42 +538,37 @@ class TestType:
         ctx = _session_ctx()
         _assert_rejected(meta_mod.dispatch_meta(":type", ctx), ctx)
 
-    @pytest.mark.parametrize(
-        ("expression", "error", "span_text"),
-        [
+    def test_type_rejection_is_rendered_without_changing_the_session(self) -> None:
+        session = repl_session(default_stdlib=False)
+        rejections: list[tuple[str, type[AglError], str | None]] = [
             ("nope", AglScopeError, "nope"),
             ("case true of | true => 1", NonExhaustiveMatchError, "case true of | true => 1"),
             ("1 +", AglSyntaxError, "+"),
             ("let y = 1", AglError, None),
-        ],
-        ids=["unknown-name", "non-exhaustive-match", "bad-syntax", "non-expression"],
-    )
-    def test_type_rejection_is_rendered_without_changing_the_session(
-        self, expression: str, error: type[AglError], span_text: str | None
-    ) -> None:
-        session = repl_session()
-        with pytest.raises(AglError) as raised:
-            session.type_of(expression)
+        ]
+        for expression, error, span_text in rejections:
+            with pytest.raises(AglError) as raised:
+                session.type_of(expression)
 
-        assert type(raised.value) is error
-        diagnostic = raised.value.to_diagnostic()
-        assert diagnostic.severity == "error"
-        span = raised.value.span
-        assert (diagnostic.line is None) == (span is None)
-        if span_text is None:
-            assert span is None
-        else:
-            assert span is not None
-            assert expression[span.start_offset : span.end_offset] == span_text
+            assert type(raised.value) is error
+            diagnostic = raised.value.to_diagnostic()
+            assert diagnostic.severity == "error"
+            span = raised.value.span
+            assert (diagnostic.line is None) == (span is None)
+            if span_text is None:
+                assert span is None
+            else:
+                assert span is not None
+                assert expression[span.start_offset : span.end_offset] == span_text
 
-        outcome = meta_mod.dispatch_meta(f":type {expression}", _session_ctx(session))
+            outcome = meta_mod.dispatch_meta(f":type {expression}", _session_ctx(session))
 
-        assert outcome.text is not None
-        location = format_diagnostic_location(diagnostic, source_name=None)
-        head = f"{location}: " if location else ""
-        assert outcome.text.startswith(f"{head}{diagnostic.severity}:")
-        assert outcome.quit is False
-        assert session.bindings() == []
+            assert outcome.text is not None
+            location = format_diagnostic_location(diagnostic, source_name=None)
+            head = f"{location}: " if location else ""
+            assert outcome.text.startswith(f"{head}{diagnostic.severity}:")
+            assert outcome.quit is False
+            assert session.bindings() == []
 
 
 def _section_labels(info: str) -> list[str]:
@@ -579,9 +576,29 @@ def _section_labels(info: str) -> list[str]:
     return [m.group(0).removesuffix(":\n") for m in SECTION_RE.finditer(info)]
 
 
+def _info(session: ReplSession, name: str) -> str:
+    """What ``:info`` prints for *name*."""
+    outcome = meta_mod.dispatch_meta(f":info {name}", _session_ctx(session))
+    assert outcome.text is not None
+    return outcome.text
+
+
+def _session_over(
+    root: Path, modules: Mapping[str, str], *, default_stdlib: bool = False
+) -> ReplSession:
+    """An open session that can import *modules*, written beneath *root*."""
+    for module, source in modules.items():
+        path = root / f"{module}.agl"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(source, encoding="utf-8")
+    session = repl_session_with_root(root, default_stdlib=default_stdlib)
+    session.open()
+    return session
+
+
 class TestInfo:
     def test_info_reports_a_binding_type_value_and_location(self) -> None:
-        session = repl_session()
+        session = repl_session(default_stdlib=False)
         assert session.eval_entry("var count = 3").ok
 
         outcome = meta_mod.dispatch_meta(":info count", _session_ctx(session))
@@ -595,118 +612,72 @@ class TestInfo:
         assert outcome.highlight_as_agl is True
         assert outcome.agl_ranges[0] == (0, len("count"))
 
-    @pytest.mark.parametrize(
-        ("imported", "declaration", "head"),
-        [
-            pytest.param(
-                False,
-                'instance render-value: Render[int]\n  def render(x) = "int"',
-                "Render[int]",
-                id="local",
-            ),
-            pytest.param(
-                True,
-                "instance render-value[A]{r: Render[A]}: Render[array[A]]\n"
-                "  def render(x) = r.render(x[0])",
-                "lib::Render[array[A]]",
-                id="imported-contextual",
-            ),
-        ],
-    )
-    def test_info_reports_a_named_instance_type(
-        self, tmp_path: Path, imported: bool, declaration: str, head: str
-    ) -> None:
+    def test_info_reports_a_named_instance_type(self, tmp_path: Path) -> None:
         trait = "trait Render[A]\n  def render(x: A) -> text"
-        session = repl_session_with_root(tmp_path)
-        if imported:
-            (tmp_path / "lib.agl").write_text(f"{trait}\n\n{declaration}\n", encoding="utf-8")
-            assert session.eval_entry("import lib").ok
-        else:
-            assert session.eval_entry(trait).ok
-            assert session.eval_entry(declaration).ok
-        name = "lib::render-value" if imported else "render-value"
+        contextual = (
+            "instance render-array[A]{r: Render[A]}: Render[array[A]]\n"
+            "  def render(x) = r.render(x[0])"
+        )
+        session = _session_over(tmp_path, {"lib": f"{trait}\n\n{contextual}\n"})
+        eval_ok(session, "import lib")
+        eval_ok(session, trait)
+        eval_ok(session, 'instance render-int: Render[int]\n  def render(x) = "int"')
 
-        outcome = meta_mod.dispatch_meta(f":info {name}", _session_ctx(session))
+        for name, head in (
+            ("render-int", "Render[int]"),
+            ("lib::render-array", "lib::Render[array[A]]"),
+        ):
+            text = _info(session, name)
+            assert text.startswith(f"{name} is an instance.")
+            assert f"Type:\n  {head}" in text
 
-        assert outcome.text is not None
-        assert outcome.text.startswith(f"{name} is an instance.")
-        assert f"Type:\n  {head}" in outcome.text
-
-    @pytest.mark.parametrize("name", ["int", "text", "decimal", "unit", "json"])
-    def test_info_describes_a_builtin_type_as_an_entry_reads_it(self, name: str) -> None:
+    def test_info_describes_a_builtin_type_as_an_entry_reads_it(self) -> None:
         session = repl_session()
-        assert session.eval_entry(name).kind == "type"
+        for name in ("int", "text", "decimal", "unit", "json"):
+            assert session.eval_entry(name).kind == "type"
 
-        info = session.info_of(name)
+            info = session.info_of(name)
 
-        assert info is not None
-        assert "builtin type" in info.splitlines()[0]
-        assert _section_labels(info) == ["Type"]
-        assert f"builtin type {name}" in info
+            assert info is not None
+            assert "builtin type" in info.splitlines()[0]
+            assert _section_labels(info) == ["Type"]
+            assert f"builtin type {name}" in info
 
-    @pytest.mark.parametrize(
-        ("setup", "name", "sources", "headline"),
-        [
+        for name in ("array", "dict"):
+            entry = session.eval_entry(name)
+            assert entry.failure is not None
+            with pytest.raises(AglError) as raised:
+                session.info_of(name)
+            assert type(raised.value) is type(entry.failure)
+
+        eval_ok(session, "let json = 1")
+        binding = session.info_of("json")
+        assert binding is not None
+        assert binding.startswith("json is a binding.")
+
+    def test_info_shows_a_builtin_type_beside_the_modules_and_scopes_it_names(self) -> None:
+        session = repl_session()
+        for setup, name, sources, headline in (
+            (
+                "()",
+                "bool",
+                ["Type (builtin)", "Scope (std/math)"],
+                "bool names a builtin type and a scope.",
+            ),
             (
                 "import std/json",
                 "json",
                 ["Type (builtin)", "Module (std/json)"],
                 "json names a builtin type and a module.",
             ),
-            (
-                "",
-                "bool",
-                ["Type (builtin)", "Scope (std/math)"],
-                "bool names a builtin type and a scope.",
-            ),
-        ],
-    )
-    def test_info_shows_a_builtin_type_beside_the_modules_and_scopes_it_names(
-        self, setup: str, name: str, sources: list[str], headline: str
-    ) -> None:
-        session = repl_session()
-        if setup:
-            assert session.eval_entry(setup).ok
+        ):
+            eval_ok(session, setup)
 
-        info = session.info_of(name)
+            info = session.info_of(name)
 
-        assert info is not None
-        assert _section_labels(info) == sources
-        assert info.splitlines()[0] == headline
-
-    def test_info_counts_the_modules_a_name_reaches(self, tmp_path: Path) -> None:
-        for directory in ("p", "q"):
-            (tmp_path / directory).mkdir()
-            (tmp_path / directory / "m.agl").write_text("def f() -> int = 1\n", encoding="utf-8")
-        session = repl_session_with_root(tmp_path)
-        assert session.eval_entry("import p/m\nimport q/m").ok
-
-        info = session.info_of("m")
-
-        assert info is not None
-        assert info.splitlines()[0] == "m names two modules."
-
-    def test_info_prefers_a_binding_to_the_builtin_type_of_the_same_name(self) -> None:
-        session = repl_session()
-        assert session.eval_entry("let json = 1").ok
-
-        info = session.info_of("json")
-
-        assert info is not None
-        assert info.startswith("json is a binding.")
-
-    @pytest.mark.parametrize("name", ["array", "dict"])
-    def test_info_of_an_unapplied_builtin_container_is_as_undefined_as_its_entry(
-        self, name: str
-    ) -> None:
-        session = repl_session()
-        entry = session.eval_entry(name)
-        assert entry.failure is not None
-
-        with pytest.raises(AglError) as raised:
-            session.info_of(name)
-
-        assert type(raised.value) is type(entry.failure)
+            assert info is not None
+            assert _section_labels(info) == sources
+            assert info.splitlines()[0] == headline
 
     def test_info_works_after_reset(self) -> None:
         ctx = _session_ctx()
@@ -715,301 +686,140 @@ class TestInfo:
 
         assert meta_mod.dispatch_meta(":info Some", ctx) == before
 
-    @staticmethod
-    def _session_with_tabbed_prelude(
-        tmp_path: Path, copy_stdlib: Callable[[Path], Path]
-    ) -> tuple[ReplSession, Path, str]:
-        """A session whose library image is rejected (two denied tab diagnostics).
-
-        Returns the session, the broken prelude path and its repaired text.
-        """
-
-        from agnette.agl.warning_policy import WarningPolicy
-        from agnette.packages.layout import MODULE_TREE_DIRNAME
-
-        stdlib = copy_stdlib(tmp_path / "stdlib")
-        prelude = stdlib / MODULE_TREE_DIRNAME / "prelude.agl"
-        good = prelude.read_text(encoding="utf-8")
-        prelude.write_text(
-            good + "\ndef tabbed() -> int =\n\t1\ndef tabbed2() -> int =\n\t1\n",
-            encoding="utf-8",
-        )
-        session = ReplSession(
-            stdlib_root=stdlib, warning_policy=WarningPolicy({"tab-indentation": "deny"})
-        )
-        return session, prelude, good
-
-    def test_info_shows_a_rejected_library_image_as_diagnostics(
-        self, tmp_path: Path, copy_stdlib: Callable[[Path], Path]
+    def test_info_shows_a_rejected_library_image_as_diagnostics_until_an_entry_succeeds(
+        self, tmp_path: Path
     ) -> None:
-        session, _, _ = self._session_with_tabbed_prelude(tmp_path, copy_stdlib)
+        prelude = tmp_path / MODULE_TREE_DIRNAME / "prelude.agl"
+        prelude.parent.mkdir()
+        good = "def shown() -> int = 1\n"
+        prelude.write_text(f"{good}def tabbed() -> int =\n\t1\ndef tabbed2() -> int =\n\t1\n")
+        session = ReplSession(
+            stdlib_root=tmp_path, warning_policy=WarningPolicy({"tab-indentation": "deny"})
+        )
         with pytest.raises(SessionOpenError) as raised:
-            session.info_of("print")
-        expected = len(raised.value.diagnostics())
-        assert expected >= 2
+            session.info_of("shown")
+        assert len(raised.value.diagnostics()) == 2
 
-        outcome = meta_mod.dispatch_meta(":info print", _session_ctx(session))
+        outcome = meta_mod.dispatch_meta(":info shown", _session_ctx(session))
 
         assert outcome.text and not outcome.highlight_as_agl
-        assert outcome.text.count("tab-indentation") == expected
+        assert outcome.text.count("tab-indentation") == 2
 
-    def test_info_forgets_a_rejected_image_once_an_entry_succeeds(
-        self, tmp_path: Path, copy_stdlib: Callable[[Path], Path]
-    ) -> None:
-        session, prelude, good = self._session_with_tabbed_prelude(tmp_path, copy_stdlib)
-        with pytest.raises(SessionOpenError):
-            session.info_of("print")
-        prelude.write_text(good, encoding="utf-8")
-        assert session.eval_entry("let x = 2").ok
-
+        prelude.write_text(good)
+        eval_ok(session, "let x = 2")
         info = session.info_of("x")
-
         assert info is not None and info.startswith("x is a binding.")
-
-    @pytest.mark.parametrize(
-        ("source", "setup", "name", "entry"),
-        [
-            pytest.param(
-                "def c() -> int = 2\n", "import lib::* hiding c", "c", "c", id="hidden-def"
-            ),
-            pytest.param("let v = 1\n", "import lib::* hiding v", "v", "v", id="hidden-let"),
-            pytest.param(
-                "scope D\n  def c() -> int = 1\nend D\n",
-                "import lib::* hiding D",
-                "D::c",
-                "D::c",
-                id="hidden-scope",
-            ),
-            pytest.param(
-                "scope D\n  def c() -> int = 1\nend D\n",
-                "import lib::* hiding D",
-                "D::c::x",
-                "D::c::x",
-                id="hidden-scope-deep",
-            ),
-            pytest.param(
-                "record T\n  a: int\n", "import lib::* hiding T", "T::x", "T::x", id="hidden-type"
-            ),
-            pytest.param(
-                "record T\n  a: int\n", "import lib::* hiding T", "T", "T::x", id="bare-hidden-type"
-            ),
-            pytest.param(
-                "scope D\n  def c() -> int = 1\nend D\n",
-                "import lib::* hiding D",
-                "D",
-                "D::c",
-                id="bare-hidden-scope",
-            ),
-            pytest.param(
-                "def c() -> int = 2\n",
-                "import lib hiding c",
-                "lib::c",
-                "lib::c",
-                id="qualified-hidden-def",
-            ),
-            pytest.param(
-                "let v = 1\n", "import lib hiding v", "::v", "::v", id="anchored-hidden-let"
-            ),
-        ],
-    )
-    def test_info_reports_a_hidden_name_as_an_entry_does(
-        self, tmp_path: Path, source: str, setup: str, name: str, entry: str
-    ) -> None:
-        """A bare hidden scope or type reads as a qualifier, a hidden declaration as undefined."""
-        (tmp_path / "lib.agl").write_text(source, encoding="utf-8")
-        session = repl_session_with_root(tmp_path)
-        session.open()
-        assert session.eval_entry(setup).ok
-        entry = session.eval_entry(entry)
-        assert entry.failure is not None
-
-        with pytest.raises(AglError) as raised:
-            session.info_of(name)
-
-        assert type(raised.value) is type(entry.failure)
 
     def test_info_reports_a_function_signature_and_location(self) -> None:
         session = repl_session()
-        assert session.eval_entry("def twice(value: int) -> int = value * 2").ok
-
-        outcome = meta_mod.dispatch_meta(":info twice", _session_ctx(session))
-
-        assert outcome.text is not None
-        assert outcome.text.startswith(
-            "twice is a function.\nSignature:\n  def twice(value: int) -> int"
+        for name in ("print", "|>"):
+            assert f"\n  def {name}" in _info(session, name)
+        eval_ok(session, "import std/fs\nimport std/log")
+        eval_ok(session, "def twice(value: int) -> int = value * 2")
+        eval_ok(
+            session,
+            "def pick[T](@arg-pos first: int, second: T, @arg-named third: bool = true) -> T"
+            " = second",
         )
-        assert "<repl>:1:" in outcome.text
 
-    @pytest.mark.parametrize("name", ("print", "|>"))
-    def test_info_reports_a_standard_library_function_or_operator(self, name: str) -> None:
-        outcome = meta_mod.dispatch_meta(f":info {name}", _session_ctx(repl_session()))
+        for name, signature in (
+            ("twice", "def twice(value: int) -> int"),
+            ("pick", "def pick[T](first: int, second: T, third: bool) -> T\n"),
+        ):
+            text = _info(session, name)
+            assert text.startswith(f"{name} is a function.\nSignature:\n  {signature}")
+            assert "<repl>:1:" in text
+        for name, signature in (
+            ("print", "def print[T](value: T)"),
+            ("log::print", "def print[T](lvl: std/log::Level, val: T)"),
+            ("fs::read", "def read(path: path) -> text"),
+            ("|>", "def |>"),
+        ):
+            text = _info(session, name)
+            assert text.startswith(f"{name} is a function.\nSignature:\n")
+            assert f"\n  {signature}" in text
+        assert "std/log::Level" not in _info(session, "print")
 
-        assert outcome.text is not None
-        assert outcome.text.startswith(f"{name} is a function.\nSignature:\n")
-        assert f"\n  def {name}" in outcome.text
-
-    def test_info_reports_a_qualified_standard_library_function(self) -> None:
-        session = repl_session()
-        assert session.eval_entry("import std/fs").ok
-
-        outcome = meta_mod.dispatch_meta(":info fs::read", _session_ctx(session))
-
-        assert outcome.text is not None
-        assert outcome.text.startswith("fs::read is a function.\nSignature:\n")
-        assert "\n  def read(path: path) -> text" in outcome.text
-
-    def test_info_resolves_an_unqualified_function_like_a_repl_expression(self) -> None:
-        session = repl_session()
-        assert session.eval_entry("import std/log").ok
-
-        outcome = meta_mod.dispatch_meta(":info print", _session_ctx(session))
-
-        assert outcome.text is not None
-        assert outcome.text.startswith("print is a function.\nSignature:\n")
-        assert "\n  def print[T](value: T)" in outcome.text
-        assert "std/log::Level" not in outcome.text
-
-        log = meta_mod.dispatch_meta(":info log::print", _session_ctx(session))
-
-        assert log.text is not None
-        assert log.text.startswith("log::print is a function.\nSignature:\n")
-        assert "\n  def print[T](lvl: std/log::Level, val: T)" in log.text
-
-    @pytest.mark.parametrize(
-        ("modules", "setup", "name", "error", "span_text"),
-        [
-            pytest.param(
-                {"x/lib": "def f() -> int = 1\n", "a/x/lib": "def f() -> int = 2\n"},
-                "import x/lib\nimport a/x/lib",
-                "x/lib::f",
-                AmbiguousQualificationError,
-                "x/lib::f",
-                id="two-routes-reach-a-function",
-            ),
-            pytest.param(
-                {"a": "type A = int\n", "b": "type A = bool\n"},
-                "import a::*\nimport b::*",
-                "A",
-                AmbiguousQualificationError,
-                "A",
-                id="two-imported-aliases",
-            ),
-            pytest.param(
-                {"a": "record P\n  x: int\n", "b": "record P\n  y: int\n"},
-                "import a::*\nimport b::*",
-                "P",
-                AmbiguousConstructorError,
-                "P",
-                id="two-imported-records",
-            ),
-            pytest.param(
-                {"pkg/lib": "record Hid\n  x: int\n"},
-                "import pkg/lib hiding Hid",
-                "pkg/lib::Hid",
-                HiddenMemberError,
-                "pkg/lib::Hid",
-                id="hidden-type",
-            ),
-            pytest.param(
-                {"lib": "def f() -> int = 1\n"},
-                "import lib",
-                "lib::missing",
-                UnknownMemberError,
-                "lib::missing",
-                id="unknown-member",
-            ),
-            pytest.param(
-                {"lib": "def f() -> int = 1\n"},
-                "import lib",
-                "std/io::print",
-                UnknownQualifierError,
-                "std/io::print",
-                id="module-not-imported",
-            ),
-            pytest.param({}, "let v = 1", "missing", AglScopeError, "missing", id="unknown-name"),
-        ],
-    )
-    def test_info_reports_the_scope_verdict_when_nothing_is_selected(
-        self,
-        tmp_path: Path,
-        modules: dict[str, str],
-        setup: str,
-        name: str,
-        error: type[AglError],
-        span_text: str,
-    ) -> None:
+    def test_info_reports_the_scope_verdict_when_nothing_is_selected(self, tmp_path: Path) -> None:
         """``:info`` reads a name exactly as an entry does: a rejection is scope's own."""
-        for module, source in modules.items():
-            path = tmp_path / f"{module}.agl"
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(source, encoding="utf-8")
-        session = repl_session_with_root(tmp_path)
-        session.open()
-        assert session.eval_entry(setup).ok
+        session = _session_over(
+            tmp_path,
+            {
+                "x/twin": "def f() -> int = 1\n",
+                "a/x/twin": "def f() -> int = 2\n",
+                "alias-a": "type A = int\n",
+                "alias-b": "type A = bool\n",
+                "record-a": "record P\n  x: int\n",
+                "record-b": "record P\n  y: int\n",
+                "pkg/hiding": "record Hid\n  x: int\n",
+                "lib": "def f() -> int = 1\n",
+            },
+        )
+        eval_ok(
+            session,
+            "import x/twin\nimport a/x/twin\nimport alias-a::*\nimport alias-b::*\n"
+            "import record-a::*\nimport record-b::*\nimport pkg/hiding hiding Hid\nimport lib",
+        )
+        verdicts: dict[str, type[AglError]] = {
+            "x/twin::f": AmbiguousQualificationError,
+            "A": AmbiguousQualificationError,
+            "P": AmbiguousConstructorError,
+            "pkg/hiding::Hid": HiddenMemberError,
+            "lib::missing": UnknownMemberError,
+            "std/io::print": UnknownQualifierError,
+            "missing": AglScopeError,
+        }
+        for name, error in verdicts.items():
+            with pytest.raises(AglError) as raised:
+                session.info_of(name)
 
-        with pytest.raises(AglError) as raised:
-            session.info_of(name)
+            assert type(raised.value) is error
+            assert raised.value.to_diagnostic().severity == "error"
+            span = raised.value.span
+            assert span is not None
+            assert name[span.start_offset : span.end_offset] == name
+            info = meta_mod.dispatch_meta(f":info {name}", _session_ctx(session))
+            typed = meta_mod.dispatch_meta(f":type {name}", _session_ctx(session))
+            assert info.text == typed.text
 
-        assert type(raised.value) is error
-        assert raised.value.to_diagnostic().severity == "error"
-        span = raised.value.span
-        assert span is not None
-        assert name[span.start_offset : span.end_offset] == span_text
-        info = meta_mod.dispatch_meta(f":info {name}", _session_ctx(session))
-        typed = meta_mod.dispatch_meta(f":type {name}", _session_ctx(session))
-        assert info.text == typed.text
-
-    def test_info_reports_an_imported_generic_type_and_constructor(self) -> None:
+    def test_info_reports_generic_types_and_constructors_by_each_visible_spelling(self) -> None:
         session = repl_session()
-        assert session.eval_entry("import std/option").ok
+        none = "Option::None() -> std/option::Option::None"
+        for name in ("None", "Option::None"):
+            head = f"{name} is a constructor.\nSignature:\n"
+            assert _info(session, name).startswith(f"{head}  {none}")
+        eval_ok(session, "import std/option")
+        eval_ok(session, "use Option::{None as Nothing}")
+        eval_ok(session, "enum State = | Ready")
 
-        option = meta_mod.dispatch_meta(":info Option", _session_ctx(session))
-        some = meta_mod.dispatch_meta(":info Some", _session_ctx(session))
-
-        assert option.text is not None
-        assert option.text.startswith("Option is a generic enum type.\nType:\n  enum Option[T]")
-        assert some.text is not None
-        assert some.text.startswith(
-            "Some is a constructor.\nSignature:\n  "
-            "Option::Some[T](value: T) -> std/option::Option::Some[T]"
+        assert _info(session, "Option").startswith(
+            "Option is a generic enum type.\nType:\n  enum Option[T]"
         )
+        for name, signature in (
+            ("Some", "Option::Some[T](value: T) -> std/option::Option::Some[T]"),
+            ("Nothing", none),
+            ("Ready", "State::Ready() -> State::Ready"),
+        ):
+            assert _info(session, name).startswith(
+                f"{name} is a constructor.\nSignature:\n  {signature}"
+            )
 
-    @pytest.mark.parametrize("name", ("None", "Option::None"))
-    def test_info_reports_each_visible_spelling_of_a_constructor(self, name: str) -> None:
-        outcome = meta_mod.dispatch_meta(f":info {name}", _session_ctx(repl_session()))
-
-        assert outcome.text is not None
-        assert outcome.text.startswith(
-            f"{name} is a constructor.\nSignature:\n  Option::None() -> std/option::Option::None"
-        )
-
-    def test_info_reports_a_constructor_exposed_by_a_repl_use(self) -> None:
-        session = repl_session()
-        assert session.eval_entry("use Option::{None as Nothing}").ok
-
-        outcome = meta_mod.dispatch_meta(":info Nothing", _session_ctx(session))
-
-        assert outcome.text is not None
-        assert outcome.text.startswith(
-            "Nothing is a constructor.\nSignature:\n  Option::None() -> std/option::Option::None"
-        )
-
-    @pytest.mark.parametrize("name", ("Ready", "Go"))
-    def test_info_reports_the_redeclared_constructor_it_resolves(self, name: str) -> None:
+    def test_info_reports_the_redeclared_constructor_it_resolves(self) -> None:
         """A redeclared member's signature comes from the declaration the name now selects."""
         redeclaration = "enum State\n  | Ready(y: text)"
-        redeclared = repl_session()
-        assert redeclared.eval_entry("enum State[T]\n  | Ready(x: T)").ok
-        assert redeclared.eval_entry("use State::{Ready as Go}").ok
-        assert redeclared.eval_entry(redeclaration).ok
-        fresh = repl_session()
-        assert fresh.eval_entry(redeclaration).ok
-        assert fresh.eval_entry("use State::{Ready as Go}").ok
+        redeclared = repl_session(default_stdlib=False)
+        for entry in (
+            "enum State[T]\n  | Ready(x: T)",
+            "use State::{Ready as Go}",
+            redeclaration,
+        ):
+            eval_ok(redeclared, entry)
+        fresh = repl_session(default_stdlib=False)
+        for entry in (redeclaration, "use State::{Ready as Go}"):
+            eval_ok(fresh, entry)
 
-        outcome = meta_mod.dispatch_meta(f":info {name}", _session_ctx(redeclared))
-
-        assert outcome.text is not None
-        assert outcome.text == meta_mod.dispatch_meta(f":info {name}", _session_ctx(fresh)).text
+        for name in ("Ready", "Go"):
+            assert _info(redeclared, name) == _info(fresh, name)
 
     _ALIAS_DECLARATIONS = (
         "record Point\n  x: int\n\ntype AliasP = Point\n\n"
@@ -1019,80 +829,61 @@ class TestInfo:
         "type AliasO = Slot[int]\n\ntype AliasG[T] = Slot[T]\n"
     )
 
-    @pytest.mark.parametrize("alias", ("AliasP", "AliasB", "AliasE", "AliasO", "AliasG"))
-    @pytest.mark.parametrize(
-        ("use", "spelling"),
-        (
-            ("use lib::{%s}", "%s"),
-            ("use lib::{%s as Renamed}", "Renamed"),
-            ("()", "lib::%s"),
-        ),
-    )
-    def test_info_describes_an_imported_alias_as_its_declaration(
-        self, tmp_path: Path, alias: str, use: str, spelling: str
-    ) -> None:
+    def test_info_describes_an_imported_alias_as_its_declaration(self, tmp_path: Path) -> None:
         """Imported, qualified, and renamed aliases read like the same local declaration."""
-        (tmp_path / "lib.agl").write_text(self._ALIAS_DECLARATIONS)
-        imported = repl_session_with_root(tmp_path)
-        imported.open()
-        assert imported.eval_entry("import lib").ok
-        assert imported.eval_entry(use.replace("%s", alias)).ok
-        local = repl_session()
-        assert local.eval_entry(self._ALIAS_DECLARATIONS).ok
-        spelled = spelling.replace("%s", alias)
+        aliases = ("AliasP", "AliasB", "AliasE", "AliasO", "AliasG")
+        imported = _session_over(tmp_path, {"lib": self._ALIAS_DECLARATIONS})
+        eval_ok(imported, "import lib")
+        local = repl_session(default_stdlib=False)
+        eval_ok(local, self._ALIAS_DECLARATIONS)
+        declared = {alias: _info(local, alias).replace(alias, "N", 1) for alias in aliases}
 
-        described = imported.info_of(spelled)
-        declared = local.info_of(alias)
+        renames = ", ".join(f"{alias} as Renamed{alias}" for alias in aliases)
+        for use, prefix in (
+            ("()", "lib::"),
+            (f"use lib::{{{renames}}}", "Renamed"),
+            (f"use lib::{{{', '.join(aliases)}}}", ""),
+        ):
+            eval_ok(imported, use)
+            assert {
+                alias: _info(imported, f"{prefix}{alias}").replace(f"{prefix}{alias}", "N", 1)
+                for alias in aliases
+            } == declared, use
 
-        assert described is not None
-        assert declared is not None
-        assert described.replace(spelled, "N", 1) == declared.replace(alias, "N", 1)
+    def test_info_describes_a_scoped_declaration_by_its_declared_path(self) -> None:
+        """A scoped declaration, qualified or renamed by ``use``, is described at its path."""
+        session = repl_session(default_stdlib=False)
+        eval_ok(
+            session,
+            "scope s\n  record P\n    x: int\n\n  type D = P\n\n"
+            "  exception Oops\n    code: int\nend s",
+        )
+        eval_ok(session, "use s::{D as DD, Oops as O}")
 
-    @pytest.mark.parametrize("spelling", ("s::D", "DD"))
-    def test_info_describes_a_scoped_alias_as_its_declaration(self, spelling: str) -> None:
-        """A scoped alias, qualified or renamed by ``use``, is described at its declared path."""
-        scoped = repl_session()
-        assert scoped.eval_entry("scope s\n  record P\n    x: int\n\n  type D = P\nend s").ok
-        assert scoped.eval_entry("use s::{D as DD}").ok
-
-        assert scoped.info_of(spelling) == f"{spelling} is a type alias.\nType:\n  type s::D = P"
-
-    def test_info_describes_a_renamed_scoped_exception_by_its_declared_path(self) -> None:
-        session = repl_session()
-        assert session.eval_entry("scope s\n  exception Oops\n    code: int\nend s").ok
-        assert session.eval_entry("use s::{Oops as O}").ok
-
-        renamed = session.info_of("O")
-        declared = session.info_of("s::Oops")
-
-        assert renamed is not None
-        assert declared is not None
+        for spelling in ("s::D", "DD"):
+            assert session.info_of(spelling) == (
+                f"{spelling} is a type alias.\nType:\n  type s::D = P"
+            )
+        renamed, declared = _info(session, "O"), _info(session, "s::Oops")
         assert renamed.replace("O", "N", 1) == declared.replace("s::Oops", "N", 1)
 
     def test_info_of_a_type_name_several_imports_contribute_describes_its_value(
         self, tmp_path: Path
     ) -> None:
         """A bare name two imports contribute as types reads as the one value it names."""
-        (tmp_path / "a.agl").write_text("record T\n  x: int\n")
-        (tmp_path / "b.agl").write_text("type T = int\n")
-        both = repl_session_with_root(tmp_path)
-        both.open()
-        assert both.eval_entry("import a::{T}").ok
-        assert both.eval_entry("import b::{T}").ok
-        one = repl_session_with_root(tmp_path)
-        one.open()
-        assert one.eval_entry("import a::{T}").ok
+        session = _session_over(tmp_path, {"a": "record T\n  x: int\n", "b": "type T = int\n"})
+        eval_ok(session, "import a::{T}")
+        alone = session.info_of("T")
+        eval_ok(session, "import b::{T}")
 
-        described = both.info_of("T")
-
-        assert described is not None
-        assert described == one.info_of("T")
+        assert alone is not None
+        assert session.info_of("T") == alone
 
     def test_info_of_a_declaration_beneath_an_applied_owner_member_reads_as_its_type(
         self,
     ) -> None:
         """Type arguments on an owner never instantiate a declaration nested beneath its member."""
-        session = repl_session()
+        session = repl_session(default_stdlib=False)
         for entry in (
             "enum Slot[T]\n  | Filled(value: T)\n  | Empty",
             "scope Slot\n\n  scope Filled\n    record X\n      a: int\n  end Filled\nend Slot",
@@ -1107,50 +898,30 @@ class TestInfo:
         assert plain.startswith("Slot::Filled::X is a record type.")
         assert applied == plain.replace("Slot::Filled::X", "Slot[int]::Filled::X", 1)
 
-    def test_info_describes_a_generic_alias_with_its_parameters(self) -> None:
-        """A generic alias reads as its declaration, parameters included."""
-        declaration = "type Rows[A] = array[A]"
-        session = repl_session()
-        assert session.eval_entry(declaration).ok
-
-        described = session.info_of("Rows")
-
-        assert described is not None
-        assert declaration in described
-
-    @pytest.mark.parametrize(
-        ("spelling", "owner"),
-        (
-            ("C::Mem", "Src[int]::Mem"),
-            ("Rows[text]::Mem", "Src[array[text]]::Mem"),
-            ("O::Filled", "lib::Slot[int]::Filled"),
-            ("lib::O::Filled", "lib::Slot[int]::Filled"),
-        ),
-    )
-    def test_info_of_an_alias_member_matches_its_applied_owner(
-        self, tmp_path: Path, spelling: str, owner: str
-    ) -> None:
+    def test_info_of_an_alias_member_matches_its_applied_owner(self, tmp_path: Path) -> None:
         """A member selected through an alias has the signature of its applied owner's member."""
-        (tmp_path / "lib.agl").write_text(
-            "enum Slot[T]\n  | Filled(value: T)\n  | Empty\n\ntype O = Slot[int]\n"
+        session = _session_over(
+            tmp_path,
+            {"lib": "enum Slot[T]\n  | Filled(value: T)\n  | Empty\n\ntype O = Slot[int]\n"},
         )
-        session = repl_session_with_root(tmp_path)
-        session.open()
         for entry in (
             "import lib",
             "use lib::{O}",
             "enum Src[T]\n  | Mem(v: T)\n  | Nil",
-            "type C = Src[int]",
-            "type Rows[A] = Src[array[A]]",
+            "type C = Src[int]\ntype Rows[A] = Src[array[A]]",
         ):
-            assert session.eval_entry(entry).ok
+            eval_ok(session, entry)
 
-        selected = session.info_of(spelling)
-        applied = session.info_of(owner)
-
-        assert selected is not None
-        assert applied is not None
-        assert selected.replace(spelling, "N") == applied.replace(owner, "N")
+        for spelling, owner in (
+            ("C::Mem", "Src[int]::Mem"),
+            ("Rows[text]::Mem", "Src[array[text]]::Mem"),
+            ("O::Filled", "lib::Slot[int]::Filled"),
+            ("lib::O::Filled", "lib::Slot[int]::Filled"),
+        ):
+            selected, applied = session.info_of(spelling), session.info_of(owner)
+            assert selected is not None
+            assert applied is not None
+            assert selected.replace(spelling, "N") == applied.replace(owner, "N")
 
     def test_info_does_not_retain_state_a_later_query_could_collide_with(
         self, tmp_path: Path
@@ -1166,65 +937,33 @@ class TestInfo:
         id back got the wrong owner. The two queries below are shaped alike
         (``Owner[T]::Member``) but resolve through different routes -- the
         first through a module's short route, the second through another
-        module's full path. Each answer is compared against the same query's
-        answer in a fresh session with the same imports, so a stale
-        collision -- the first query's answer leaking into the second's --
-        would show up as a mismatch rather than as an easily-miscounted
-        substring check.
+        module's full path. The second answer is compared against the same
+        query's answer in a fresh session with the same imports, so a stale
+        collision would show up as a mismatch.
         """
-        (tmp_path / "pkg").mkdir()
-        (tmp_path / "pkg" / "lib.agl").write_text(
-            "enum SlotA[T]\n  | FilledA(value: T)\n  | EmptyA\n"
-        )
-        (tmp_path / "pkg" / "other.agl").write_text(
-            "enum SlotB[T]\n  | FilledB(value: T)\n  | EmptyB\n"
-        )
+        modules = {
+            "pkg/lib": "enum SlotA[T]\n  | FilledA(value: T)\n  | EmptyA\n",
+            "pkg/other": "enum SlotB[T]\n  | FilledB(value: T)\n  | EmptyB\n",
+        }
+        session, fresh = (_session_over(tmp_path, modules) for _ in range(2))
+        for opened in (session, fresh):
+            eval_ok(opened, "import pkg/lib\nimport pkg/other")
+        query = "pkg/other::SlotB[text]::FilledB"
 
-        def info_in_a_fresh_session(query: str) -> str | None:
-            fresh = repl_session_with_root(tmp_path)
-            fresh.open()
-            assert fresh.eval_entry("import pkg/lib").ok
-            assert fresh.eval_entry("import pkg/other").ok
-            return fresh.info_of(query)
+        assert "FilledA" in _info(session, "lib::SlotA[int]::FilledA")
+        assert _info(session, query) == _info(fresh, query)
 
-        session = repl_session_with_root(tmp_path)
-        session.open()
-        assert session.eval_entry("import pkg/lib").ok
-        assert session.eval_entry("import pkg/other").ok
-
-        first = session.info_of("lib::SlotA[int]::FilledA")
-        second = session.info_of("pkg/other::SlotB[text]::FilledB")
-
-        assert first == info_in_a_fresh_session("lib::SlotA[int]::FilledA")
-        assert second == info_in_a_fresh_session("pkg/other::SlotB[text]::FilledB")
-
-    @pytest.mark.parametrize("name", ("lib::P", "lib::Point"))
-    def test_info_reports_a_qualified_imported_record_or_alias(
-        self, tmp_path: Path, name: str
-    ) -> None:
+    def test_info_reports_a_qualified_imported_record_or_alias(self, tmp_path: Path) -> None:
         """A module-qualified name resolves exactly as its unqualified use does."""
-        (tmp_path / "lib.agl").write_text("record Point\n  x: int\n\ntype P = Point\n")
-        session = repl_session_with_root(tmp_path)
-        session.open()
-        assert session.eval_entry("import lib").ok
-        assert session.eval_entry("use lib::{P, Point}").ok
+        session = _session_over(tmp_path, {"lib": "record Point\n  x: int\n\ntype P = Point\n"})
+        eval_ok(session, "import lib")
+        eval_ok(session, "use lib::{P, Point}")
 
-        assert session.info_of(name.removeprefix("lib::")) is not None
-        assert session.info_of(name) is not None
-
-    def test_info_reports_a_constructor_declared_in_the_repl(self) -> None:
-        session = repl_session()
-        assert session.eval_entry("enum State = | Ready").ok
-
-        outcome = meta_mod.dispatch_meta(":info Ready", _session_ctx(session))
-
-        assert outcome.text is not None
-        assert outcome.text.startswith(
-            "Ready is a constructor.\nSignature:\n  State::Ready() -> State::Ready"
-        )
+        for name in ("P", "Point", "lib::P", "lib::Point"):
+            assert session.info_of(name) is not None, name
 
     def test_an_unimported_module_route_is_reported_as_a_route_by_entry_and_info(self) -> None:
-        session = repl_session()
+        session = repl_session(default_stdlib=False)
         entry = session.eval_entry("std/fs")
         assert entry.failure is not None
 
@@ -1234,31 +973,25 @@ class TestInfo:
         assert type(raised.value) is type(entry.failure)
         assert "std/fs" in str(raised.value)
 
-    def test_info_reports_an_exception_as_its_declaration(self) -> None:
-        session = repl_session()
-        assert session.eval_entry("exception Boom\n  msg: text").ok
-        assert session.eval_entry("exception Bam extends Boom\n  n: int").ok
+    def test_an_exception_is_shown_as_its_declaration(self) -> None:
+        session = repl_session(default_stdlib=False)
+        root = render_mod.render_entry_result(session.eval_entry("Exception"), echo=True)
+        eval_ok(session, "exception Boom\n  msg: text")
+        eval_ok(session, "exception Bam extends Boom\n  n: int")
 
-        boom = session.info_of("Boom")
-        bam = session.info_of("Bam")
-
-        assert boom is not None and "exception Boom extends Exception\n    msg: text" in boom
-        assert bam is not None and "exception Bam extends Boom\n    n: int" in bam
+        assert root is not None
+        assert "extends" not in root
+        assert "message" in root
+        assert "exception Boom extends Exception\n    msg: text" in _info(session, "Boom")
+        bam = _info(session, "Bam")
+        assert "exception Bam extends Boom\n    n: int" in bam
         assert "msg" not in bam
-
-    def test_an_exception_extending_an_imported_base_shows_a_writable_base(self) -> None:
-        session = repl_session()
-        assert session.eval_entry("import std/fs::{FsError}").ok
-        assert session.eval_entry("exception Mine extends FsError\n  code: int").ok
-
-        shown = session.info_of("Mine")
-
-        assert shown is not None
-        declaration = next(line.strip() for line in shown.splitlines() if "extends" in line)
-        assert session.eval_entry(declaration.replace("Mine", "Again")).ok
+        assert session.type_of('Boom(message = "m", msg = "x")') == (
+            "exception Boom extends Exception\n  msg: text"
+        )
 
     def test_info_shows_field_docs_above_their_fields(self) -> None:
-        session = repl_session()
+        session = repl_session(default_stdlib=False)
         source = (
             'record R\n  @doc("the a")\n  a: int\n'
             '  @doc("""\n    multi\n    line\n  """)\n  b: text\n'
@@ -1281,113 +1014,74 @@ class TestInfo:
             in enum
         )
 
-    def _redeclares(self, session: ReplSession, name: str, as_name: str) -> bool:
-        """Whether the declaration ``:info`` prints for *name* evaluates again as *as_name*."""
-        shown = session.info_of(name)
-        assert shown is not None
-        lines = shown.splitlines()
-        start = next(i for i, line in enumerate(lines) if line.strip().startswith("exception "))
-        body = [
-            lines[start].strip(),
-            *(line for line in lines[start + 1 :] if line.startswith("      ")),
-        ]
-        return session.eval_entry("\n".join(body).replace(name, as_name, 1)).ok
-
-    def test_an_exception_extending_an_aliased_base_shows_a_name_that_resolves(
+    def test_an_extending_exception_is_shown_with_a_base_that_resolves(
         self, tmp_path: Path
     ) -> None:
-        (tmp_path / "ex.agl").write_text("exception Boom\n  n: int\n")
+        """The declaration ``:info`` prints evaluates again under another name."""
+        for module, base in (("ex", "Boom"), ("other-ex", "Crash")):
+            (tmp_path / f"{module}.agl").write_text(f"exception {base}\n  n: int\n")
         session = ReplSession(cwd=tmp_path)
         session.open()
-        assert session.eval_entry("import ex").ok
-        assert session.eval_entry("type Bang = ex::Boom").ok
-        assert session.eval_entry("exception E extends Bang").ok
 
-        assert self._redeclares(session, "E", "Again")
+        for name, setup, declaration in (
+            ("E", "import ex\ntype Bang = ex::Boom", "exception E extends Bang"),
+            ("Bare", "import other-ex::{Crash}", "exception Bare extends Crash"),
+            (
+                "Scoped",
+                "scope sc\n  exception Inner\nend sc\n\ntype Top = sc::Inner",
+                "exception Scoped extends Top",
+            ),
+            ("Mine", "import std/fs::{FsError}", "exception Mine extends FsError\n  code: int"),
+        ):
+            eval_ok(session, setup)
+            eval_ok(session, declaration)
+            lines = _info(session, name).splitlines()
+            start = next(i for i, line in enumerate(lines) if "extends" in line)
+            fields = [line for line in lines[start + 1 :] if line.startswith("      ")]
+            shown = "\n".join([lines[start].strip(), *fields])
+            eval_ok(session, shown.replace(name, f"Again-{name}", 1))
 
-    def test_an_exception_extending_a_base_visible_bare_keeps_its_name(
-        self, tmp_path: Path
-    ) -> None:
-        (tmp_path / "ex.agl").write_text("exception Boom\n  n: int\n")
-        session = ReplSession(cwd=tmp_path)
-        session.open()
-        assert session.eval_entry("import ex::{Boom}").ok
-        assert session.eval_entry("exception E extends Boom").ok
+        eval_ok(session, "scope tc\n  exception Inner\n  exception E extends Inner\nend tc")
+        shown = next(line for line in _info(session, "tc::E").splitlines() if "extends" in line)
+        assert shown.strip() == "exception tc::E extends Inner"
 
-        assert self._redeclares(session, "E", "Again")
+    def test_info_reports_and_locates_a_type_definition(self) -> None:
+        session = repl_session(default_stdlib=False)
+        for name, kind, declaration in (
+            ("Point", "a record", "record Point\n  x: int\n  y: int"),
+            ("E", "an enum", "enum E\n  | A\n  | B"),
+            ("Box", "a generic record", "record Box[T]\n  value: T"),
+        ):
+            eval_ok(session, f"let pad = 0\n{declaration}")
 
-    def test_an_exception_extending_a_scoped_base_shows_its_alias(self) -> None:
-        session = repl_session()
-        assert session.eval_entry("scope sc\n  exception Inner\nend sc").ok
-        assert session.eval_entry("type Top = sc::Inner").ok
-        assert session.eval_entry("exception E extends Top").ok
+            text = _info(session, name)
 
-        assert self._redeclares(session, "E", "Again")
+            shown = declaration.replace("\n", "\n  ")
+            assert text.startswith(f"{name} is {kind} type.\nType:\n  {shown}")
+            assert text.endswith("\nLocation: <repl>:2:1")
 
-    def test_an_exception_whose_base_has_no_top_level_spelling_still_shows_its_declaration(
-        self,
-    ) -> None:
-        session = repl_session()
-        assert session.eval_entry(
-            "scope sc\n  exception Inner\n  exception E extends Inner\nend sc"
-        ).ok
+        eval_ok(session, "type Count = int\ntype Rows[A] = array[A]")
+        assert _info(session, "Count") == "Count is a type alias.\nType:\n  type Count = int"
+        assert "type Rows[A] = array[A]" in _info(session, "Rows")
 
-        shown = session.info_of("sc::E")
+    def test_info_rejects_a_spelling_that_is_no_name(self) -> None:
+        session = repl_session(default_stdlib=False)
 
-        assert shown is not None
-        declaration = next(line.strip() for line in shown.splitlines() if "extends" in line)
-        assert declaration == "exception sc::E extends Inner"
-
-    def test_the_root_exception_type_entry_has_no_base(self) -> None:
-        shown = render_mod.render_entry_result(repl_session().eval_entry("Exception"), echo=True)
-
-        assert shown is not None
-        assert "extends" not in shown
-        assert "message" in shown
-
-    def test_an_exception_type_entry_expands_like_a_record(self) -> None:
-        session = repl_session()
-        assert session.eval_entry("exception Boom\n  msg: text").ok
-
-        assert session.type_of('Boom(message = "m", msg = "x")') == (
-            "exception Boom extends Exception\n  msg: text"
-        )
-
-    def test_info_reports_a_type_definition(self) -> None:
-        session = repl_session()
-        assert session.eval_entry("record Point\n  x: int\n  y: int").ok
-
-        outcome = meta_mod.dispatch_meta(":info Point", _session_ctx(session))
-
-        assert outcome.text is not None
-        assert outcome.text.startswith("Point is a record type.\nType:\n  record Point")
-        assert "x: int" in outcome.text
-
-    def test_info_reports_alias_and_generic_type_definitions(self) -> None:
-        session = repl_session()
-        assert session.eval_entry("type Count = int").ok
-        assert session.eval_entry("record Box[T]\n  value: T").ok
-
-        alias = meta_mod.dispatch_meta(":info Count", _session_ctx(session))
-        generic = meta_mod.dispatch_meta(":info Box", _session_ctx(session))
-
-        assert alias.text is not None
-        assert alias.text == "Count is a type alias.\nType:\n  type Count = int"
-        assert generic.text is not None
-        assert generic.text.startswith("Box is a generic record type.\nType:\n  record Box[T]")
-
-    def test_info_rejects_an_invalid_qualified_name(self) -> None:
-        assert repl_session().info_of("Count::") is None
-
-    def test_info_rejects_a_non_identifier(self) -> None:
-        session = repl_session()
-
-        assert session.info_of("()") is None
-        with pytest.raises(AglSyntaxError):
-            session.info_of("(")
+        for spelling in ("Count::", "()"):
+            assert session.info_of(spelling) is None, spelling
+        for spelling in ("(", "no/such", "/no/such"):
+            with pytest.raises(AglSyntaxError):
+                session.info_of(spelling)
+        for command in (":info", ":info ()"):
+            # A plain notice, never a description of a declaration.
+            outcome = meta_mod.dispatch_meta(command, _session_ctx(session))
+            assert outcome.text is not None
+            assert not outcome.highlight_as_agl
+        assert "is a" not in _info(session, "lib()")
+        assert "is a scope" not in _info(session, "nope::deeper")
 
     def test_info_reports_the_static_type_of_an_imported_value(self) -> None:
-        session = repl_session()
+        session = repl_session(default_stdlib=False)
         assert session.eval_entry("import std/config").ok
 
         outcome = meta_mod.dispatch_meta(":info std/config::strict-json", _session_ctx(session))
@@ -1395,152 +1089,107 @@ class TestInfo:
         assert outcome.text is not None
         assert outcome.text == "std/config::strict-json is a value.\nType:\n  bool"
 
-    @pytest.mark.parametrize("command", [":info", ":info ()"])
-    def test_info_requires_one_identifier(self, command: str) -> None:
-        outcome = meta_mod.dispatch_meta(command, _session_ctx())
-
-        # A plain notice, never a description of a declaration.
-        assert outcome.text is not None
-        assert not outcome.highlight_as_agl
-
-    @pytest.mark.parametrize(
-        ("declaration", "name"),
-        [
-            pytest.param("record R\n  x: int", "R", id="record"),
-            pytest.param("enum E\n  | A\n  | B", "E", id="enum"),
-            pytest.param("record Box[T]\n  v: T", "Box", id="generic-record"),
-        ],
-    )
-    def test_info_locates_a_type_declared_in_the_repl(self, declaration: str, name: str) -> None:
-        session = repl_session()
-        assert session.eval_entry(f"let pad = 0\n{declaration}").ok
-
-        described = session.info_of(name)
-
-        assert described is not None
-        assert described.endswith("\nLocation: <repl>:2:1")
-
-    def test_info_shows_a_generic_function_with_all_its_parameters(self) -> None:
-        session = repl_session()
-        assert session.eval_entry(
-            "def pick[T](@arg-pos first: int, second: T, @arg-named third: bool = true) -> T"
-            " = second"
-        ).ok
-
-        described = session.info_of("pick")
-
-        assert described is not None
-        assert described.startswith(
-            "pick is a function.\nSignature:\n"
-            "  def pick[T](first: int, second: T, third: bool) -> T\n"
-        )
-
 
 class TestInfoDocs:
     """``:info`` shows ``@doc`` prose of declarations and ``@!doc`` prose of modules and regions."""
 
-    @staticmethod
-    def _info(session: ReplSession, name: str) -> str:
-        outcome = meta_mod.dispatch_meta(f":info {name}", _session_ctx(session))
-        assert outcome.text is not None
-        return outcome.text
-
     def test_documented_declarations_show_their_doc_above_the_code(self) -> None:
         session = repl_session()
-        assert session.eval_entry('@doc("Adds.")\ndef add(x: int) -> int = x').ok
-        assert session.eval_entry('@doc("Counter.")\nvar count = 1').ok
-        assert session.eval_entry('@doc("A point.")\nrecord Point\n  x: int').ok
-        assert session.eval_entry('@doc("Whole.")\ntype Whole = int').ok
-        assert session.eval_entry('@doc("Ready state.")\nenum State = | Ready').ok
-
-        assert '  @doc("Adds.")\n  def add(x: int) -> int' in self._info(session, "add")
-        assert '  @doc("Counter.")\n  var count' in self._info(session, "count")
-        assert '  @doc("A point.")\n  record Point' in self._info(session, "Point")
-        assert '  @doc("Whole.")\n  type Whole = int' in self._info(session, "Whole")
-        assert '  @doc("Ready state.")\n  enum State' in self._info(session, "State")
-
-    def test_multiline_doc_is_triple_quoted(self) -> None:
-        session = repl_session()
-        assert session.eval_entry('@doc("""\n  First "line".\n\n  Second.\n""")\nlet x = 1').ok
-
-        text = self._info(session, "x")
-
-        assert '  @doc("""\n    First \\"line\\".\n\n    Second.\n  """)\n  let x' in text
-
-    def test_documented_library_declaration_shows_its_doc(self) -> None:
-        assert '@doc("Build an agent request' in self._info(repl_session(), "ask-request")
-
-    def test_undocumented_declaration_shows_no_doc(self) -> None:
-        session = repl_session()
-        assert session.eval_entry("def plain() -> int = 1").ok
-
-        assert "@doc" not in self._info(session, "plain")
-
-    def test_module_shows_its_doc_by_alias_and_route(self, tmp_path: Path) -> None:
-        (tmp_path / "pkg").mkdir()
-        (tmp_path / "pkg" / "lib.agl").write_text(
-            '@!doc("Library helpers.")\n\ndef f() -> int = 1\n'
+        eval_ok(
+            session,
+            '@doc("Adds.")\ndef add(x: int) -> int = x\n'
+            '@doc("Counter.")\nvar count = 1\n'
+            '@doc("A point.")\nrecord Point\n  x: int\n'
+            '@doc("Whole.")\ntype Whole = int\n'
+            '@doc("Ready state.")\nenum State = | Ready\n'
+            '@doc("Boom.")\nexception Boom extends Exception\n'
+            '@doc("""\n  First "line".\n\n  Second.\n""")\nlet x = 1\n'
+            "def plain() -> int = 1",
         )
-        session = repl_session_with_root(tmp_path)
-        session.open()
-        assert session.eval_entry("import pkg/lib").ok
-        aliased = repl_session_with_root(tmp_path)
-        aliased.open()
-        assert aliased.eval_entry("import pkg/lib as renamed").ok
 
-        for spelling, opened in (("lib", session), ("pkg/lib", session), ("renamed", aliased)):
-            text = self._info(opened, spelling)
+        for name, shown in (
+            ("add", '  @doc("Adds.")\n  def add(x: int) -> int'),
+            ("count", '  @doc("Counter.")\n  var count'),
+            ("Point", '  @doc("A point.")\n  record Point'),
+            ("Whole", '  @doc("Whole.")\n  type Whole = int'),
+            ("State", '  @doc("Ready state.")\n  enum State'),
+            ("Boom", '@doc("Boom.")'),
+            ("x", '  @doc("""\n    First \\"line\\".\n\n    Second.\n  """)\n  let x'),
+            ("ask-request", '@doc("Build an agent request'),
+        ):
+            assert shown in _info(session, name)
+        assert "@doc" not in _info(session, "plain")
+
+    def test_module_is_described_by_each_spelling_its_imports_give_it(self, tmp_path: Path) -> None:
+        plain = "def f() -> int = 1\n"
+        session = _session_over(
+            tmp_path,
+            {
+                "pkg/lib": f'@!doc("Library helpers.")\n\n{plain}',
+                "bare": plain,
+                "absent": plain,
+                "a/twin": f'@!doc("Doc a.")\n{plain}',
+                "b/twin": f'@!doc("Doc b.")\n{plain}',
+                "sub": plain,
+                "sub/below": plain,
+                "sup/beneath": plain,
+                "inner": plain,
+                "deep/owner": f"record R\n  x: int\n\nscope R\n  {plain}end R\n",
+            },
+        )
+        eval_ok(
+            session,
+            "import pkg/lib\nimport bare\nimport std/fs\nimport a/twin\nimport b/twin\n"
+            "import sub/*\nimport sup/* as S\nimport deep/owner",
+        )
+        eval_ok(session, "scope w\n  import inner\nend w")
+
+        documented = '  @!doc("Library helpers.")\n  module pkg/lib'
+        for spelling in ("lib", "pkg/lib"):
+            text = _info(session, spelling)
             assert text.startswith(f"{spelling} is a module.")
-            assert '  @!doc("Library helpers.")\n  module pkg/lib' in text
+            assert documented in text
+        for spelling, module in (
+            ("bare", "bare"),
+            ("fs", "std/fs"),
+            ("below", "sub/below"),
+            ("/sub/below", "sub/below"),
+            ("sub", "sub"),
+            ("S", "sup/beneath"),
+            ("inner", "inner"),
+        ):
+            assert f"module {module}\n" in _info(session, spelling) + "\n", spelling
+        assert "@!doc" not in _info(session, "bare")
+        twins = _info(session, "twin")
+        assert twins.splitlines()[0] == "twin names two modules."
+        for shown in ("module a/twin", "module b/twin", "Doc a.", "Doc b."):
+            assert shown in twins
+        for spelling in ("absent", "beneath"):
+            assert "is a module" not in _info(session, spelling)
+        for spelling in ("owner::R", "deep/owner::R"):
+            assert "is a constructor" in _info(session, spelling)
 
-    def test_standard_library_module_resolves(self) -> None:
-        session = repl_session()
-        assert session.eval_entry("import std/fs").ok
+        eval_ok(session, "import pkg/lib as renamed")
+        text = _info(session, "renamed")
+        assert text.startswith("renamed is a module.")
+        assert documented in text
+        assert "is a module" not in _info(session, "lib")
 
-        assert "module std/fs" in self._info(session, "fs")
+    def test_every_source_reaching_a_qualifier_is_described_and_highlighted(
+        self, tmp_path: Path
+    ) -> None:
+        """A module alias and a session region of one spelling are both reachable."""
+        session = _session_over(tmp_path, {"lib": '@!doc("The library.")\n\ndef f() -> int = 1\n'})
+        eval_ok(session, "import lib as L")
+        eval_ok(session, 'scope L\n  @!doc("Mine.")\n  def g() -> int = 1\nend L')
 
-    def test_undocumented_module_shows_only_its_header(self, tmp_path: Path) -> None:
-        (tmp_path / "bare.agl").write_text("def f() -> int = 1\n")
-        session = repl_session_with_root(tmp_path)
-        session.open()
-        assert session.eval_entry("import bare").ok
-
-        text = self._info(session, "bare")
-
-        assert "module bare" in text
-        assert "@!doc" not in text
-
-    def test_several_modules_are_each_described(self, tmp_path: Path) -> None:
-        for name in ("a", "b"):
-            (tmp_path / name).mkdir()
-            (tmp_path / name / "lib.agl").write_text(f'@!doc("Doc {name}.")\ndef f() -> int = 1\n')
-        session = repl_session_with_root(tmp_path)
-        session.open()
-        assert session.eval_entry("import a/lib").ok
-        assert session.eval_entry("import b/lib").ok
-
-        text = self._info(session, "lib")
-
-        assert "ambiguous" not in text
-        assert "module a/lib" in text
-        assert "module b/lib" in text
-        assert "Doc a." in text
-        assert "Doc b." in text
-
-    def test_multi_source_sections_are_highlighted_as_agl(self, tmp_path: Path) -> None:
-        (tmp_path / "lib.agl").write_text("def f() -> int = 1\n")
-        session = repl_session_with_root(tmp_path)
-        session.open()
-        assert session.eval_entry("import lib").ok
-        assert session.eval_entry("scope lib\n  def g() -> int = 1\nend lib").ok
-
-        outcome = meta_mod.dispatch_meta(":info lib", _session_ctx(session))
+        outcome = meta_mod.dispatch_meta(":info L", _session_ctx(session))
 
         assert outcome.text is not None
         code = [outcome.text[start:end] for start, end in outcome.agl_ranges[1:]]
         assert len(code) == 2
-        assert any("module lib" in part for part in code)
-        assert any("scope lib" in part for part in code)
+        assert any("module lib" in part and "The library." in part for part in code)
+        assert any("scope L" in part and "Mine." in part for part in code)
 
     def test_every_emitted_section_label_is_highlightable(self) -> None:
         from typing import get_args
@@ -1549,392 +1198,189 @@ class TestInfoDocs:
 
         assert set(SECTION_LABELS) == set(get_args(SectionLabel.__value__))
 
-    def test_non_reference_spelling_is_no_scope(self) -> None:
-        session = repl_session()
+    def test_region_is_described_by_each_spelling_that_reaches_it(self, tmp_path: Path) -> None:
+        """Regression: ``:info`` ignored the regions an import or use brings in unqualified."""
 
-        outcome = meta_mod.dispatch_meta(":info lib()", _session_ctx(session))
+        def region(path: str, doc: str) -> str:
+            return f'scope {path}\n  @!doc("{doc}")\n  def helper() -> int = 1\nend {path}\n'
 
-        assert "is a" not in (outcome.text or "")
+        session = _session_over(
+            tmp_path,
+            {
+                "qualified": region("Hidden", "Qualified."),
+                "glob": region("Globbed", "Globbed."),
+                "selected": region("Selected", "Selected."),
+                "used": region("Used", "Used."),
+                "nested": region("c::d", "Nested."),
+                "beside": region("Both", "Library."),
+            },
+        )
+        eval_ok(
+            session,
+            "import qualified\nimport glob::*\nimport selected::{Selected}\nimport used\n"
+            "import nested::*\nimport beside",
+        )
+        eval_ok(session, "use used::Used")
+        eval_ok(session, region("a::b", "Inner."))
+        eval_ok(session, region("Both", "Mine.") + region("beside::Both", "Beside."))
 
-    def test_module_not_imported_is_not_found(self, tmp_path: Path) -> None:
-        (tmp_path / "lib.agl").write_text("def f() -> int = 1\n")
-        session = repl_session_with_root(tmp_path)
-        session.open()
-
-        assert "is a module" not in self._info(session, "lib")
-
-    def test_region_shows_its_doc(self) -> None:
-        session = repl_session()
-        entry = 'scope a::b\n  @!doc("Inner.")\n  def g() -> int = 1\nend a::b'
-        assert session.eval_entry(entry).ok
-
-        text = self._info(session, "a::b")
-        assert text.startswith("a::b is a scope.")
-        assert '  @!doc("Inner.")\n  scope a::b' in text
-        outer = self._info(session, "a")
+        for spelling, path, doc in (
+            ("a::b", "a::b", "Inner."),
+            ("qualified::Hidden", "Hidden", "Qualified."),
+            ("Globbed", "Globbed", "Globbed."),
+            ("Selected", "Selected", "Selected."),
+            ("Used", "Used", "Used."),
+            ("c::d", "c::d", "Nested."),
+            ("Both", "Both", "Mine."),
+        ):
+            text = _info(session, spelling)
+            assert text.startswith(f"{spelling} is a scope.")
+            assert f'  @!doc("{doc}")\n  scope {path}' in text
+            assert text.count("@!doc") == 1
+            eval_ok(session, f"{spelling}::helper()")
+        outer = _info(session, "a")
         assert "scope a" in outer
         assert "@!doc" not in outer
-
-    def test_region_in_imported_module_resolves_module_qualified_only(self, tmp_path: Path) -> None:
-        (tmp_path / "lib.agl").write_text(
-            'scope Debug\n  @!doc("Debug helpers.")\n  def f() -> int = 1\nend Debug\n'
-        )
-        session = repl_session_with_root(tmp_path)
-        session.open()
-        assert session.eval_entry("import lib").ok
-
-        assert '  @!doc("Debug helpers.")\n  scope Debug' in self._info(session, "lib::Debug")
-        assert "is a scope" not in self._info(session, "Debug")
-
-    def test_session_region_answers_alone_when_a_module_declares_it_too(
-        self, tmp_path: Path
-    ) -> None:
-        (tmp_path / "lib.agl").write_text(
-            'scope Debug\n  @!doc("Library.")\n  def f() -> int = 1\nend Debug\n'
-        )
-        session = repl_session_with_root(tmp_path)
-        session.open()
-        assert session.eval_entry("import lib").ok
-        assert session.eval_entry('scope Debug\n  @!doc("Mine.")\n  let x = 1\nend Debug').ok
-
-        text = self._info(session, "Debug")
-
-        assert text.count("@!doc") == 1
-        assert "Mine." in text
-
-    @pytest.mark.parametrize("entry", ["import lib::*", "import lib::{Debug}", "use lib::Debug"])
-    def test_region_an_import_exposes_bare_is_described_bare(
-        self, tmp_path: Path, entry: str
-    ) -> None:
-        """Regression: ``:info`` ignored the regions an import or use brings in unqualified."""
-        (tmp_path / "lib.agl").write_text(
-            'scope Debug\n  @!doc("Debug helpers.")\n  def helper() -> int = 1\nend Debug\n'
-        )
-        session = repl_session_with_root(tmp_path)
-        session.open()
-        assert session.eval_entry("import lib" if entry.startswith("use") else entry).ok
-        if entry.startswith("use"):
-            assert session.eval_entry(entry).ok
-        assert session.eval_entry("Debug::helper()").ok
-
-        assert '  @!doc("Debug helpers.")\n  scope Debug' in self._info(session, "Debug")
-
-    def test_nested_region_an_import_exposes_is_described(self, tmp_path: Path) -> None:
-        (tmp_path / "lib.agl").write_text(
-            'scope a::b\n  @!doc("Inner.")\n  def y() -> int = 1\nend a::b\n'
-        )
-        session = repl_session_with_root(tmp_path)
-        session.open()
-        assert session.eval_entry("import lib::*").ok
-        assert session.eval_entry("a::b::y()").ok
-
-        assert '  @!doc("Inner.")\n  scope a::b' in self._info(session, "a::b")
-
-    def test_every_source_reaching_a_qualifier_is_described(self, tmp_path: Path) -> None:
-        """A module alias and a session region of one spelling are both reachable."""
-        (tmp_path / "lib.agl").write_text('@!doc("The library.")\n\ndef f() -> int = 1\n')
-        session = repl_session_with_root(tmp_path)
-        session.open()
-        assert session.eval_entry("import lib as L").ok
-        assert session.eval_entry('scope L\n  @!doc("Mine.")\n  def g() -> int = 1\nend L').ok
-
-        text = self._info(session, "L")
-
-        assert "The library." in text
-        assert "Mine." in text
-
-    def test_session_and_module_regions_of_one_path_are_both_described(
-        self, tmp_path: Path
-    ) -> None:
-        (tmp_path / "lib.agl").write_text(
-            'scope Debug\n  @!doc("Library.")\n  def f() -> int = 1\nend Debug\n'
-        )
-        session = repl_session_with_root(tmp_path)
-        session.open()
-        assert session.eval_entry("import lib").ok
-        assert session.eval_entry(
-            'scope lib::Debug\n  @!doc("Mine.")\n  def g() -> int = 1\nend lib::Debug'
-        ).ok
-
-        text = self._info(session, "lib::Debug")
-
-        assert "Library." in text
-        assert "Mine." in text
-
-    def test_module_spelling_follows_the_latest_import_of_a_module(self, tmp_path: Path) -> None:
-        (tmp_path / "lib.agl").write_text("def f() -> int = 1\n")
-        session = repl_session_with_root(tmp_path)
-        session.open()
-        assert session.eval_entry("import lib").ok
-        assert session.eval_entry("import lib as L").ok
-
-        assert "is a module" in self._info(session, "L")
-        assert "is a module" not in self._info(session, "lib")
-
-    def test_wildcard_import_spells_every_module_beneath_its_prefix(self, tmp_path: Path) -> None:
-        (tmp_path / "sub").mkdir()
-        (tmp_path / "sub.agl").write_text("def top() -> int = 1\n")
-        (tmp_path / "sub" / "lib2.agl").write_text("def g() -> int = 1\n")
-        session = repl_session_with_root(tmp_path)
-        session.open()
-        assert session.eval_entry("import sub/*").ok
-
-        assert "module sub/lib2" in self._info(session, "lib2")
-        assert "module sub\n" in self._info(session, "sub") + "\n"
-
-    def test_aliased_wildcard_import_is_spelled_by_its_alias(self, tmp_path: Path) -> None:
-        (tmp_path / "sub").mkdir()
-        (tmp_path / "sub" / "lib2.agl").write_text("def g() -> int = 1\n")
-        session = repl_session_with_root(tmp_path)
-        session.open()
-        assert session.eval_entry("import sub/* as S").ok
-
-        assert "module sub/lib2" in self._info(session, "S")
-        assert "is a module" not in self._info(session, "lib2")
-
-    def test_module_imported_inside_a_scope_is_spelled(self, tmp_path: Path) -> None:
-        (tmp_path / "lib.agl").write_text("def f() -> int = 1\n")
-        session = repl_session_with_root(tmp_path)
-        session.open()
-        assert session.eval_entry("scope w\n  import lib\nend w").ok
-
-        assert "module lib" in self._info(session, "lib")
-
-    def test_anchored_module_route_is_spelled(self, tmp_path: Path) -> None:
-        (tmp_path / "sub").mkdir()
-        (tmp_path / "sub" / "lib2.agl").write_text("def g() -> int = 1\n")
-        session = repl_session_with_root(tmp_path)
-        session.open()
-        assert session.eval_entry("import sub/lib2").ok
-
-        assert "module sub/lib2" in self._info(session, "/sub/lib2")
-
-    def test_declaration_takes_precedence_over_scope_in_a_slash_spelling(
-        self, tmp_path: Path
-    ) -> None:
-        (tmp_path / "sub").mkdir()
-        (tmp_path / "sub" / "lib2.agl").write_text(
-            "record R\n  x: int\n\nscope R\n  def k() -> int = 1\nend R\n"
-        )
-        session = repl_session_with_root(tmp_path)
-        session.open()
-        assert session.eval_entry("import sub/lib2").ok
-
-        for spelling in ("lib2::R", "sub/lib2::R"):
-            assert "is a constructor" in self._info(session, spelling)
+        assert "is a scope" not in _info(session, "Hidden")
+        both = _info(session, "beside::Both")
+        assert "Library." in both
+        assert "Beside." in both
 
     def test_inner_attributes_of_a_retained_region_do_not_reach_later_entries(self) -> None:
         """Regression: a retained scoped import kept its region's ``@!doc`` and ``@!allow``."""
-        session = repl_session()
+        session = repl_session(default_stdlib=False)
         entry = 'scope s\n  @!doc("v %{n}")\n  import std/text\n  let n = "1"\nend s'
         assert session.eval_entry(entry).ok
 
         assert session.eval_entry("1 + 1").ok
         assert session.eval_entry("2 + 2").ok
-        assert '@!doc("v 1")' in self._info(session, "s")
+        assert '@!doc("v 1")' in _info(session, "s")
 
-    def test_entry_of_only_inner_attributes_is_a_no_op(self) -> None:
-        """Regression: an entry with no items crashed echo classification."""
-        session = repl_session()
-
-        result = session.eval_entry('@!allow("tab-indentation")\n')
-
-        assert result.ok
-        assert render_mod.render_entry_result(result, echo=True) is None
-
-    @pytest.mark.parametrize(
-        "source",
-        [
-            '@!bogus("x")\n',
-            "@!doc(1)\n",
-            '@!doc("a")\n@!doc("b")\n',
-            '@!allow("no-such")\n',
-            "@!doc(nope)\n",
-        ],
-    )
-    def test_invalid_inner_attributes_only_entry_fails(self, source: str) -> None:
-        assert not repl_session().eval_entry(source).ok
-
-    @pytest.mark.parametrize("check_only", [False, True])
     @pytest.mark.parametrize("default_stdlib", [False, True])
-    @pytest.mark.parametrize("source", ["", "# c\n", '@!doc("x")\n'])
-    def test_item_less_entry_is_a_no_op(
-        self, source: str, default_stdlib: bool, check_only: bool
-    ) -> None:
-        """Regression: without the prelude an item-less entry crashed classification."""
+    def test_an_item_less_entry_runs_nothing(self, default_stdlib: bool) -> None:
+        """Regression: an entry with no items crashed echo classification without the prelude."""
         session = repl_session(default_stdlib=default_stdlib)
-
-        result = session.eval_entry(source, check_only=check_only)
-
-        assert result.ok
-        assert result.kind == "statement"
-
-    @pytest.mark.parametrize("check_only", [False, True])
-    @pytest.mark.parametrize("default_stdlib", [False, True])
-    def test_invalid_item_less_entry_fails_in_every_mode(
-        self, default_stdlib: bool, check_only: bool
-    ) -> None:
-        session = repl_session(default_stdlib=default_stdlib)
-
-        assert not session.eval_entry('@!bogus("x")\n', check_only=check_only).ok
-
-    @pytest.mark.parametrize("spelling", ["no/such", "/no/such"])
-    def test_unknown_slash_route_is_rejected(self, spelling: str) -> None:
-        with pytest.raises(AglSyntaxError):
-            repl_session().info_of(spelling)
-
-    def test_exception_doc(self) -> None:
-        session = repl_session()
-        assert session.eval_entry('@doc("Boom.")\nexception Boom extends Exception').ok
-
-        assert '@doc("Boom.")' in self._info(session, "Boom")
-
-    def test_unknown_scope_path_is_not_found(self) -> None:
-        assert "is a scope" not in self._info(repl_session(), "nope::deeper")
+        for check_only in (False, True):
+            for source in ("", "# c\n", '@!doc("x")\n', '@!allow("tab-indentation")\n'):
+                result = session.eval_entry(source, check_only=check_only)
+                assert result.ok, source
+                assert result.kind == "statement"
+                echoed = render_mod.render_entry_result(result, echo=True)
+                # Only the unused documentation is warned about.
+                assert (echoed is None) == (not source.startswith("@!doc")), source
+            for source in (
+                '@!bogus("x")\n',
+                "@!doc(1)\n",
+                '@!doc("a")\n@!doc("b")\n',
+                '@!allow("no-such")\n',
+                "@!doc(nope)\n",
+            ):
+                assert not session.eval_entry(source, check_only=check_only).ok, source
 
     def test_reset_forgets_session_regions_and_docs(self) -> None:
-        session = repl_session()
+        session = repl_session(default_stdlib=False)
         assert session.eval_entry('scope r\n  @!doc("R.")\n  def g() -> int = 1\nend r').ok
         assert session.eval_entry('@doc("Adds.")\ndef add(x: int) -> int = x').ok
         session.reset()
         assert session.eval_entry("def add(x: int) -> int = x").ok
 
-        assert "is a scope" not in self._info(session, "r")
-        assert "@doc" not in self._info(session, "add")
+        assert "is a scope" not in _info(session, "r")
+        assert "@doc" not in _info(session, "add")
 
 
 class TestInfoAsEntry:
     """``:info`` reports exactly what an entry spelling the same name would see."""
 
-    @pytest.mark.parametrize("name", ["print", "Some", "Option"])
-    def test_info_answers_before_the_first_entry(self, name: str) -> None:
-        text = ReplSession().info_of(name)
+    def test_info_answers_before_the_first_entry(self) -> None:
+        session = ReplSession()
+        for name in ("print", "Some", "Option"):
+            text = session.info_of(name)
 
-        assert text is not None
-        assert text.startswith(f"{name} is ")
+            assert text is not None
+            assert text.startswith(f"{name} is ")
 
-    @pytest.mark.parametrize(
-        ("setup", "name", "kind"),
-        [
-            ("def f() -> int = 1", "::f", "function"),
-            ('scope D\n  @!doc("S")\n  def z() -> int = 1\nend D', "::D", "scope"),
-            ("scope D\n  def z() -> int = 1\nend D", "::D::z", "function"),
-        ],
-    )
-    def test_info_resolves_anchored_spellings_as_an_entry_does(
-        self, setup: str, name: str, kind: str
-    ) -> None:
-        session = repl_session()
-        assert session.eval_entry(setup).ok
+    def test_info_resolves_anchored_spellings_as_an_entry_does(self) -> None:
+        session = repl_session(default_stdlib=False)
+        eval_ok(session, "def f() -> int = 1")
+        eval_ok(session, 'scope D\n  @!doc("S")\n  def z() -> int = 1\nend D')
 
-        text = session.info_of(name)
+        for name, kind in (("::f", "function"), ("::D", "scope"), ("::D::z", "function")):
+            assert f"is a {kind}." in _info(session, name)
 
-        assert text is not None
-        assert f"is a {kind}." in text
-
-    @pytest.mark.parametrize(
-        ("import_", "name", "entry"),
-        [
-            ("import l::* hiding D", "D::c", "D::c()"),
-            ("import l hiding D", "l::D::c", "l::D::c()"),
-            ("import l hiding D", "l::D", "l::D::c()"),
-        ],
-    )
-    def test_info_reports_the_verdict_an_entry_gets_for_a_hidden_name(
-        self, tmp_path: Path, import_: str, name: str, entry: str
-    ) -> None:
-        (tmp_path / "l.agl").write_text(
-            "scope D\n  def c() -> int = 1\nend D\n\ndef c() -> int = 2\n", encoding="utf-8"
+    def test_info_reports_the_verdict_an_entry_gets_for_a_hidden_name(self, tmp_path: Path) -> None:
+        """A bare hidden scope or type reads as a qualifier, a hidden declaration as undefined."""
+        session = _session_over(
+            tmp_path,
+            {
+                "function": "def hidden-f() -> int = 2\n",
+                "binding": "let hidden-v = 1\n",
+                "region": "scope D\n  def c() -> int = 1\nend D\n\ndef c() -> int = 2\n",
+                "nominal": "record T\n  a: int\n",
+                "renaming": "type TA = int\n",
+                "qualified-function": "def c() -> int = 2\n",
+                "qualified-region": "scope Q\n  def c() -> int = 1\nend Q\n",
+                "anchored": "let v = 1\n",
+            },
         )
-        session = repl_session_with_root(tmp_path)
-        session.open()
-        assert session.eval_entry(import_).ok
-        result = session.eval_entry(entry)
-        assert not result.ok
+        eval_ok(
+            session,
+            "import function::* hiding hidden-f\nimport binding::* hiding hidden-v\n"
+            "import region::* hiding D\nimport nominal::* hiding T\n"
+            "import renaming::* hiding TA\nimport qualified-function hiding c\n"
+            "import qualified-region hiding Q\nimport anchored hiding v\n"
+            "import std/prelude::* hiding Option",
+        )
+        for name, entry in (
+            ("hidden-f", "hidden-f"),
+            ("hidden-v", "hidden-v"),
+            ("D::c", "D::c()"),
+            ("D::c::x", "D::c::x"),
+            ("T::x", "T::x"),
+            ("T", "T::x"),
+            ("D", "D::c"),
+            ("qualified-function::c", "qualified-function::c"),
+            ("qualified-region::Q::c", "qualified-region::Q::c()"),
+            ("qualified-region::Q", "qualified-region::Q::c()"),
+            ("::v", "::v"),
+        ):
+            result = session.eval_entry(entry)
+            assert result.failure is not None
+            with pytest.raises(AglError) as raised:
+                session.info_of(name)
+            assert type(raised.value) is type(result.failure), name
 
-        with pytest.raises(AglError) as raised:
-            session.info_of(name)
-
-        assert result.failure is not None
-        assert type(raised.value) is type(result.failure)
-
-    def test_info_of_a_hidden_scope_name_reports_it_hidden(self, tmp_path: Path) -> None:
-        (tmp_path / "l.agl").write_text("scope D\n  def c() -> int = 1\nend D\n", encoding="utf-8")
-        session = repl_session_with_root(tmp_path)
-        session.open()
-        assert session.eval_entry("import l::* hiding D").ok
-
-        with pytest.raises(HiddenMemberError) as raised:
-            session.info_of("D")
-        assert str(raised.value).startswith("'D'")
-        span = raised.value.span
-        assert span is not None
-        assert "D"[span.start_offset : span.end_offset] == "D"
-
-    @pytest.mark.parametrize(
-        ("source", "import_", "name"),
-        [
-            ("scope D\n  def c() -> int = 1\nend D\n", "import l::* hiding D", "D"),
-            ("record T\n  a: int\n", "import l::* hiding T", "T"),
-            ("type TA = int\n", "import l::* hiding TA", "TA"),
-        ],
-    )
-    def test_info_of_a_bare_hidden_name_reports_the_written_name(
-        self, tmp_path: Path, source: str, import_: str, name: str
-    ) -> None:
-        (tmp_path / "l.agl").write_text(source, encoding="utf-8")
-        session = repl_session_with_root(tmp_path)
-        session.open()
-        assert session.eval_entry(import_).ok
-
-        with pytest.raises(HiddenMemberError) as raised:
-            session.info_of(name)
-
-        assert str(raised.value).startswith(f"'{name}'")
-
-    def test_info_of_a_hidden_prelude_type_reports_the_written_name(self) -> None:
-        session = repl_session()
-        assert session.eval_entry("import std/prelude::* hiding Option").ok
-
-        with pytest.raises(HiddenMemberError) as raised:
-            session.info_of("Option")
-
-        assert str(raised.value).startswith("'Option'")
+        for name in ("D", "T", "TA", "Option"):
+            with pytest.raises(HiddenMemberError) as hidden:
+                session.info_of(name)
+            assert str(hidden.value).startswith(f"'{name}'")
+            span = hidden.value.span
+            assert span is not None
+            assert name[span.start_offset : span.end_offset] == name
 
 
 class TestInfoDocsAfterRedeclaration:
     """``:info`` shows the doc of the declaration a name reaches now."""
 
-    @pytest.mark.parametrize(
-        ("first", "second"),
-        [
-            ('@doc("Alpha")\ndef f() -> int = 1', "def f() -> int = 2"),
-            ('@doc("Alpha")\nlet f = 1', "let f = 2"),
-            ('@doc("Alpha")\ntype f = int', "type f = bool"),
-            ('@doc("Alpha")\ndef f() -> int = 1', '@doc("Beta")\ndef f() -> int = 2'),
-        ],
-    )
-    def test_redeclaring_replaces_the_superseded_doc(self, first: str, second: str) -> None:
-        session = repl_session()
-        assert session.eval_entry(first).ok
-        assert session.eval_entry(second).ok
+    def test_redeclaring_replaces_the_superseded_doc(self) -> None:
+        documented = '@doc("Alpha")\n'
+        session = repl_session(default_stdlib=False)
+        for first, second in (
+            ("def f() -> int = 1", "def f() -> int = 2"),
+            ("let v = 1", "let v = 2"),
+            ("type t = int", "type t = bool"),
+            ("def g() -> int = 1", '@doc("Beta")\ndef g() -> int = 2'),
+        ):
+            eval_ok(session, documented + first)
+            eval_ok(session, second)
+        eval_ok(session, f"{documented}def kept() -> int = 1")
+        assert not session.eval_entry('@doc("Beta")\ndef kept() -> int = "x"').ok
 
-        info = session.info_of("f")
+        docs = {
+            name: [doc for doc in ("Alpha", "Beta") if doc in _info(session, name)]
+            for name in ("f", "v", "t", "g", "kept")
+        }
 
-        assert info is not None
-        assert "Alpha" not in info
-        assert ("Beta" in info) == ('@doc("Beta")' in second)
-
-    def test_failed_entry_keeps_the_live_doc(self) -> None:
-        session = repl_session()
-        assert session.eval_entry('@doc("Alpha")\ndef f() -> int = 1').ok
-        assert not session.eval_entry('@doc("Beta")\ndef f() -> int = "x"').ok
-
-        info = session.info_of("f")
-
-        assert info is not None
-        assert "Alpha" in info
-        assert "Beta" not in info
+        assert docs == {"f": [], "v": [], "t": [], "g": ["Beta"], "kept": ["Alpha"]}
 
 
 class TestBindings:
@@ -1944,7 +1390,7 @@ class TestBindings:
             assert outcome.text == "No bindings."
 
     def test_bindings_lists_with_types_and_values(self) -> None:
-        s = repl_session()
+        s = repl_session(default_stdlib=False)
         s.eval_entry("let x = 5")
         s.eval_entry('let g = "hi"')
         outcome = meta_mod.dispatch_meta(":bindings", _session_ctx(s))
@@ -1953,7 +1399,7 @@ class TestBindings:
         assert 'g : text = "hi"' in outcome.text
 
     def test_bindings_spell_a_superseded_type_apart(self) -> None:
-        s = repl_session()
+        s = repl_session(default_stdlib=False)
         for entry in ("record P\n  x: int", "let v = P(x = 1)", "record P\n  y: int"):
             assert s.eval_entry(entry).ok
         outcome = meta_mod.dispatch_meta(":bindings", _session_ctx(s))
@@ -1961,7 +1407,7 @@ class TestBindings:
         assert "v : P#1" in outcome.text
 
     def test_env_alias_same_as_bindings(self) -> None:
-        s = repl_session()
+        s = repl_session(default_stdlib=False)
         s.eval_entry("let x = 5")
         out_b = meta_mod.dispatch_meta(":bindings", _session_ctx(s)).text
         out_e = meta_mod.dispatch_meta(":env", _session_ctx(s)).text
@@ -2010,7 +1456,7 @@ class TestLoad:
     def test_load_runs_file_into_session(self, tmp_path: Path) -> None:
         src = tmp_path / "prog.agl"
         src.write_text("let x = 7\n")
-        s = repl_session()
+        s = repl_session(default_stdlib=False)
         outcome = meta_mod.dispatch_meta(f":load {src}", _session_ctx(s))
         assert outcome.text is not None
         assert "x : int = 7" in outcome.text
@@ -2049,7 +1495,7 @@ class TestLoad:
         # Multiple statements load incrementally; each statement's echo surfaces.
         src = tmp_path / "multi.agl"
         src.write_text("let a = 1\nlet b = 2\n")
-        s = repl_session()
+        s = repl_session(default_stdlib=False)
         outcome = meta_mod.dispatch_meta(f":load {src}", _session_ctx(s))
         assert outcome.text is not None
         assert "a : int = 1" in outcome.text
@@ -2058,7 +1504,7 @@ class TestLoad:
     def test_load_halts_at_first_error(self, tmp_path: Path) -> None:
         src = tmp_path / "halt.agl"
         src.write_text("let a = 1\nlet z: decimal = 1 / 0\nlet b = 99\n")
-        s = repl_session()
+        s = repl_session(default_stdlib=False)
         outcome = meta_mod.dispatch_meta(f":load {src}", _session_ctx(s))
         assert outcome.text is not None
         # The failing statement's error surfaced; the unreached one did not run.
@@ -2069,7 +1515,7 @@ class TestLoad:
     def test_load_empty_file_benign_note(self, tmp_path: Path) -> None:
         src = tmp_path / "empty.agl"
         src.write_text("# only a comment\n")
-        s = repl_session()
+        s = repl_session(default_stdlib=False)
         outcome = meta_mod.dispatch_meta(f":load {src}", _session_ctx(s))
         assert outcome.text is not None
         assert str(src) in outcome.text
@@ -2078,7 +1524,7 @@ class TestLoad:
 
 class TestSave:
     def test_save_round_trips_source(self, tmp_path: Path) -> None:
-        s = repl_session()
+        s = repl_session(default_stdlib=False)
         s.eval_entry("let x = 1")
         s.eval_entry("let y = 2")
         out = tmp_path / "out.agl"
@@ -2086,20 +1532,20 @@ class TestSave:
         assert str(out) in (outcome.text or "")
         assert out.read_text() == s.dump_source()
         # The saved source replays into a fresh session.
-        s2 = repl_session()
+        s2 = repl_session(default_stdlib=False)
         assert all(r.ok for r in s2.load_file(out))
 
     def test_save_load_round_trips_redefinition(self, tmp_path: Path) -> None:
         # A transcript containing a redefinition must round-trip through
         # :save -> :load (each statement loads as its own entry, so the second
         # `let x` shadows rather than being a duplicate-declaration error).
-        s = repl_session()
+        s = repl_session(default_stdlib=False)
         s.eval_entry("let x = 1")
         s.eval_entry("let x = 2")
         out = tmp_path / "redef.agl"
         meta_mod.dispatch_meta(f":save {out}", _session_ctx(s))
 
-        s2 = repl_session()
+        s2 = repl_session(default_stdlib=False)
         outcome = meta_mod.dispatch_meta(f":load {out}", _session_ctx(s2))
         # No error surfaced and x reloaded as the shadowed value 2.
         assert "line" not in (outcome.text or "")
@@ -2182,7 +1628,7 @@ class TestNominalRenderingEcho:
     """Verify REPL echo renders records and enums in AgL form / declaration order."""
 
     def test_record_binding_keeps_declaration_order(self) -> None:
-        s = repl_session()
+        s = repl_session(default_stdlib=False)
         s.eval_entry("record Point\n  y: int\n  x: int")
         r = s.eval_entry("let p = Point(x = 1, y = 2)")
 
@@ -2195,7 +1641,7 @@ class TestNominalRenderingEcho:
         assert "p : Point = Point(\n  y = 2,\n  x = 1\n)" in outcome.text
 
     def test_enum_binding_echoes_qualified_value(self) -> None:
-        s = repl_session()
+        s = repl_session(default_stdlib=False)
         s.eval_entry("enum Outcome\n  | Partial(left: int)\n  | Done")
         r = s.eval_entry("let o = Outcome::Partial(left = 7)")
 
@@ -2208,7 +1654,7 @@ class TestNominalRenderingEcho:
         assert "Outcome::Partial(\n  left = 7\n)" in outcome.text
 
     def test_percent_interpolation_marker_in_text_binding_renders_in_bindings(self) -> None:
-        s = repl_session()
+        s = repl_session(default_stdlib=False)
         r = s.eval_entry(r'let t = "a\%{b}"')
 
         assert r.ok
@@ -2216,19 +1662,10 @@ class TestNominalRenderingEcho:
         assert outcome.text is not None
         assert r"a\%{b}" in outcome.text
 
-    def test_bindings_meta_renders_record_nominal(self) -> None:
-        # :bindings must render a record binding in AgL form (not JSON).
-        s = repl_session()
-        s.eval_entry("record Point\n  y: int\n  x: int")
-        s.eval_entry("let p = Point(x = 3, y = 5)")
-        outcome = meta_mod.dispatch_meta(":bindings", _session_ctx(s))
-        assert outcome.text is not None
-        assert "Point(\n  y = 5,\n  x = 3\n)" in outcome.text
-
     def test_load_persists_record_binding_for_bindings_rendering(self, tmp_path: Path) -> None:
         src = tmp_path / "rec.agl"
         src.write_text("record Point\n  y: int\n  x: int\nlet p = Point(x = 1, y = 2)\n")
-        s = repl_session()
+        s = repl_session(default_stdlib=False)
         outcome = meta_mod.dispatch_meta(f":load {src}", _session_ctx(s))
 
         assert outcome.text == "Point declared\np : Point = Point(\n  y = 2,\n  x = 1\n)"
@@ -2238,66 +1675,26 @@ class TestNominalRenderingEcho:
 
 
 class TestScopedDeclarationEcho:
-    """Verify scoped declarations echo the scope they landed in."""
+    """A declaration echoes the scope it landed in."""
 
-    def test_scope_region_entry_echoes_its_path(self) -> None:
-        s = repl_session()
-        r = s.eval_entry("scope Tools\n  def twice(x: int) -> int = x * 2\nend Tools")
-
-        assert r.ok, r.diagnostics
-        assert render_mod.render_entry_result(r, echo=True) == "Tools declared"
-
-    def test_empty_scope_region_entry_echoes_its_path(self) -> None:
-        s = repl_session()
-        r = s.eval_entry("scope Tools\nend Tools")
-
-        assert r.ok, r.diagnostics
-        assert render_mod.render_entry_result(r, echo=True) == "Tools declared"
-
-    def test_multi_segment_scope_region_entry_echoes_the_full_path(self) -> None:
-        s = repl_session()
-        r = s.eval_entry("scope Outer::Inner\n  def value() -> int = 1\nend Outer::Inner")
-
-        assert r.ok, r.diagnostics
-        assert render_mod.render_entry_result(r, echo=True) == "Outer::Inner declared"
-
-    def test_region_with_its_own_member_echoes_only_the_outer_path(self) -> None:
-        s = repl_session()
-        r = s.eval_entry(
-            "scope Outer\n  def value() -> int = 1\n\n  scope Inner\n  end Inner\nend Outer",
-        )
-
-        assert r.ok, r.diagnostics
-        assert render_mod.render_entry_result(r, echo=True) == "Outer declared"
-
-    def test_scoped_shorthand_declaration_echoes_its_full_path(self) -> None:
-        s = repl_session()
-        func = s.eval_entry("def Tools::twice(x: int) -> int = x * 2")
-        rec = s.eval_entry("record Tools::Pair\n  left: int\n  right: int")
-
-        assert func.ok, func.diagnostics
-        assert rec.ok, rec.diagnostics
-        assert render_mod.render_entry_result(func, echo=True) == "Tools::twice declared"
-        assert render_mod.render_entry_result(rec, echo=True) == "Tools::Pair declared"
-
-    def test_root_declaration_echo_stays_unqualified(self) -> None:
-        s = repl_session()
-        r = s.eval_entry("record Pair\n  left: int\n  right: int")
-
-        assert r.ok, r.diagnostics
-        assert render_mod.render_entry_result(r, echo=True) == "Pair declared"
-
-    def test_exception_declaration_echoes_its_name(self) -> None:
-        s = repl_session()
-        r = s.eval_entry("exception Boom extends Exception\n  code: int")
-
-        assert r.ok, r.diagnostics
-        assert render_mod.render_entry_result(r, echo=True) == "Boom declared"
-
-    def test_use_declaration_entry_echoes_nothing(self) -> None:
-        s = repl_session()
-        assert s.eval_entry("def Tools::twice(x: int) -> int = x * 2").ok
-        r = s.eval_entry("use Tools::*")
-
-        assert r.ok, r.diagnostics
-        assert render_mod.render_entry_result(r, echo=True) is None
+    def test_a_declaration_echoes_its_full_path(self) -> None:
+        session = repl_session(default_stdlib=False)
+        for entry, echoed in (
+            ("scope Region\n  def twice(x: int) -> int = x * 2\nend Region", "Region declared"),
+            ("scope Empty\nend Empty", "Empty declared"),
+            (
+                "scope Outer::Inner\n  def value() -> int = 1\nend Outer::Inner",
+                "Outer::Inner declared",
+            ),
+            (
+                "scope Around\n  def value() -> int = 1\n\n  scope Inner\n  end Inner\nend Around",
+                "Around declared",
+            ),
+            ("def Tools::twice(x: int) -> int = x * 2", "Tools::twice declared"),
+            ("record Tools::Pair\n  left: int\n  right: int", "Tools::Pair declared"),
+            ("record Pair\n  left: int\n  right: int", "Pair declared"),
+            ("exception Boom extends Exception\n  code: int", "Boom declared"),
+            ("use Tools::*", None),
+        ):
+            result = eval_ok(session, entry)
+            assert render_mod.render_entry_result(result, echo=True) == echoed

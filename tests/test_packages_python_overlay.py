@@ -40,12 +40,21 @@ from agnette.packages.python_deps import (
     unsatisfied_python_dependencies,
 )
 from agnette.packages.store import PackageStore, StoreLayers, global_store, project_store
+from tests._light_package_env import remember_interpreter_distributions, use_small_stdlib
 from tests._package_fault_helpers import fail_atomic_writes
 from tests._package_helpers import PythonInstaller, write_distribution, write_python_package
 
 _A = "agm-test-absent-a>=1"
 _B = "agm-test-absent-b"
 _C = "agm-test-absent-c"
+
+
+@pytest.fixture(autouse=True)
+def light_environment(
+    tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    use_small_stdlib(monkeypatch, tmp_path_factory)
+    remember_interpreter_distributions(monkeypatch)
 
 
 class _World:

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 from typing import Never
@@ -10,6 +9,7 @@ from typing import Never
 import pytest
 import semver
 
+from agnette import stdlib_locator
 from agnette.agl.keywords import KEYWORDS
 from agnette.agm.cli_support.exec_roots import effective_exec_roots
 from agnette.packages.activation import (
@@ -32,6 +32,7 @@ from agnette.packages.activation import (
     write_activation_index,
     write_package_provenance,
 )
+from agnette.packages.install import refresh_managed_stdlib
 from agnette.packages.layout import MODULE_TREE_DIRNAME
 from agnette.packages.manifest import CommandSpec, load_manifest
 from agnette.packages.model import PackageInfo
@@ -39,6 +40,7 @@ from agnette.packages.record import write_record
 from agnette.packages.store import global_store
 from agnette.version import AGM_VERSION
 from tests._git_helpers import add_linked_worktree, init_repo
+from tests._light_package_env import use_small_stdlib
 from tests._package_helpers import package_info
 
 
@@ -1479,19 +1481,19 @@ def test_effective_exec_roots_keeps_a_std_checkout_entry_loose_under_a_stdlib_ov
 
 
 def test_effective_exec_roots_mounts_the_store_stdlib_holding_the_entry(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, install_store_stdlib: Callable[..., Path]
+    tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A standard-library file in the immutable store is owned by its package too."""
+    use_small_stdlib(monkeypatch, tmp_path_factory)
     home = tmp_path / "agm-home"
-    store_root = install_store_stdlib(
-        global_store(home=home, env={"AGM_HOME": str(home)}),
-        files={f"{MODULE_TREE_DIRNAME}/probe.agl": "def value() -> int = 1\n"},
-    )
+    store_root = refresh_managed_stdlib(
+        global_store(home=home, env={"AGM_HOME": str(home)}), stdlib_locator.shipped_stdlib_root()
+    ).root
     monkeypatch.setenv("AGM_HOME", str(home))
     monkeypatch.delenv("AGM_STDLIB", raising=False)
 
     roots = effective_exec_roots(
-        entry_path=store_root / MODULE_TREE_DIRNAME / "probe.agl",
+        entry_path=store_root / MODULE_TREE_DIRNAME / "prelude.agl",
         module_paths=[],
         cwd=tmp_path,
         home=tmp_path / "user-home",

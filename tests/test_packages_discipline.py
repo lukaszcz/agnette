@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 
@@ -28,10 +27,16 @@ from agnette.packages.manifest import (
 )
 from agnette.packages.model import PackageInfo, owning_package
 from agnette.packages.source_commands import package_with_source_commands
+from tests._light_package_env import use_small_stdlib, use_whole_stdlib, write_small_stdlib
 from tests._package_helpers import install_directory, package_info, write_tree
 from tests._timeouts import fail_if_slow
 
 FIXTURES = Path(__file__).parent / "agl" / "packages"
+
+
+@pytest.fixture(autouse=True)
+def small_stdlib(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> None:
+    use_small_stdlib(monkeypatch, tmp_path_factory)
 
 
 def _package(name: str) -> PackageInfo:
@@ -61,7 +66,8 @@ def _custom_package(
 
 
 class TestPackageDiscipline:
-    def test_accepts_well_disciplined_package(self) -> None:
+    def test_accepts_well_disciplined_package(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        use_whole_stdlib(monkeypatch)
         validate_package(_package("valid"))
 
     def test_accepts_kebab_case_package_name_and_command_reference(self, tmp_path: Path) -> None:
@@ -943,7 +949,10 @@ class TestManifestConfigDiscipline:
 
         validate_package(package)
 
-    def test_accepts_a_dependency_or_std_param_spelling(self, tmp_path: Path) -> None:
+    def test_accepts_a_dependency_or_std_param_spelling(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        use_whole_stdlib(monkeypatch)
         package = self._write(
             tmp_path / "package",
             '[package]\nname = "custom"\nversion = "1.0.0"\n\n'
@@ -1036,8 +1045,11 @@ class TestManifestConfigDiscipline:
         with pytest.raises(DisciplineError):
             validate_package(package)
 
-    def test_accepts_the_documented_config_example(self, tmp_path: Path) -> None:
+    def test_accepts_the_documented_config_example(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         """The ``[config]`` example in ``docs/commands/pkg.md`` validates as written."""
+        use_whole_stdlib(monkeypatch)
         package = self._write(
             tmp_path / "package",
             '[package]\nname = "custom"\nversion = "1.0.0"\n\n'
@@ -1636,13 +1648,12 @@ class TestInheritAddressDiscipline:
     def test_rejects_a_param_only_the_injected_prelude_reaches(
         self,
         tmp_path: Path,
-        copy_stdlib: Callable[[Path], Path],
         monkeypatch: pytest.MonkeyPatch,
         leaf: str,
     ) -> None:
         # A run-time closure follows source imports only, so a std module the
         # prelude exports declares no parameter of the target program.
-        stdlib = copy_stdlib(tmp_path / "stdlib")
+        stdlib = write_small_stdlib(tmp_path / "stdlib")
         modules = stdlib / MODULE_TREE_DIRNAME
         (modules / "knob.agl").write_text("@param let knob: int = 1\n", encoding="utf-8")
         prelude = modules / "prelude.agl"

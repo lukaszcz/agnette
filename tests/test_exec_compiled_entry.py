@@ -7,19 +7,18 @@ from pathlib import Path
 
 import pytest
 from click.testing import CliRunner, Result
-from typer.main import get_command
 
 from agnette.agl.entry_compilation import compile_entry
 from agnette.agl.ir.validate import validate_ir
 from agnette.agl.modules.roots import assemble_roots
-from agnette.agm import cli
 from agnette.stdlib_locator import shipped_stdlib_root
 from tests._agl_helpers import agl_roots
+from tests._cli_command import agm_command
 from tests._package_helpers import package_info, write_tree
 
 
 def _exec(*argv: str) -> Result:
-    return CliRunner().invoke(get_command(cli.app), ["exec", *argv], prog_name="agm")
+    return CliRunner().invoke(agm_command(), ["exec", *argv], prog_name="agm")
 
 
 def _output(*argv: str) -> str:

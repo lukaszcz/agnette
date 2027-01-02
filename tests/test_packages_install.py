@@ -56,6 +56,7 @@ from agnette.packages.record import (
 from agnette.packages.store import StoreLayers, global_store
 from agnette.version import AGM_VERSION
 from tests._http_helpers import install
+from tests._light_package_env import use_small_stdlib, use_whole_stdlib
 from tests._package_fault_helpers import fail_atomic_writes
 from tests._package_helpers import (
     InstalledPackageSnapshot,
@@ -69,6 +70,11 @@ from tests._package_helpers import (
     write_zip,
 )
 from tests._parse_counts import parse_counts
+
+
+@pytest.fixture(autouse=True)
+def small_stdlib(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> None:
+    use_small_stdlib(monkeypatch, tmp_path_factory)
 
 
 @pytest.fixture(autouse=True)
@@ -105,8 +111,8 @@ _BRAVO_BY_URL = (
 
 
 def _stdlib_source() -> Path:
-    """Return the repository's own standard library, the shipped std package."""
-    return Path(__file__).resolve().parent.parent / "packages" / "stdlib"
+    """Return the shipped std package."""
+    return stdlib_locator.shipped_stdlib_root()
 
 
 def _store_root(home: Path, name: str, version: str) -> Path:
@@ -293,99 +299,42 @@ class _Preinstalled(NamedTuple):
     shadow: bool = False
 
 
-# Spec selecting the repository's own standard library rather than a generated package.
+# Spec selecting the shipped standard library rather than a generated package.
 _SHIPPED_STDLIB = "shipped-stdlib"
 
 
-_StoreSpecs = tuple["_Preinstalled | str", ...]
-
-# The stores more than one test starts from. Each is installed once for the
-# whole session; a test that needs a store nobody else needs simply installs
-# it itself, since there is nothing to amortize.
 _ALPHA_LAUNCH_COMMAND = '\n[commands]\nlaunch = { program = "alpha/main::main" }\n'
-
-_SHARED_STORE_SPECS: tuple[_StoreSpecs, ...] = (
-    (_SHIPPED_STDLIB,),
-    (_Preinstalled("alpha", "1.0.0"),),
-    (_Preinstalled("alpha", "1.0.0"), _Preinstalled("alpha", "2.0.0")),
-    (_Preinstalled("alpha", "1.0.0", _ALPHA_LAUNCH_COMMAND),),
-)
-
-
-def _build_store(root: Path, specs: _StoreSpecs) -> Path:
-    """Install *specs* into a fresh store under *root* and return its home."""
-    home = root / "home"
-    for index, spec in enumerate(specs):
-        if spec == _SHIPPED_STDLIB:
-            install_directory(_stdlib_source(), home=home, env={})
-            continue
-        assert isinstance(spec, _Preinstalled)
-        source = _package(
-            root / f"{index}-{spec.name}", spec.name, spec.version, spec.manifest_tail
-        )
-        install_directory(source, home=home, env={}, shadow=spec.shadow)
-    return home
-
-
-@pytest.fixture(scope="session")
-def _prebuilt_stores(tmp_path_factory: pytest.TempPathFactory) -> dict[_StoreSpecs, Path]:
-    """Build the stores several tests start from, once for the whole session."""
-    return {
-        specs: _build_store(tmp_path_factory.mktemp("prebuilt-store"), specs)
-        for specs in _SHARED_STORE_SPECS
-    }
 
 
 @pytest.fixture
-def prebuilt_store(
-    tmp_path: Path,
-    tmp_path_factory: pytest.TempPathFactory,
-    _prebuilt_stores: dict[_StoreSpecs, Path],
-) -> Callable[..., Path]:
+def prebuilt_store(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory) -> Callable[..., Path]:
     """Return a factory for an AgM home whose store already holds the given packages.
 
-    Every install runs package-discipline validation over a freshly loaded
-    module graph, so setup installs that several tests share dominate this
-    module's runtime. A shared store is installed once per session into a
-    directory no test is ever handed; every call copies that directory into
-    the calling test's own ``tmp_path``, so each test operates on a private,
-    writable home and can mutate it freely.
+    The packages' sources lie outside the test's own ``tmp_path``.
     """
     handed_out = 0
 
     def build(*specs: _Preinstalled | str) -> Path:
         nonlocal handed_out
-        cached = _prebuilt_stores.get(specs)
-        if cached is None:
-            cached = _build_store(tmp_path_factory.mktemp("prebuilt-store"), specs)
-            _prebuilt_stores[specs] = cached
         handed_out += 1
         home = tmp_path / ("home" if handed_out == 1 else f"home-{handed_out}")
-        shutil.copytree(cached, home)
+        sources = tmp_path_factory.mktemp("prebuilt-sources")
+        for index, spec in enumerate(specs):
+            if spec == _SHIPPED_STDLIB:
+                install_directory(_stdlib_source(), home=home, env={})
+                continue
+            assert isinstance(spec, _Preinstalled)
+            source = _package(
+                sources / f"{index}-{spec.name}", spec.name, spec.version, spec.manifest_tail
+            )
+            install_directory(source, home=home, env={}, shadow=spec.shadow)
         return home
 
     return build
 
 
-def test_prebuilt_store_hands_every_caller_an_isolated_copy(
-    prebuilt_store: Callable[..., Path],
-) -> None:
-    """Mutating a prebuilt store must not reach the session cache behind it."""
-    first = prebuilt_store(_Preinstalled("alpha", "1.0.0"))
-    uninstall_package(global_layers(first, {}), "alpha")
-    (_store_root(first, "bravo", "1.0.0")).mkdir(parents=True)
-
-    second = prebuilt_store(_Preinstalled("alpha", "1.0.0"))
-
-    assert first != second
-    assert load_activation_index(global_store(home=first, env={})).packages == {}
-    assert set(load_activation_index(global_store(home=second, env={})).packages) == {"alpha"}
-    assert not _store_root(second, "bravo", "1.0.0").exists()
-    assert _store_root(second, "alpha", "1.0.0").is_dir()
-
-
 def test_refresh_registers_stdlib_package_under_an_isolated_agm_home(tmp_path: Path) -> None:
-    source = Path(__file__).resolve().parent.parent / "packages" / "stdlib"
+    source = _stdlib_source()
     agm_home = tmp_path / "agm-home"
 
     installed = refresh_managed_stdlib(
@@ -394,7 +343,7 @@ def test_refresh_registers_stdlib_package_under_an_isolated_agm_home(tmp_path: P
 
     assert installed.root == agm_home / "packages" / "std" / AGM_VERSION
     assert (installed.root / MODULE_TREE_DIRNAME / "prelude.agl").is_file()
-    assert (installed.root / MODULE_TREE_DIRNAME / "option.agl").is_file()
+    assert (installed.root / MODULE_TREE_DIRNAME / "package.agl").is_file()
     assert verify_record(installed.root)
     index = load_activation_index(
         global_store(home=tmp_path / "ignored-home", env={"AGM_HOME": str(agm_home)})
@@ -416,7 +365,7 @@ def test_managed_refresh_rejects_unreadable_manifest(tmp_path: Path, content: by
 def test_managed_stdlib_refresh_deactivates_packages_from_an_incompatible_release_line(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    source = Path(__file__).resolve().parent.parent / "packages" / "stdlib"
+    source = _stdlib_source()
     home = tmp_path / "home"
     dependency = f'\n[dependencies]\nstd = "{AGM_VERSION}"\n'
     alpha = install_directory(
@@ -600,7 +549,7 @@ def test_managed_stdlib_refresh_reports_a_failed_activation_rollback(
 def test_initial_managed_stdlib_refresh_cleans_staging_when_publication_fails(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    source = Path(__file__).resolve().parent.parent / "packages" / "stdlib"
+    source = _stdlib_source()
     home = tmp_path / "home"
     destination = home / ".agm" / "packages" / "std" / AGM_VERSION
     original_replace = Path.replace
@@ -650,7 +599,7 @@ def test_managed_stdlib_refresh_restores_the_complete_tree_when_publication_fail
 def test_managed_stdlib_refresh_dry_run_only_reports_the_planned_refresh(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    source = Path(__file__).resolve().parent.parent / "packages" / "stdlib"
+    source = _stdlib_source()
     home = tmp_path / "home"
     dry_run.set_enabled(True)
 
@@ -662,7 +611,7 @@ def test_managed_stdlib_refresh_dry_run_only_reports_the_planned_refresh(
 
 
 def test_managed_stdlib_refresh_refuses_a_symlinked_store_destination(tmp_path: Path) -> None:
-    source = Path(__file__).resolve().parent.parent / "packages" / "stdlib"
+    source = _stdlib_source()
     home = tmp_path / "home"
     std_versions = home / ".agm" / "packages" / "std"
     outside = tmp_path / "outside"
@@ -745,7 +694,7 @@ def test_install_keeps_provenance_separate_from_colliding_version_names(tmp_path
 
 
 def test_uninstall_refuses_the_managed_standard_library(tmp_path: Path) -> None:
-    source = Path(__file__).resolve().parent.parent / "packages" / "stdlib"
+    source = _stdlib_source()
     home = tmp_path / "home"
     installed = install_directory(source, home=home, env={})
 
@@ -896,6 +845,7 @@ def test_install_refuses_an_unmanaged_standard_library_source(tmp_path: Path) ->
 def test_install_accepts_shipped_standard_library_from_wheel_layout(
     tmp_path: Path, copy_stdlib: Callable[[Path], Path], monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    use_whole_stdlib(monkeypatch)
     locator = tmp_path / "site-packages" / "agnette" / "stdlib_locator.py"
     source = copy_stdlib(locator.parent / "stdlib")
     monkeypatch.setattr(stdlib_locator, "__file__", str(locator))
@@ -920,14 +870,14 @@ def test_install_refuses_a_standard_library_at_an_arbitrary_version(tmp_path: Pa
 
 
 def test_install_refuses_an_editable_standard_library(tmp_path: Path) -> None:
-    source = Path(__file__).resolve().parent.parent / "packages" / "stdlib"
+    source = _stdlib_source()
 
     with pytest.raises(PackageInstallError):
         install_directory(source, home=tmp_path / "home", env={}, editable=True)
 
 
 def test_archive_install_refuses_the_managed_standard_library(tmp_path: Path) -> None:
-    source = Path(__file__).resolve().parent.parent / "packages" / "stdlib"
+    source = _stdlib_source()
     archive = tmp_path / "std.agmpkg"
     write_archive(source, archive)
 
@@ -2847,6 +2797,7 @@ def test_reinstall_cannot_be_used_with_an_editable_package(tmp_path: Path) -> No
 def test_failed_reinstall_restores_the_previous_store_tree_and_activation(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, archive_source: bool
 ) -> None:
+    use_whole_stdlib(monkeypatch)
     home = tmp_path / "home"
     owner = _package(
         tmp_path / "owner",

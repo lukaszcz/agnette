@@ -36,19 +36,12 @@ _OLD = 60 * DAY
 @pytest.fixture
 def workdir(tmp_path: Path) -> Path:
     """Programs with a library of their own each, and no cache yet."""
-    for name in ("shared", "first", "second", "third"):
+    for name in ("first", "second", "third", "fourth"):
         (tmp_path / f"{name}-lib.agl").write_text(f'def value() -> text = "{name}"\n')
         (tmp_path / f"{name}.agl").write_text(
             f"import {name}-lib::*\nprogram def main() -> unit = print(value())\n"
         )
     return tmp_path
-
-
-@pytest.fixture
-def used_cache(workdir: Path) -> Path:
-    """The programs, with a cache that holds the files every program uses."""
-    assert exec_output(workdir, "shared.agl") == "shared\n"
-    return workdir
 
 
 def _run(workdir: Path, name: str) -> set[Path]:
@@ -58,82 +51,46 @@ def _run(workdir: Path, name: str) -> set[Path]:
     return cache_files(workdir) - before
 
 
-def test_files_no_command_used_for_long_are_deleted(used_cache: Path) -> None:
-    used = _run(used_cache, "first")
-    unused = _run(used_cache, "second")
-    assert used and unused
-    age(cache_files(used_cache), _OLD)
-    aged = file_versions(used_cache)
-    _run(used_cache, "first")
-    refreshed = {
-        path for path, version in file_versions(used_cache).items() if aged[path] != version
-    }
-    assert refreshed & used
+def test_the_cache_keeps_what_is_used_and_no_more(workdir: Path) -> None:
+    cache_directory(workdir).mkdir(parents=True)
+    used = _run(workdir, "first")
+    age(cache_files(workdir), 60)
+    before = file_versions(workdir)
+    _run(workdir, "first")
+    assert file_versions(workdir) == before, "a command reusing recent files writes nothing"
 
-    _run(used_cache, "third")
+    # A file without a suffix belongs to the clean-up, which the first command did.
+    age((path for path in used if path.suffix), _OLD)
+    unused = _run(workdir, "second")
+    assert unused
+    assert used <= cache_files(workdir), "a command soon after a clean-up deletes nothing"
 
-    assert not unused & cache_files(used_cache)
-    assert refreshed <= cache_files(used_cache)
-
-
-def test_a_command_reusing_recent_files_writes_nothing(used_cache: Path) -> None:
-    _run(used_cache, "first")
-    age(cache_files(used_cache), 60)
-    before = file_versions(used_cache)
-
-    _run(used_cache, "first")
-
-    assert file_versions(used_cache) == before
-
-
-def test_an_oversized_cache_loses_the_files_unused_longest(used_cache: Path) -> None:
-    oldest = _run(used_cache, "first")
-    newest = _run(used_cache, "second")
-    # Sparse, so they take no space: far more than any reasonable limit.
-    for path in oldest:
-        os.truncate(path, 1 << 40)
-    age(cache_files(used_cache), 3 * DAY)
-    age(newest, 2 * DAY)
-
-    _run(used_cache, "third")
-
-    remaining = cache_files(used_cache)
-    assert not oldest & remaining
-    assert newest <= remaining
-    assert sum(path.stat().st_size for path in remaining) < 1 << 30
-
-
-def test_files_left_by_a_killed_command_are_deleted(used_cache: Path) -> None:
-    _run(used_cache, "first")
-    orphan = cache_directory(used_cache) / "tmpabcd1234"
-    orphan.write_bytes(b"incomplete")
-    age(cache_files(used_cache), _OLD)
-
-    _run(used_cache, "second")
-
-    assert not orphan.exists()
-
-
-def test_a_command_soon_after_a_clean_up_deletes_nothing(used_cache: Path) -> None:
-    unused = _run(used_cache, "first")
-    age(unused, _OLD)
-
-    _run(used_cache, "second")
-
-    assert unused <= cache_files(used_cache)
-
-
-def test_what_cannot_be_deleted_does_not_stop_the_clean_up(used_cache: Path) -> None:
-    unused = _run(used_cache, "first")
-    undeletable = cache_directory(used_cache) / "directory"
+    orphan = cache_directory(workdir) / "tmpabcd1234"
+    orphan.write_bytes(b"left by a killed command")
+    undeletable = cache_directory(workdir) / "directory"
     undeletable.mkdir()
-    age(cache_files(used_cache), _OLD)
+    age(cache_files(workdir), _OLD)
     age([undeletable], 2 * _OLD)
-
-    _run(used_cache, "second")
-
+    aged = file_versions(workdir)
+    _run(workdir, "first")
+    refreshed = {path for path, version in file_versions(workdir).items() if aged[path] != version}
+    assert refreshed & used
+    third = _run(workdir, "third")
+    assert third
+    assert not {*unused, orphan} & cache_files(workdir), "what was unused for long is deleted"
+    assert refreshed <= cache_files(workdir)
     assert undeletable.exists()
-    assert not unused & cache_files(used_cache)
+
+    # Sparse, so they take no space: far more than any reasonable limit.
+    for path in third:
+        os.truncate(path, 1 << 40)
+    age(cache_files(workdir), 2 * DAY)
+    age(third, 3 * DAY)
+    _run(workdir, "fourth")
+    remaining = cache_files(workdir)
+    assert not third & remaining, "an oversized cache loses the files unused longest"
+    assert refreshed <= remaining
+    assert sum(path.stat().st_size for path in remaining) < 1 << 30
 
 
 def _wait(event: threading.Event) -> None:

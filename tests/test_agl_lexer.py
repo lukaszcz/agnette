@@ -478,26 +478,46 @@ class TestIndexBracketRemap:
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("quote", ['"', '"""'])
-@pytest.mark.parametrize("suffix", ["", "}"])
-def test_very_many_malformed_environment_holes_are_text(quote: str, suffix: str) -> None:
-    body = "%${name " * 20_000 + suffix
-    assert tok(quote + body + quote) == [
-        ("TEMPLATE_START", '"'),
-        ("STRING_FRAGMENT", body),
-        ("TEMPLATE_END", '"'),
-    ]
+def test_very_many_malformed_environment_holes_are_text() -> None:
+    for suffix in [
+        "",
+        "}",
+    ]:
+        for quote in [
+            '"',
+            '"""',
+        ]:
+            body = "%${name " * 20_000 + suffix
+            assert tok(quote + body + quote) == [
+                ("TEMPLATE_START", '"'),
+                ("STRING_FRAGMENT", body),
+                ("TEMPLATE_END", '"'),
+            ], (quote, suffix)
 
 
-@pytest.mark.parametrize("quote", ['"', '"""'])
-@pytest.mark.parametrize(
-    "prefix", ["%${", "%${bad name}", "%${bad", "%${}", "%${1}", "%$", "%$x", "${", "$"]
-)
-def test_environment_hole_after_malformed_literal(quote: str, prefix: str) -> None:
-    for name in ("HOME", "é", "ask-prompt", "a+b", "price$", 'foo"bar'):
-        tokens = tok(quote + prefix + "%${" + name + "}" + quote)
-        assert [value for typ, value in tokens if typ == "STRING_FRAGMENT"] == [prefix, ""], name
-        assert [value for typ, value in tokens if typ == "ENV_HOLE"] == [name], name
+def test_environment_hole_after_malformed_literal() -> None:
+    for prefix in [
+        "%${",
+        "%${bad name}",
+        "%${bad",
+        "%${}",
+        "%${1}",
+        "%$",
+        "%$x",
+        "${",
+        "$",
+    ]:
+        for quote in [
+            '"',
+            '"""',
+        ]:
+            for name in ("HOME", "é", "ask-prompt", "a+b", "price$", 'foo"bar'):
+                tokens = tok(quote + prefix + "%${" + name + "}" + quote)
+                assert [value for typ, value in tokens if typ == "STRING_FRAGMENT"] == [
+                    prefix,
+                    "",
+                ], name
+                assert [value for typ, value in tokens if typ == "ENV_HOLE"] == [name], name
 
 
 @pytest.mark.parametrize("source", ['"%${', '"""%${'])
@@ -534,14 +554,20 @@ def test_quoted_holes_tokenize_in_verbatim_literals() -> None:
     ]
 
 
-@pytest.mark.parametrize("quote", ['"', '"""'])
-@pytest.mark.parametrize("opener", ["%!{x}", "%!${HOME}"])
-def test_escaped_percent_before_a_quoted_opener_is_literal(quote: str, opener: str) -> None:
-    assert tok(quote + "\\" + opener + quote) == [
-        ("TEMPLATE_START", '"'),
-        ("STRING_FRAGMENT", opener),
-        ("TEMPLATE_END", '"'),
-    ]
+def test_escaped_percent_before_a_quoted_opener_is_literal() -> None:
+    for opener in [
+        "%!{x}",
+        "%!${HOME}",
+    ]:
+        for quote in [
+            '"',
+            '"""',
+        ]:
+            assert tok(quote + "\\" + opener + quote) == [
+                ("TEMPLATE_START", '"'),
+                ("STRING_FRAGMENT", opener),
+                ("TEMPLATE_END", '"'),
+            ], (quote, opener)
 
 
 @pytest.mark.parametrize(
@@ -555,17 +581,27 @@ def test_verbatim_escape_writes_a_quoted_opener_literally(source: str, payload: 
     ]
 
 
-@pytest.mark.parametrize("quote", ['"', '"""'])
-@pytest.mark.parametrize(
-    "text", ["%!", "%! {x}", "%!$", "%!$x", "%!${}", "%!${NAME", "%!x", "%!!{x"]
-)
-def test_malformed_quoted_opener_is_literal_text(quote: str, text: str) -> None:
-    assert tok(quote + text + quote) == [
-        ("TEMPLATE_START", '"'),
-        ("STRING_FRAGMENT", text),
-        ("TEMPLATE_END", '"'),
-    ]
-    assert tok("$ " + text)[1] == ("STRING_FRAGMENT", text)
+def test_malformed_quoted_opener_is_literal_text() -> None:
+    for text in [
+        "%!",
+        "%! {x}",
+        "%!$",
+        "%!$x",
+        "%!${}",
+        "%!${NAME",
+        "%!x",
+        "%!!{x",
+    ]:
+        for quote in [
+            '"',
+            '"""',
+        ]:
+            assert tok(quote + text + quote) == [
+                ("TEMPLATE_START", '"'),
+                ("STRING_FRAGMENT", text),
+                ("TEMPLATE_END", '"'),
+            ], (quote, text)
+            assert tok("$ " + text)[1] == ("STRING_FRAGMENT", text), (quote, text)
 
 
 class TestSimpleTemplates:
@@ -771,9 +807,8 @@ class TestNestedBracesInInterp:
 
 
 class TestTripleQuotedStrings:
-    @pytest.mark.parametrize(
-        ("body", "fragments"),
-        [
+    def test_dedent_preserves_fragment_boundaries(self) -> None:
+        for body, fragments in [
             ("", [""]),
             ("%{x}%{y}", ["", "", ""]),
             ("%{x}\n  a\n  ", ["", "  a\n  "]),
@@ -782,11 +817,12 @@ class TestTripleQuotedStrings:
             ("\n\tfoo\n\t%{x}\n\t", ["foo\n", ""]),
             ("\n  foo\n\u2003\n  %{x}\n  ", ["foo\n\n", ""]),
             (r"\n  a\n  %{x}\n  ", ["a\n", ""]),
-        ],
-    )
-    def test_dedent_preserves_fragment_boundaries(self, body: str, fragments: list[str]) -> None:
-        result = tok('"""' + body + '"""')
-        assert [value for kind, value in result if kind == "STRING_FRAGMENT"] == fragments
+        ]:
+            result = tok('"""' + body + '"""')
+            assert [value for kind, value in result if kind == "STRING_FRAGMENT"] == fragments, (
+                body,
+                fragments,
+            )
 
     def test_simple_triple_quoted(self) -> None:
         source = '"""hello"""'
@@ -833,20 +869,24 @@ class TestTripleQuotedStrings:
         # Blank line preserved (but leading/trailing newlines stripped)
         assert content == "hello\n\nworld"
 
-    @pytest.mark.parametrize("quote", ('"""', "'''"))
-    @pytest.mark.parametrize(
-        "body", ("hello %{name}", "\nhello %{name}\n"), ids=("inline", "block")
-    )
-    def test_triple_quoted_with_interpolation(self, quote: str, body: str) -> None:
-        assert tok(quote + body + quote) == [
-            ("TEMPLATE_START", quote[0]),
-            ("STRING_FRAGMENT", "hello "),
-            ("INTERP_START", "%{"),
-            ("NAME", "name"),
-            ("INTERP_END", "}"),
-            ("STRING_FRAGMENT", ""),
-            ("TEMPLATE_END", quote[0]),
-        ]
+    def test_triple_quoted_with_interpolation(self) -> None:
+        for body in [
+            "hello %{name}",
+            "\nhello %{name}\n",
+        ]:
+            for quote in [
+                '"""',
+                "'''",
+            ]:
+                assert tok(quote + body + quote) == [
+                    ("TEMPLATE_START", quote[0]),
+                    ("STRING_FRAGMENT", "hello "),
+                    ("INTERP_START", "%{"),
+                    ("NAME", "name"),
+                    ("INTERP_END", "}"),
+                    ("STRING_FRAGMENT", ""),
+                    ("TEMPLATE_END", quote[0]),
+                ], (quote, body)
 
     def test_triple_quoted_interp_hole_not_dedented(self) -> None:
         # Interpolation holes occupy their line; values inside are never dedented
@@ -1008,13 +1048,18 @@ class TestVerbatimLiteral:
             ("VERBATIM_END", ""),
         ]
 
-    @pytest.mark.parametrize("name", ("a$b", "foo$bar", "exec$", "ask$"))
-    def test_dollar_inside_or_ending_a_name_is_unaffected(self, name: str) -> None:
-        # The token-start `$` path only fires when `$` itself opens a token;
-        # a `$` elsewhere in a name — inside it or trailing, as in
-        # `exec$`/`ask$` — is consumed whole by identifier scanning first, so
-        # the whole thing lexes as one ordinary name.
-        assert tok(name) == [("NAME", name)]
+    def test_dollar_inside_or_ending_a_name_is_unaffected(self) -> None:
+        for name in [
+            "a$b",
+            "foo$bar",
+            "exec$",
+            "ask$",
+        ]:
+            # The token-start `$` path only fires when `$` itself opens a token;
+            # a `$` elsewhere in a name — inside it or trailing, as in
+            # `exec$`/`ask$` — is consumed whole by identifier scanning first, so
+            # the whole thing lexes as one ordinary name.
+            assert tok(name) == [("NAME", name)], name
 
     @pytest.mark.parametrize("op", ("<$>", "%$"))
     def test_dollar_inside_operator_run_is_unaffected(self, op: str) -> None:
@@ -1067,21 +1112,18 @@ class TestVerbatimLiteral:
             ("VERBATIM_END", ""),
         ]
 
-    @pytest.mark.parametrize(
-        "source, payload",
-        (
+    def test_escape_writes_a_hole_opener_literally(self) -> None:
+        for source, payload in [
             (r"$ \%{x}", "%{x}"),
             (r"$ \%${NAME}", "%${NAME}"),
             ("$\n  \\%${NAME}", "%${NAME}"),
             (r"$ \%$ \%x \%", r"\%$ \%x \%"),
-        ),
-    )
-    def test_escape_writes_a_hole_opener_literally(self, source: str, payload: str) -> None:
-        assert tok(source) == [
-            ("VERBATIM_START", "$"),
-            ("STRING_FRAGMENT", payload),
-            ("VERBATIM_END", ""),
-        ]
+        ]:
+            assert tok(source) == [
+                ("VERBATIM_START", "$"),
+                ("STRING_FRAGMENT", payload),
+                ("VERBATIM_END", ""),
+            ], source
 
     def test_newline_in_verbatim_hole_is_rejected(self) -> None:
         with pytest.raises(LexError):
@@ -1117,22 +1159,19 @@ class TestVerbatimLiteral:
             9,
         )
 
-    @pytest.mark.parametrize(
-        "source, payload",
-        (
+    def test_environment_style_holes_stay_verbatim(self) -> None:
+        for source, payload in [
             (r"$ ${NAME}", "${NAME}"),
             (r"$ $VAR", "$VAR"),
             (r"$ $(cmd)", "$(cmd)"),
             (r"$ \${x}", r"\${x}"),
             (r"$ %$ %$NAME %${} %${NAME", r"%$ %$NAME %${} %${NAME"),
-        ),
-    )
-    def test_environment_style_holes_stay_verbatim(self, source: str, payload: str) -> None:
-        assert tok(source) == [
-            ("VERBATIM_START", "$"),
-            ("STRING_FRAGMENT", payload),
-            ("VERBATIM_END", ""),
-        ]
+        ]:
+            assert tok(source) == [
+                ("VERBATIM_START", "$"),
+                ("STRING_FRAGMENT", payload),
+                ("VERBATIM_END", ""),
+            ], source
 
     def test_block_payload_is_dedented_and_inert_to_layout(self) -> None:
         source = "$\n  first %{value}\n    done\n\n  else\nafter"
@@ -1155,18 +1194,15 @@ class TestVerbatimLiteral:
             ("VERBATIM_END", ""),
         ]
 
-    @pytest.mark.parametrize(
-        "source",
-        (
+    def test_block_drops_trailing_blank_lines(self) -> None:
+        for source in [
             "$\n  echo hi\n\nlet y = 1",
             "$\n  echo hi\n\n\nlet y = 1",
             "$\n  echo hi\n\n",
             "$\n  echo hi\n  \n",
-        ),
-    )
-    def test_block_drops_trailing_blank_lines(self, source: str) -> None:
-        fragments = [value for typ, value in tok(source) if typ == "STRING_FRAGMENT"]
-        assert fragments == ["echo hi"]
+        ]:
+            fragments = [value for typ, value in tok(source) if typ == "STRING_FRAGMENT"]
+            assert fragments == ["echo hi"], source
 
     def test_block_tab_straddling_the_margin_keeps_relative_indentation(self) -> None:
         fragments = [
@@ -1747,30 +1783,36 @@ class TestDanglingOperatorContinuation:
         assert layout_tokens(source) == []
         assert ("AND", "and") in tok(source)
 
-    @pytest.mark.parametrize(
-        "source",
-        [
+    def test_prefix_word_joins_the_next_line_wherever_it_is_an_operator(self) -> None:
+        for source in [
             "let ok = a and not\nb",
             "let ok = a or not\n  b",
             "let ok = not not\nb",
             "let a = 1\nnot\nb",
             "let a = 1; not\nb",
-        ],
-    )
-    def test_prefix_word_joins_the_next_line_wherever_it_is_an_operator(self, source: str) -> None:
-        # Whether `not` is an operator depends on the token before it as promotion reads it:
-        # an operator word, or the line break that opened its line.
-        assert tok(source)[-2:] == [("NOT", "not"), ("NAME", "b")]
+        ]:
+            # Whether `not` is an operator depends on the token before it as promotion reads it:
+            # an operator word, or the line break that opened its line.
+            assert tok(source)[-2:] == [("NOT", "not"), ("NAME", "b")], source
 
-    @pytest.mark.parametrize("word", ["and", "or", "is", "in", "to", "downto", "step", "with"])
-    def test_every_infix_word_continues_its_line_in_each_direction(self, word: str) -> None:
-        for source in (
-            f"let v = a {word}\nb",
-            f"let v = a\n  {word} b",
-            f"let v = a {word} not\nb",
-        ):
-            assert layout_tokens(source) == []
-            assert (word.upper(), word) in tok(source)
+    def test_every_infix_word_continues_its_line_in_each_direction(self) -> None:
+        for word in [
+            "and",
+            "or",
+            "is",
+            "in",
+            "to",
+            "downto",
+            "step",
+            "with",
+        ]:
+            for source in (
+                f"let v = a {word}\nb",
+                f"let v = a\n  {word} b",
+                f"let v = a {word} not\nb",
+            ):
+                assert layout_tokens(source) == [], word
+                assert (word.upper(), word) in tok(source), word
 
     def test_prefix_word_ending_the_source_awaits_its_operand_in_a_suite(self) -> None:
         for source in (
@@ -1940,9 +1982,8 @@ class TestLeadingOperatorContinuation:
         assert layout_tokens(source) == []
         assert ("NOT", "not") in tok(source)
 
-    @pytest.mark.parametrize(
-        "source",
-        [
+    def test_suite_opens_whatever_its_first_token(self) -> None:
+        for source in [
             "do[5]\n  -x\n  y\nuntil c",
             "do[5]\n  .send()\n  y\nuntil c",
             "do[5]\n  and\n  y\nuntil c",
@@ -1950,11 +1991,9 @@ class TestLeadingOperatorContinuation:
             "def f(x: int = 1) -> (int) -> int\n  .scale(x)\n  y",
             "def f(and: bool)\n  and\n  y",
             "instance def negated: Show[int]\n  -x\n  y",
-        ],
-    )
-    def test_suite_opens_whatever_its_first_token(self, source: str) -> None:
-        # A loop bound's `]` and a signature end no operand a suite could continue.
-        assert layout_tokens(source)[:2] == ["_INDENT", "_NEWLINE"]
+        ]:
+            # A loop bound's `]` and a signature end no operand a suite could continue.
+            assert layout_tokens(source)[:2] == ["_INDENT", "_NEWLINE"], source
 
     def test_more_indented_operator_continues_a_body_after_its_equals(self) -> None:
         assert layout_tokens("def f(x: int) -> int = x\n  + 1") == []
@@ -2037,26 +2076,46 @@ class TestLexErrorSpan:
     # Every source puts the offending construct on the second line and past the
     # start of that line, so an error that lost its location cannot pass by
     # defaulting to the start of the file.
-    @pytest.mark.parametrize(
-        ("source", "expected"),
-        (
-            pytest.param('let a = 1\nlet b = "xy\\q"', (2, 13, 2, 14), id="unknown-escape"),
-            pytest.param('let a = 1\nlet b = "hello', (2, 15, 2, 15), id="unterminated-string"),
-            pytest.param(
-                'let a = 1\nlet b = "hello\nworld"', (2, 15, 2, 15), id="newline-in-string"
+    def test_lex_error_spans_the_offending_source_text(self) -> None:
+        for source, expected in [
+            (
+                'let a = 1\nlet b = "xy\\q"',
+                (2, 13, 2, 14),
             ),
-            pytest.param('let a = 1\nlet b = "%{', (2, 12, 2, 12), id="unterminated-interp"),
-            pytest.param('let a = 1\nlet b = """hello', (2, 17, 2, 17), id="unterminated-triple"),
-            pytest.param('let a = 1\nlet b = "\\', (2, 11, 2, 11), id="backslash-at-eof"),
-            pytest.param('let a = 1\nlet b = "\\u00', (2, 11, 2, 14), id="incomplete-unicode"),
-            pytest.param('let a = 1\nlet b = "\\uXXXX"', (2, 11, 2, 13), id="invalid-hex-digit"),
-            pytest.param("let a = 1\nlet b = \u200b", (2, 9, 2, 10), id="unknown-character"),
-        ),
-    )
-    def test_lex_error_spans_the_offending_source_text(
-        self, source: str, expected: tuple[int, int, int, int]
-    ) -> None:
-        assert lex_error_span(source) == expected
+            (
+                'let a = 1\nlet b = "hello',
+                (2, 15, 2, 15),
+            ),
+            (
+                'let a = 1\nlet b = "hello\nworld"',
+                (2, 15, 2, 15),
+            ),
+            (
+                'let a = 1\nlet b = "%{',
+                (2, 12, 2, 12),
+            ),
+            (
+                'let a = 1\nlet b = """hello',
+                (2, 17, 2, 17),
+            ),
+            (
+                'let a = 1\nlet b = "\\',
+                (2, 11, 2, 11),
+            ),
+            (
+                'let a = 1\nlet b = "\\u00',
+                (2, 11, 2, 14),
+            ),
+            (
+                'let a = 1\nlet b = "\\uXXXX"',
+                (2, 11, 2, 13),
+            ),
+            (
+                "let a = 1\nlet b = \u200b",
+                (2, 9, 2, 10),
+            ),
+        ]:
+            assert lex_error_span(source) == expected, source
 
     def test_misaligned_dedent_span(self) -> None:
         # The diagnostic is positioned at the first token on the offending line
@@ -2159,9 +2218,8 @@ _I, _D = ("_INDENT", ""), ("_DEDENT", "")
 
 
 class TestAgLSnippets:
-    @pytest.mark.parametrize(
-        ("source", "expected"),
-        [
+    def test_snippet_tokens(self) -> None:
+        for source, expected in [
             ("let x = 42", [("let", "let"), ("NAME", "x"), ("EQ", "="), ("INT", "42")]),
             (
                 "var artifact: text = 1",
@@ -2187,7 +2245,6 @@ class TestAgLSnippets:
                     ("TEMPLATE_END", '"'),
                 ],
             ),
-            # `|` lines continue the header: no layout tokens.
             (
                 "enum Review\n  | Pass\n  | Fail",
                 [
@@ -2345,10 +2402,8 @@ class TestAgLSnippets:
                     ("NAME", "z"),
                 ],
             ),
-        ],
-    )
-    def test_snippet_tokens(self, source: str, expected: list[tuple[str, str]]) -> None:
-        assert tok(source) == expected
+        ]:
+            assert tok(source) == expected, source
 
     def test_do_suite_without_explicit_terminator_gets_done(self) -> None:
         assert tok("do\n  pass") == [("do", "do"), _I, ("NAME", "pass"), _D, ("done", "done")]
@@ -3230,23 +3285,19 @@ class TestModuleSystemLexer:
         assert tok("use shared")[:2] == [("USE", "use"), ("MODPATH", "shared")]
         assert tok("use shared::*")[:2] == [("USE", "use"), ("MODPATH", "shared")]
 
-    @pytest.mark.parametrize(
-        "source",
-        (
+    def test_incomplete_use_headers_remain_identifier_expressions(self) -> None:
+        for source in [
             "use S::* hiding",
             "use S::* hiding x,",
             "use S::",
             "use S::{x as}",
             "use S::{x, y as}",
             "use S::x as",
-        ),
-    )
-    def test_incomplete_use_headers_remain_identifier_expressions(self, source: str) -> None:
-        assert tok(source)[0] == ("NAME", "use")
+        ]:
+            assert tok(source)[0] == ("NAME", "use"), source
 
-    @pytest.mark.parametrize(
-        "source",
-        (
+    def test_complete_use_header_recognizer_handles_tail_edges(self) -> None:
+        for source in [
             "use S::{x,}",
             "use S::>> as add",
             "use S::<+>",
@@ -3255,27 +3306,22 @@ class TestModuleSystemLexer:
             "use S::* hiding <+>",
             "use S::* hiding x, <+>",
             "use ::S::<+>",
-        ),
-    )
-    def test_complete_use_header_recognizer_handles_tail_edges(self, source: str) -> None:
-        assert tok(source)[0] == ("USE", "use")
+        ]:
+            assert tok(source)[0] == ("USE", "use"), source
 
     def test_use_header_rejects_an_incomplete_slash_segment(self) -> None:
         with pytest.raises(LexError):
             tok("use a/::x")
 
-    @pytest.mark.parametrize(
-        "source",
-        (
+    def test_public_tokenize_accepts_use_alias_forms(self) -> None:
+        for source in [
             "use library as L",
             "use /pkg as P",
             "use m/n::Scope as S",
             "use ::Scope as S",
-        ),
-    )
-    def test_public_tokenize_accepts_use_alias_forms(self, source: str) -> None:
-        tokens = tok(source)
-        assert tokens[0] == ("USE", "use")
+        ]:
+            tokens = tok(source)
+            assert tokens[0] == ("USE", "use"), source
 
     def test_open_and_using_remain_identifiers(self) -> None:
         assert tok("open using") == [("NAME", "open"), ("NAME", "using")]
@@ -3376,12 +3422,14 @@ class TestModuleSystemLexer:
         assert "MODQUAL" not in types
         assert types.count("DCOLON") == 2
 
-    @pytest.mark.parametrize(
-        "source",
-        ("use a::B::{c}", "import a::B::{c}", "export a::B::{c}", "use a::B::{c} hiding d"),
-    )
-    def test_dcolon_lbrace_still_merges_in_module_headers(self, source: str) -> None:
-        assert ("MODQUAL", "B") in lark_tok(source)
+    def test_dcolon_lbrace_still_merges_in_module_headers(self) -> None:
+        for source in [
+            "use a::B::{c}",
+            "import a::B::{c}",
+            "export a::B::{c}",
+            "use a::B::{c} hiding d",
+        ]:
+            assert ("MODQUAL", "B") in lark_tok(source), source
 
     def test_header_state_ends_at_the_item_boundary(self) -> None:
         result = lark_tok("use a::B::{c}\nlet x = f::{d}")
@@ -3650,9 +3698,15 @@ class TestAtToken:
     def test_at_then_spaced_bang_is_a_prefix_at_and_an_operator(self) -> None:
         assert tok("@ !x") == [("AT", "@"), ("OP_NAME", "!"), ("NAME", "x")]
 
-    @pytest.mark.parametrize("name", ("arg-pos", "arg-std", "arg-named", "doc", "extern-name"))
-    def test_an_attribute_name_is_one_name_token(self, name: str) -> None:
-        assert tok(f"@{name}") == [("AT", "@"), ("NAME", name)]
+    def test_an_attribute_name_is_one_name_token(self) -> None:
+        for name in [
+            "arg-pos",
+            "arg-std",
+            "arg-named",
+            "doc",
+            "extern-name",
+        ]:
+            assert tok(f"@{name}") == [("AT", "@"), ("NAME", name)], name
 
     @pytest.mark.parametrize("name", ("arg-pos", "doc"))
     def test_the_same_word_without_an_at_is_a_plain_name(self, name: str) -> None:

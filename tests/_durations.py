@@ -33,6 +33,9 @@ the most expensive tests, which is how the budget gets calibrated.
 The numbers are configuration-sensitive too: coverage tracing multiplies
 them.  A budget is therefore meaningful only against a stated configuration
 -- see the ``test-budget`` recipe in the justfile.
+
+The measurements also order the next parallel run: the slow tests are kept in pytest's cache,
+and each worker runs its share of them first, so none is left to run alone at the end.
 """
 
 from __future__ import annotations
@@ -41,11 +44,15 @@ import os
 from collections.abc import Generator
 
 import pytest
+from xdist.workermanage import WorkerController
 
 BUDGET_ENV = "AGM_TEST_MAX_CPU_SECONDS"
 REPORT_TOP_ENV = "AGM_TEST_REPORT_TOP"
 
 _WORKEROUTPUT_KEY = "agm_test_cpu_seconds"
+_WORKERINPUT_KEY = "agm_slow_tests"
+_CACHE_KEY = "agm/slow-tests"
+_SLOW_SECONDS = 0.5
 
 # nodeid -> CPU seconds, for the tests this process ran.
 _costs: dict[str, float] = {}
@@ -91,6 +98,47 @@ def _float_env(name: str) -> float | None:
         return None
 
 
+def _slow_tests(config: pytest.Config) -> dict[str, float]:
+    """The cost of each slow test, as earlier runs measured it."""
+    # Absent when pytest runs without its cache plugin.
+    cache: pytest.Cache | None = getattr(config, "cache", None)
+    return {} if cache is None else cache.get(_CACHE_KEY, {})
+
+
+@pytest.hookimpl(optionalhook=True)
+def pytest_configure_node(node: WorkerController) -> None:
+    """Give every worker the same slow tests: they must all order the suite alike."""
+    node.workerinput[_WORKERINPUT_KEY] = _slow_tests(node.config)
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    """Deal the slow tests, slowest first, to the front of each worker's share of *items*.
+
+    The ``worksteal`` scheduler cuts the suite into one run of consecutive tests a worker, and
+    an idle worker then takes tests from the end of another's.
+    """
+    worker_input = getattr(config, "workerinput", {})
+    costs = worker_input.get(_WORKERINPUT_KEY)
+    if not costs:
+        return
+    slow = sorted(
+        (item for item in items if item.nodeid in costs),
+        key=lambda item: costs[item.nodeid],
+        reverse=True,
+    )
+    quick = [item for item in items if item.nodeid not in costs]
+    workers = worker_input["workercount"]
+    ordered: list[pytest.Item] = []
+    for worker in range(workers):
+        share = (len(items) - len(ordered)) // (workers - worker)
+        front = slow[worker::workers]
+        taken = max(0, share - len(front))
+        ordered += front + quick[:taken]
+        del quick[:taken]
+    items[:] = ordered + quick
+
+
 @pytest.hookimpl(hookwrapper=True)
 def pytest_runtest_protocol(
     item: pytest.Item, nextitem: pytest.Item | None
@@ -121,6 +169,10 @@ def pytest_sessionfinish(session: pytest.Session) -> None:
         # An xdist worker: ship the numbers up and let the controller judge.
         workeroutput[_WORKEROUTPUT_KEY] = _costs
         return
+    if (cache := getattr(session.config, "cache", None)) is not None:
+        costs = {**_slow_tests(session.config), **_costs}
+        slow = {nodeid: cost for nodeid, cost in costs.items() if cost >= _SLOW_SECONDS}
+        cache.set(_CACHE_KEY, slow)
     _enforce(session, _costs)
 
 

@@ -7,17 +7,16 @@ from types import SimpleNamespace
 
 import pytest
 from click.testing import CliRunner
-from typer.main import get_command
 
-import agnette.agm.cli as cli
 from tests._agl_helpers import write_file_program
+from tests._cli_command import agm_command
 from tests._exec_helpers import use_home
 from tests.conftest import FakeAgentTransport
 
 # Building the Typer app's Click command tree costs more than the assertions in
 # some of these tests; it is derived from module-level definitions only, so it is
 # built once here instead of on every invocation.
-_AGM_COMMAND = get_command(cli.app)
+_AGM_COMMAND = agm_command()
 
 
 def _invoke(runner: CliRunner, argv: list[str]):
