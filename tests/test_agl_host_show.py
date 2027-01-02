@@ -519,9 +519,10 @@ def test_each_case_label_is_made_apart(tmp_path: Path) -> None:
         "slow": (
             f"{clock}def mask(value):\n    pass_time(0.75 * {DEADLOCK_TIMEOUT})\n    return value\n"
         ),
+        # Only its own process finds it late, so the listing always reads the label.
         "late": (
-            f"{clock}def mask(value):\n"
-            f"    pass_time((1.25 if value == 'a' else 0.75) * {DEADLOCK_TIMEOUT})\n"
+            "from tests._case_label_listing import pass_time_here\n\ndef mask(value):\n"
+            f"    pass_time_here((1.25 if value == 'a' else 0.75) * {DEADLOCK_TIMEOUT})\n"
             "    return value\n"
         ),
         "marking": (

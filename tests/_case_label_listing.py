@@ -50,6 +50,12 @@ def pass_time(seconds: float) -> None:
     _shared_clock()[0] += seconds
 
 
+def pass_time_here(seconds: float) -> None:
+    """Let *seconds* pass at once, from a companion, for its process alone."""
+    monotonic = time.monotonic
+    setattr(time, "monotonic", lambda: monotonic() + seconds)
+
+
 def _list(workdir: Path) -> list[object]:
     os.chdir(workdir)
     write_sandbox_home(workdir / "home")
