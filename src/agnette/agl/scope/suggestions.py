@@ -25,8 +25,8 @@ from agnette.agl.scope.imports import contribution_routes
 from agnette.agl.scope.lookup import (
     LookupKind,
     QualifiedTarget,
-    lookup_qualified,
     lookup_reached_origins,
+    qualified_target,
 )
 from agnette.agl.scope.sources import ModuleSources
 from agnette.agl.scope.symbols import ScopePath, to_bare_path
@@ -210,8 +210,7 @@ class Suggestions:
         return {name for _module, path in self.sources.declared_paths() for name in path}
 
     def _target(self, chain: QualifierChain, kind: LookupKind) -> QualifiedTarget | None:
-        found = lookup_qualified(self.sources, chain, self.site, kind, span=self.span)
-        return found if isinstance(found, QualifiedTarget) else None
+        return qualified_target(self.sources, chain, self.site, kind, span=self.span)
 
     def _qualifies(self, chain: QualifierChain) -> bool:
         """Whether *chain*'s full path names a scope or type here."""

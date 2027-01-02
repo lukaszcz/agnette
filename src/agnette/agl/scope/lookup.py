@@ -673,6 +673,20 @@ def lookup_qualified(
     return _unknown(chain, names, walk.reaching(len(names)), walk.written)
 
 
+def qualified_target(
+    sources: PathSources,
+    chain: QualifierChain,
+    scope_path: ScopePath,
+    kind: LookupKind,
+    *,
+    span: SourceSpan,
+) -> QualifiedTarget | None:
+    """Return the declaration :func:`lookup_qualified` selects, without working out why not."""
+    walk = _chain_walk(sources, chain, scope_path, span, in_pattern=kind is LookupKind.CONSTRUCTOR)
+    found = walk.find(kind)
+    return found if isinstance(found, QualifiedTarget) else None
+
+
 def unknown_member(
     chain: QualifierChain,
     member: str,

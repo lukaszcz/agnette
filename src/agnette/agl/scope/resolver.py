@@ -978,7 +978,7 @@ class _Resolver(ModuleSources):
         self._define_instance_bindings()
         # Define constructor bindings in root scope.
         self._define_constructor_bindings()
-        self._keep_readings()
+        self.keep_readings()
 
     def resolve(self) -> ModuleResolution:
         """Resolve the collected program's bodies; the third phase."""

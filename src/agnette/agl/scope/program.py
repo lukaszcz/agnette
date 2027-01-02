@@ -1668,7 +1668,10 @@ def resolve_program(
             },
         )
     except AglError as error:
-        # Nothing catches it to try another reading, and its advice still has the resolvers.
+        # Nothing catches it to try another reading, and its advice still has the resolvers,
+        # whose tables stay as they are now.
+        for resolver in resolvers.values():
+            resolver.keep_readings()
         raise error.advised()
     finally:
         # Readers and index callbacks retain this map. Break their resolver

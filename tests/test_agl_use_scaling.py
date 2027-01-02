@@ -11,7 +11,7 @@ from agnette.agm.cli_support.args import CheckArgs
 from agnette.agm.commands import check as check_command
 from tests._agl_helpers import agl_roots, eval_ok, repl_session_with_root
 from tests.agl.ir_harness import completed_bindings, run_inline_ir
-from tests.agl.loop_steps import assert_linear
+from tests.agl.loop_steps import assert_linear, loop_steps_in
 
 
 def _run(host: str, root: Path, text: str, *results: str) -> tuple[Value | None, ...]:
@@ -85,36 +85,33 @@ def test_reading_glob_uses_costs_work_linear_in_their_number(tmp_path: Path, sha
     assert_linear(check, 5)
 
 
-def _glob_program(root: Path, globs: int, lets: int, *, scoped: bool = False) -> str:
-    """A script importing and globbing *globs* modules, binding *lets* values, then calling one.
+def _glob_program(root: Path, globs: int, *, binding: bool) -> str:
+    """A script importing and globbing *globs* modules, then calling a function of the last.
 
-    Each module also declares a scope, which a *scoped* let reads too.
+    If *binding*, it binds a value read from each module, and from a scope of it, before that.
     """
     for i in range(globs):
-        scope = f"scope K{i}\n  def g() -> int = {i}\nend K{i}\n" if scoped else ""
+        scope = f"scope K{i}\n  def g() -> int = {i}\nend K{i}\n" if binding else ""
         (root / f"m{i}.agl").write_text(f"def f{i}() -> int = {i}\n{scope}", encoding="utf-8")
     return (
         "".join(f"import m{i}\n" for i in range(globs))
         + "".join(f"use m{i}::*\n" for i in range(globs))
-        + "".join(
-            f"let v{j} = f{j % globs}()" + (f" + K{j % globs}::g()\n" if scoped else "\n")
-            for j in range(lets)
-        )
+        + "".join(f"let v{j} = f{j}() + K{j}::g()\n" for j in range(globs if binding else 0))
         + f"f{globs - 1}()\n"
     )
 
 
-@pytest.mark.parametrize("lets", [0, 5, -1], ids=("plain", "binding", "scaling"))
+@pytest.mark.parametrize("binding", [False, True], ids=("plain", "binding"))
 @pytest.mark.parametrize("host", ["script", "repl"])
 def test_glob_uses_of_a_script_or_repl_entry_cost_work_linear_in_their_number(
-    tmp_path: Path, host: str, lets: int
+    tmp_path: Path, host: str, binding: bool
 ) -> None:
-    """Binding a value discards only reads that can depend on it; -1 lets one bind per glob."""
+    """Binding a value discards only reads that can depend on it: one is bound per glob."""
 
     def run(globs: int) -> None:
         root = tmp_path / str(globs)
         root.mkdir()
-        _run(host, root, _glob_program(root, globs, globs if lets < 0 else lets, scoped=lets < 0))
+        _run(host, root, _glob_program(root, globs, binding=binding))
 
     assert_linear(run, 4)
 
@@ -175,3 +172,20 @@ def test_a_name_beneath_globs_costs_work_linear_in_their_number(tmp_path: Path, 
         _run(host, root, _scoped_glob_program(root, globs))
 
     assert_linear(run, 4)
+
+
+def test_advice_on_a_mistyped_member_does_not_multiply_with_each_retained_glob(
+    tmp_path: Path,
+) -> None:
+    def steps(globs: int) -> int:
+        root = tmp_path / str(globs)
+        root.mkdir()
+        session = repl_session_with_root(root)
+        for i in range(globs):
+            eval_ok(session, f"scope s{i}\n  enum E{i}\n    | A{i}\nend s{i}")
+            eval_ok(session, f"use s{i}::*")
+        eval_ok(session, "enum Color\n  | Red\n  | Green")
+        session.eval_entry("Color::Blue")  # Loads what the first error of a process needs.
+        return loop_steps_in(lambda: session.eval_entry("Color::Rde"))
+
+    assert steps(3) < 2 * steps(1)

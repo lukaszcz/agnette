@@ -350,7 +350,7 @@ class ModuleSources(SourcesHost):
         # The first names of the paths beneath each imported module's root
         # (:meth:`module_first_names`).
         self._module_names: dict[ModuleId, frozenset[str]] = {}
-        # Once the tables the resolver collects are complete (:meth:`_keep_readings`),
+        # Once the tables the resolver collects are complete (:meth:`keep_readings`),
         # the contributions at each full path and the own types, by what they are read with.
         self._keeping_readings = False
         # The reads of own values, which tell the kept results that depend on them.
@@ -660,19 +660,20 @@ class ModuleSources(SourcesHost):
             if (info := self._decl_info.get(origin.declaration)) is not None
         )
 
-    def _keep_readings(self) -> None:
+    def keep_readings(self) -> None:
         """Keep what each full path's contributions and own types read from now on.
 
         The resolver calls this once the tables it collects are complete and
-        its own types are resolved. A type's resolution reads only its
-        declaring module, so no read from now on presumes a type being
-        resolved. A read made while a use's own read is in progress, which
-        sees only the uses written before it, is kept for that use. A walk
-        that binds an own value discards only the kept results that read
-        that value (:meth:`_bound_own_value`).
+        its own types are resolved, or once an error leaves them as they are.
+        A type's resolution reads only its declaring module, so no read from
+        now on presumes a type being resolved. A read made while a use's own
+        read is in progress, which sees only the uses written before it, is
+        kept for that use. A walk that binds an own value discards only the
+        kept results that read that value (:meth:`_bound_own_value`).
         """
-        self._keeping_readings = True
-        self._uses.share_reads()
+        if not self._keeping_readings:
+            self._keeping_readings = True
+            self._uses.share_reads()
 
     def _bound_own_value(self, path: ScopePath) -> None:
         """Discard what was kept from the own value at *path*: the walk bound it.
@@ -2187,7 +2188,7 @@ class ResolvedSources(ModuleSources):
         self._uses = UseReader(
             self, module_id, self._scope_nodes, self._scope_entity_kinds, type_owners
         )
-        self._keep_readings()
+        self.keep_readings()
 
     def type_name_selection_at(
         self, scope_path: ScopePath, spelling: NameT | AppliedT | VariantRef, *, every_use: bool
