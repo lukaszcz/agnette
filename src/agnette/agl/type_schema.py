@@ -87,27 +87,33 @@ class ExceptionFieldEncodes:
     carries no plan: a cast of it fails, and an uncaught-exception report
     falls back to the value-directed walk (see ``runtime.serialize``).
 
-    Every distinct ``(field, JSON name, type)`` entry is compiled once and
-    every exception is built from its base's entries, so compiling a whole
-    hierarchy costs work proportional to its declared fields plus one flat
-    tuple copy per exception.
+    Every distinct type's plan is compiled once, every distinct ``(field, JSON
+    name, type)`` entry is built once, and every exception is built from its
+    base's entries, so compiling a whole hierarchy costs work proportional to
+    its declared fields plus one flat tuple copy per exception.
     """
 
     def __init__(self, builder: ShapeBuilder) -> None:
         self._builder = builder
         self._entries: dict[tuple[str, str, Type], ExceptionFieldEncode] = {}
+        self._plans: dict[Type, EncodePlan | None] = {}
         self._by_decl: dict[DeclId, tuple[ExceptionFieldEncode, ...]] = {}
+
+    def _plan(self, field_type: Type) -> EncodePlan | None:
+        if field_type not in self._plans:
+            self._plans[field_type] = (
+                build_encode_plan(field_type, self._builder)
+                if is_json_convertible(field_type, self._builder.type_table)
+                else None
+            )
+        return self._plans[field_type]
 
     def _encode(self, field: tuple[str, str, Type]) -> ExceptionFieldEncode:
         entry = self._entries.get(field)
         if entry is None:
             field_name, json_name, field_type = field
             entry = self._entries[field] = ExceptionFieldEncode(
-                field_name,
-                json_name,
-                build_encode_plan(field_type, self._builder)
-                if is_json_convertible(field_type, self._builder.type_table)
-                else None,
+                field_name, json_name, self._plan(field_type)
             )
         return entry
 

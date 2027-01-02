@@ -621,23 +621,25 @@ def lower_program(
     resources: list[ResolvedResource] = []
     # Each library's retained IR artifact, reused or published here (the entry is never retained).
     library_artifacts: dict[ModuleId, module_cache.LoweredModule] = {}
+    # With a module's resource root, the inputs its source fingerprint cannot see: unchanged
+    # sources still relower when the resource or builtin declaration context differs.
+    builtin_context = repr(
+        (
+            STD_ENV_ID in checked.modules,
+            sorted(link.builtin_nominals.declared.items()),
+            sorted(link.builtin_nominals.members.items()),
+            sorted(link.builtin_nominals.standard_members.items()),
+        )
+    )
     for mid in ordered_mids:
         cm = checked.modules[mid]
         lowerer = module_lowerers[mid]
         fingerprint = checked.module_fingerprints.get(mid) if _link is None else None
         key = None
         session_cache = False
-        # Inputs the source fingerprint cannot see: unchanged sources still
-        # relower when the resource or builtin declaration context differs.
-        context = (
-            checked.resource_roots[mid],
-            STD_ENV_ID in checked.modules,
-            sorted(link.builtin_nominals.declared.items()),
-            sorted(link.builtin_nominals.members.items()),
-            sorted(link.builtin_nominals.standard_members.items()),
-        )
+        context = f"{checked.resource_roots[mid]!r} {builtin_context}"
         if fingerprint is not None:
-            key = hashlib.sha256(fingerprint + repr(context).encode()).digest()
+            key = hashlib.sha256(fingerprint + context.encode()).digest()
         elif _link is not None and mid in fresh_libraries:
             # An incomplete dependency may have been reallocated on retry.
             # Calls and loads depend on its current handles, including those used only as evidence.
