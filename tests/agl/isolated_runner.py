@@ -176,13 +176,26 @@ def _merge_coverage(data: Path) -> None:
     """Merge the files the processes of this worker's runs saved for *data* into it.
 
     The suite then combines one file a worker, which the workers made at the same time. A
-    process killed while it saved leaves a file without data, as one killed sooner leaves none.
+    process killed while it saved leaves a damaged file, dropped as one killed sooner leaves
+    none: coverage would warn of it and leave its database open.
     """
     from coverage.data import CoverageData, combine_parallel_data
 
+    for saved in data.parent.glob(f"{data.name}.*"):
+        if not _is_intact(saved):
+            saved.unlink()
     combine_parallel_data(CoverageData(basename=str(data)))
-    for unfinished in data.parent.glob(f"{data.name}.*"):
-        unfinished.unlink()
+
+
+def _is_intact(database: Path) -> bool:
+    """Whether *database* is a whole SQLite file."""
+    import sqlite3
+
+    try:
+        with contextlib.closing(sqlite3.connect(database)) as connection:
+            return bool(connection.execute("pragma quick_check").fetchone() == ("ok",))
+    except sqlite3.DatabaseError:
+        return False
 
 
 def _kill_session(sid: int) -> None:
