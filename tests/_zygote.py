@@ -6,8 +6,9 @@ child per request. A child is an ordinary OS process: it takes over the file
 descriptors the client passed (``SCM_RIGHTS``), and its exit status is the real one.
 A zygote never runs a request itself, so a child inherits preload state only.
 
-One zygote serves one xdist worker. Children run side by side when one asks for another, as
-an ``agm`` that runs an ``agm`` does. The worker cannot see a child the zygote reaped in
+The controller of a parallel run starts one zygote of each kind for all its workers
+(:func:`share`); a worker that was given none, or whose shared one died, starts its own
+(:func:`start`). Children run side by side. The worker cannot see a child the zygote reaped in
 its own :func:`os.times`, so the zygote sends each child's CPU back with its status and
 :meth:`Launcher.invoke` charges it to the running test
 (:func:`tests._durations.charge_external_cpu_seconds`).
@@ -19,7 +20,7 @@ The client half has no further hooks: requests are pickled, so they hold plain d
 
 The wire protocol, per connection: the client sends a request frame carrying its
 descriptors; the zygote answers with the child's pid, then, once the child has been
-reaped, with ``(wait status, CPU seconds)``. A zygote exits when its worker is gone.
+reaped, with ``(wait status, CPU seconds)``. A zygote exits when its starter is gone.
 A client that gives up on a child kills it by pid (:meth:`Launcher.invoke`), which
 makes the zygote's wait return, so it is idle again.
 """
@@ -32,6 +33,7 @@ import functools
 import gc
 import os
 import pickle
+import resource
 import select
 import signal
 import socket
@@ -52,10 +54,12 @@ from typing import Any, NoReturn
 # Set to "1" to run every launcher's requests as cold processes instead.
 DISABLE_ENV = "AGM_TEST_NO_ZYGOTE"
 
+_REPO_ROOT = Path(__file__).resolve().parents[1]
+
 _LENGTH = struct.Struct("!I")
 
-# How long the zygote waits for work before checking that it still has a worker
-# to serve. A killed worker leaves no one to shut it down, so it notices itself.
+# How long the zygote waits for work before checking that its starter still runs.
+# A killed one leaves no one to shut it down, so it notices itself.
 _IDLE_CHECK = 5.0
 
 # How long a client waits for the zygote to report a child it has just forked, and
@@ -64,6 +68,23 @@ _PROMPT_REPLY = 30.0
 
 # The most descriptors a request may carry.
 _MAX_FDS = 8
+
+# How much a test may allocate, beyond what its process held before it.
+_TEST_MEMORY_BYTES = 512 << 20
+_OWN_MEMORY = Path("/proc/self/statm")
+
+
+def limit_memory() -> None:
+    """Let this process, and each one it starts, grow by at most ``_TEST_MEMORY_BYTES``.
+
+    A test that allocates without bound then fails with ``MemoryError``, instead of the kernel
+    killing whatever shares its memory cgroup. Only Linux counts and enforces this.
+    """
+    if not _OWN_MEMORY.exists():
+        return
+    data_pages = int(_OWN_MEMORY.read_text().split()[5])
+    limit = data_pages * resource.getpagesize() + _TEST_MEMORY_BYTES
+    resource.setrlimit(resource.RLIMIT_DATA, (limit, resource.getrlimit(resource.RLIMIT_DATA)[1]))
 
 
 def _reaped_cpu_seconds() -> float:
@@ -149,7 +170,7 @@ def preload_stdlib() -> None:
     from agnette.agl.artifact_storage import finish_prune
     from agnette.agl.modules.roots import RootSet
 
-    stdlib = Path(__file__).resolve().parents[1] / "packages" / "stdlib"
+    stdlib = _REPO_ROOT / "packages" / "stdlib"
     imports = "".join(
         f"import std/{path.stem}\n"
         for path in sorted((stdlib / "src").glob("*.agl"))
@@ -180,10 +201,9 @@ def preload_coverage(*, warm: bool = True) -> None:
     from coverage import sysmon
     from coverage.bytecode import TBranchTrails
 
-    root = Path(__file__).resolve().parents[1]
     sources = {
         str(path)
-        for directory in (root / "src", root / "packages" / "stdlib" / "src")
+        for directory in (_REPO_ROOT / "src", _REPO_ROOT / "packages" / "stdlib" / "src")
         for path in directory.rglob("*.py")
     }
     original_multiline_map = sysmon.get_multiline_map
@@ -232,21 +252,22 @@ def serve(
     preload: Callable[[], None],
     child: Callable[[Any, list[int]], NoReturn],
 ) -> None:
-    """Serve requests on the abstract socket *name* until the worker that started us is gone.
+    """Serve requests on the abstract socket *name* until the process that started us is gone.
 
     Each request is unpickled and handed, with the descriptors that came with it, to
     *child* in a freshly forked process; *child* must end that process itself.
     """
-    from tests import _coverage_metadata
+    from tests import _coverage_metadata, _stdlib_seed
 
     _coverage_metadata.configure_server()
+    _stdlib_seed.plant_in_server()
     preload()
     # Imported state stays live; keep child GC from dirtying its shared pages.
     gc.collect()
     gc.freeze()
     # A thread here would leave every child with a lock no thread releases.
     assert threading.active_count() == 1, "a zygote must stay single-threaded"
-    worker = os.getppid()
+    starter = os.getppid()
     # The running children by pid descriptor, each with its pid and its client's connection.
     running: dict[int, tuple[int, socket.socket]] = {}
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as server:
@@ -254,7 +275,7 @@ def serve(
         server.listen(64)
         while True:
             ready = select.select([server, *running], [], [], _IDLE_CHECK)[0]
-            if not ready and os.getppid() != worker:
+            if not ready and os.getppid() != starter:
                 return
             for ended in running.keys() & ready:
                 os.close(ended)
@@ -280,6 +301,7 @@ def serve(
                 for descriptor in (release, *running):
                     os.close(descriptor)
                 _await_release(held)
+                limit_memory()
                 child(request, fds)
             os.close(held)
             for fd in fds:
@@ -437,12 +459,45 @@ class Reply:
     timed_out: bool = False
 
 
+@dataclass(frozen=True)
+class SharedZygote:
+    """The run's zygote *pid* on the socket *name*, in place of a process of one's own.
+
+    Other workers use it, so none ends it.
+    """
+
+    name: str
+    pid: int
+
+    def poll(self) -> int | None:
+        """Return ``None`` while it runs."""
+        try:
+            stat = Path(f"/proc/{self.pid}/stat").read_text()
+        except OSError:
+            return 1
+        return 1 if stat.rpartition(")")[2].split()[0] == "Z" else None
+
+    def terminate(self) -> None:
+        pass
+
+    def kill(self) -> None:
+        pass
+
+    def wait(self, timeout: float | None = None) -> int:
+        return 0
+
+
 class Launcher:
     """A running zygote process and the socket its clients invoke it through."""
 
-    def __init__(self, address: str, process: subprocess.Popen[bytes]) -> None:
-        self._address = address
+    def __init__(self, name: str, process: subprocess.Popen[bytes] | SharedZygote) -> None:
+        self.address = "\0" + name
         self._process = process
+
+    @property
+    def shared(self) -> bool:
+        """Whether the run's controller started the zygote."""
+        return isinstance(self._process, SharedZygote)
 
     @property
     def alive(self) -> bool:
@@ -467,15 +522,15 @@ class Launcher:
         Giving up -- by timeout or by any exception, including an interrupt, while the child
         runs -- calls *kill* with the child's pid; it must kill the child and whatever it
         started. The zygote then reaps the child and is idle again. If no pid was reported
-        yet, the zygote cannot be told from its child: both are killed (*kill* for each of the
-        zygote's children) and this launcher is dead.
+        yet, the zygote cannot be told from its child: unless the zygote is shared, both are
+        killed (*kill* for each of the zygote's children) and this launcher is dead.
         Raises :class:`LauncherError` if the zygote cannot be reached, hangs up or goes quiet.
         """
         deadline = None if timeout is None else time.monotonic() + timeout
         pid: int | None = None
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
             try:
-                conn.connect(self._address)
+                conn.connect(self.address)
                 send(conn, pickle.dumps(request), fds)
             except OSError as error:
                 raise LauncherError(f"the zygote is unreachable: {error}", sent=False) from error
@@ -498,9 +553,11 @@ class Launcher:
         return Reply(pid, status, timed_out)
 
     def _give_up(self, pid: int | None, kill: Callable[[int], None]) -> None:
-        """Kill the child *pid* (or, if no pid arrived, the zygote and all its children)."""
+        """Kill the child *pid* (or, if no pid arrived, one's own zygote and all its children)."""
         if pid is not None:
             kill(pid)
+            return
+        if self.shared:
             return
         zygote = self._process.pid
         children = [child for child, parent, _ in live_processes() if parent == zygote]
@@ -556,48 +613,107 @@ def unique_name(prefix: str) -> str:
     return f"{prefix}-{os.getpid()}-{uuid.uuid4().hex}"
 
 
-def start[L: Launcher](
-    launcher_type: type[L],
-    argv: Sequence[str],
-    *,
-    name: str,
-    env: Mapping[str, str],
-    log: Path,
-    cwd: str | None = None,
-    startup_timeout: float,
-) -> L:
-    """Spawn the zygote ``argv + [name]`` and wait until it accepts connections.
+# The run's zygotes this worker may use, by kind.
+_shared: dict[str, SharedZygote] = {}
 
-    It listens on a Linux abstract-namespace socket: no filesystem path, so no
-    path-length cap under a long ``TMPDIR``, and the name vanishes with the
-    process. The zygote's ``__main__`` passes *name*, its last argument, to :func:`serve`.
-    Its stderr goes to the file *log*, which a :class:`LauncherError` for a zygote that
-    failed to start quotes.
+
+def use_shared(zygotes: Mapping[str, SharedZygote]) -> None:
+    """Have :func:`start` use the run's *zygotes*, by kind."""
+    _shared.update(zygotes)
+
+
+def share(
+    commands: Mapping[str, Sequence[str]], directory: Path, environment: Mapping[str, str]
+) -> tuple[dict[str, SharedZygote], Callable[[], None]]:
+    """Start the zygote of each kind in *commands* for a whole run; return them and what ends them.
+
+    They prepare in the background, with *directory* as home and for their files, and
+    *environment* added to this process's, without its ``AGM_*`` variables.
     """
-    from tests import _coverage_metadata
+    inherited = {name: value for name, value in os.environ.items() if not name.startswith("AGM_")}
+    shared, processes = {}, []
+    for kind, command in commands.items():
+        cache = directory / kind
+        cache.mkdir()
+        env = {
+            **inherited,
+            "HOME": str(directory),
+            "XDG_CACHE_HOME": str(cache),
+            **environment,
+        }
+        name = unique_name(kind)
+        process = _spawn(command, name, env, directory / f"{kind}.log", _REPO_ROOT)
+        shared[kind] = SharedZygote(name, process.pid)
+        processes.append(process)
 
-    address = "\0" + name
+    def end() -> None:
+        for process in processes:
+            process.kill()
+            process.wait()
+
+    return shared, end
+
+
+def _spawn(
+    command: Sequence[str], name: str, env: Mapping[str, str], log: Path, cwd: Path | None
+) -> subprocess.Popen[bytes]:
+    """Spawn the zygote ``command + [name]``, its stderr going to the file *log*."""
     with log.open("wb") as stderr:
-        process = subprocess.Popen(
-            [*argv, name],
-            env=_coverage_metadata.launcher_environment(dict(env)),
+        return subprocess.Popen(
+            [*command, name],
+            env=env,
             cwd=cwd,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=stderr,
         )
-    launcher = launcher_type(address, process)
-    deadline = time.monotonic() + startup_timeout
+
+
+def start[L: Launcher](
+    launcher_type: type[L],
+    command: Sequence[str],
+    *,
+    kind: str,
+    env: Mapping[str, str],
+    log: Path,
+    cwd: Path | None = None,
+    startup_timeout: float,
+) -> L:
+    """Return the run's zygote of *kind*, or else a new one, once it accepts connections.
+
+    A new one runs ``command + [name]``. *name* is a Linux abstract-namespace socket: no
+    filesystem path, so no path-length cap under a long ``TMPDIR``, and it vanishes with the
+    process. The zygote's ``__main__`` passes it, its last argument, to :func:`serve`.
+    Its stderr goes to the file *log*, which a :class:`LauncherError` for a zygote that
+    failed to start quotes.
+    """
+    from tests import _coverage_metadata
+
+    shared = _shared.get(kind)
+    if shared is not None:
+        launcher = launcher_type(shared.name, shared)
+        if _await_start(launcher, startup_timeout):
+            return launcher
+        del _shared[kind]
+    name = unique_name(kind)
+    environment = _coverage_metadata.launcher_environment(dict(env))
+    launcher = launcher_type(name, _spawn(command, name, environment, log, cwd))
+    if _await_start(launcher, startup_timeout):
+        return launcher
+    launcher.close()
+    detail = log.read_text(errors="replace")
+    raise LauncherError(f"the zygote did not start; its stderr:\n{detail}", sent=False)
+
+
+def _await_start(launcher: Launcher, timeout: float) -> bool:
+    """Wait until the zygote of *launcher* accepts connections; return false if it never will."""
+    deadline = time.monotonic() + timeout
     while True:
         try:
             with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as probe:
-                probe.connect(address)
-            return launcher
+                probe.connect(launcher.address)
+            return True
         except ConnectionRefusedError:
-            if process.poll() is not None or time.monotonic() > deadline:
-                launcher.close()
-                detail = log.read_text(errors="replace")
-                raise LauncherError(
-                    f"the zygote did not start; its stderr:\n{detail}", sent=False
-                ) from None
+            if not launcher.alive or time.monotonic() > deadline:
+                return False
             time.sleep(0.01)

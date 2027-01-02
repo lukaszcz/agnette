@@ -10,7 +10,6 @@ import itertools
 import json
 import os
 import re
-import resource
 import shutil
 import signal
 import subprocess
@@ -34,6 +33,7 @@ from agnette.core.process import CapturedOutput
 from agnette.packages import python_deps
 from agnette.packages.store import PackageStore
 from tests import (
+    _agm_zygote,
     _command_coverage,
     _coverage_metadata,
     _coverage_reports,
@@ -52,6 +52,7 @@ _GC_COLLECTIONS = pytest.StashKey[int]()
 _COVERAGE_METADATA = pytest.StashKey[Path]()
 _STDLIB_SNAPSHOT = pytest.StashKey[Path]()
 _STDLIB_SEED = pytest.StashKey[Path]()
+_ZYGOTES = pytest.StashKey[dict[str, tuple[str, int]]]()
 _TEMP_ROOT = pytest.StashKey[Path]()
 
 # Enable the optional invariant self-checks — match-compilation self-checks, IR
@@ -91,24 +92,6 @@ def _detach_from_controlling_terminal() -> None:
         return
 
 
-# How much a test may allocate, beyond the collected suite and the caches its process holds.
-_TEST_MEMORY_BYTES = 512 << 20
-_OWN_MEMORY = Path("/proc/self/statm")
-
-
-def _limit_memory() -> None:
-    """Let this process, and each one it starts, grow by at most ``_TEST_MEMORY_BYTES``.
-
-    A test that allocates without bound then fails with ``MemoryError``, instead of the kernel
-    killing whatever shares its memory cgroup. Only Linux counts and enforces this.
-    """
-    if not _OWN_MEMORY.exists():
-        return
-    data_pages = int(_OWN_MEMORY.read_text().split()[5])
-    limit = data_pages * resource.getpagesize() + _TEST_MEMORY_BYTES
-    resource.setrlimit(resource.RLIMIT_DATA, (limit, resource.getrlimit(resource.RLIMIT_DATA)[1]))
-
-
 def pytest_configure(config: pytest.Config) -> None:
     """Detach test-running processes from the controlling terminal.
 
@@ -130,6 +113,12 @@ def pytest_configure(config: pytest.Config) -> None:
     worker_input = getattr(config, "workerinput", {})
     if "agm_coverage_metadata" in worker_input:
         _coverage_metadata.configure(Path(worker_input["agm_coverage_metadata"]))
+    _zygote.use_shared(
+        {
+            kind: _zygote.SharedZygote(*zygote)
+            for kind, zygote in worker_input.get("agm_zygotes", {}).items()
+        }
+    )
     _zygote.preload_coverage(warm=False)
     # Collect cyclic compiler state at bounded test boundaries, not during allocations.
     thresholds = gc.get_threshold()
@@ -145,6 +134,12 @@ def pytest_configure(config: pytest.Config) -> None:
         atexit.register(_exit_without_finalization)
     # pytest-cov has its controller before configure; start before xdist launches nodes.
     _coverage_reports.configure(config)
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_collection_finish() -> None:
+    """Spare the collected suite, a large heap that lives as long as the run, every collection."""
+    gc.freeze()
 
 
 @pytest.hookimpl(trylast=True)
@@ -208,10 +203,41 @@ def _stdlib_snapshot(config: pytest.Config) -> Path:
 
 @pytest.hookimpl(optionalhook=True)
 def pytest_configure_node(node: WorkerController) -> None:
-    """Share the standard library, source and compiled, and coverage's static analysis.
+    """Share the standard library, source and compiled, coverage's static analysis and the zygotes.
 
-    The last two are made once, in the background, without blocking workers.
+    All but the source are made once, in the background, without blocking workers.
     """
+    _share_library_and_coverage(node)
+    config = node.config
+    if _ZYGOTES not in config.stash:
+        config.stash[_ZYGOTES] = _start_zygotes(config, node.workerinput)
+    node.workerinput["agm_zygotes"] = config.stash[_ZYGOTES]
+
+
+def _start_zygotes(config: pytest.Config, shared: Mapping[str, str]) -> dict[str, tuple[str, int]]:
+    """Start the run's zygotes over what the workers share; return each one's name and pid."""
+    if os.environ.get(_zygote.DISABLE_ENV):
+        return {}
+    directory = tempfile.TemporaryDirectory(prefix="agm-zygotes-")
+    config.add_cleanup(directory.cleanup)
+    environment = {_stdlib_seed.ENVIRONMENT_KEY: shared["agm_stdlib_seed"]}
+    if "agm_coverage_metadata" in shared:
+        environment[_coverage_metadata.ENVIRONMENT_KEY] = shared["agm_coverage_metadata"]
+    zygotes, end = _zygote.share(
+        {
+            _agm_zygote.KIND: _agm_zygote.COMMAND,
+            isolated_runner.KIND: isolated_runner.COMMAND,
+        },
+        Path(directory.name),
+        environment,
+    )
+    # Cleanups are LIFO: the zygotes end before their directory, and the seed's, goes.
+    config.add_cleanup(end)
+    return {kind: (zygote.name, zygote.pid) for kind, zygote in zygotes.items()}
+
+
+def _share_library_and_coverage(node: WorkerController) -> None:
+    """Start making what the workers share, and tell *node* where it will be."""
     config = node.config
     node.workerinput["agm_stdlib_snapshot"] = str(_stdlib_snapshot(config))
     if _STDLIB_SEED not in config.stash:
@@ -262,7 +288,7 @@ def no_exception_left_handled() -> Generator[None, None, None]:
 
 
 def pytest_runtest_setup(item: pytest.Item) -> None:
-    _limit_memory()
+    _zygote.limit_memory()
     # Allocation pressure varies greatly between lexer cases and REPL histories.
     # Collect only at test boundaries, before cyclic compiler graphs accumulate.
     if gc.get_count()[0] < 50_000:
@@ -281,9 +307,9 @@ def compiler_gc_policy(
     A worker preloads the standard library. Parsed modules, retained artifacts and the REPL
     bootstrap image then persist across its tests (the first two are discarded when the
     session ends), so a test that needs a cold compilation, or that mutates compiled state,
-    clears them itself (``clear_retained_artifacts``). The heap built so far is frozen, so
-    compiler-heavy tests do not rescan it; a serial session unfreezes it at its end, and the
-    GC thresholds are restored either way.
+    clears them itself (``clear_retained_artifacts``). The heap they add to the collected suite
+    is frozen too, so compiler-heavy tests do not rescan it; a serial session unfreezes it at
+    its end, and the GC thresholds are restored either way.
     """
     if hasattr(pytestconfig, "workerinput"):
         _zygote.preload_stdlib()

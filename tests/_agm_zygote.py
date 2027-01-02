@@ -5,7 +5,7 @@ the import of several hundred modules before the command under test runs any
 AgM code at all — around 70 ms for a command that never touches AgL and around
 340 ms for one that does, against roughly 620 invocations per suite run.
 
-This module amortizes that. A *zygote* process per xdist worker imports the CLI
+This module amortizes that. A *zygote* process (:mod:`tests._zygote`) imports the CLI
 and the AgL stack once, then forks a child for each invocation. The child is an
 ordinary OS process: it gets the invocation's own argv, environment, working
 directory and standard file descriptors, and its exit status is the real one.
@@ -205,6 +205,10 @@ _agm_zygote.main(name)
 """
 
 
+# The kind of zygote, and the command that starts one.
+KIND = "agm-zygote"
+COMMAND = (sys.executable, "-I", "-c", _BOOTSTRAP, str(_REPO_ROOT), str(_REPO_ROOT / "src"))
+
 # An ``agm`` that has the zygote at *address* run its invocation, and ends as that did.
 _CLIENT = """\
 import os, pickle, signal, socket, sys
@@ -252,26 +256,26 @@ def write_cold(path: Path) -> None:
 
 @contextlib.contextmanager
 def serving(agm: Path, log: Path) -> Iterator[Zygote | None]:
-    """Write the executable *agm* and run a zygote for it in the block, which is yielded.
+    """Write the executable *agm* and have a zygote for it in the block, which is yielded.
 
     Under :data:`DISABLE_ENV` there is none, and *agm* is a cold one. The zygote serves this
-    checkout -- the same selection :func:`write_cold` makes. Its stderr goes to the file *log*.
+    checkout -- the same selection :func:`write_cold` makes. The stderr of one that the run does
+    not share goes to the file *log*.
     """
     if os.environ.get(DISABLE_ENV):
         write_cold(agm)
         yield None
         return
-    name = _zygote.unique_name("agm-zygote")
     zygote = _zygote.start(
         Zygote,
-        [sys.executable, "-I", "-c", _BOOTSTRAP, str(_REPO_ROOT), str(_REPO_ROOT / "src")],
-        name=name,
+        COMMAND,
+        kind=KIND,
         env=os.environ,
         log=log,
         startup_timeout=_STARTUP_TIMEOUT,
     )
     try:
-        _write_executable(agm, "-IS", _CLIENT.format(address=f"\0{name}"))
+        _write_executable(agm, "-IS", _CLIENT.format(address=zygote.address))
         yield zygote
     finally:
         zygote.close()

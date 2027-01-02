@@ -8,7 +8,7 @@ The suite mirrors the architecture: AgL is tested pass by pass and by whole prog
 - **AgL corpora** under `tests/agl/` hold programs with scenario files that script agents, shells, and HTTP and state the expected outcome; the format is in `tests/agl/README.md`. Static rejections, multi-file programs, and package fixtures have their own suites.
 - **Commands** are tested at the CLI boundary; multi-command user workflows live in `tests/test_e2e.py`, which runs the checkout's CLI in separate processes.
 - **Domain and primitives** use real archives, manifests, git, filesystem, and loopback HTTP. Agents, unavailable tools, and remote HTTP are faked.
-- **Forking tests** run through the isolated runner, because AgL can fork only from a single-threaded process and xdist workers are not. The isolated runner and the e2e harness share a launcher that forks each run from a preloaded process; `AGM_TEST_NO_ZYGOTE` turns it off to prove that nothing depends on inherited state.
+- **Forking tests** run through the isolated runner, because AgL can fork only from a single-threaded process and xdist workers are not. The isolated runner and the e2e harness share a launcher that forks each run from a preloaded process, one of each kind for all workers; `AGM_TEST_NO_ZYGOTE` turns it off to prove that nothing depends on inherited state.
 - **Parallel runs** use one xdist worker per hardware thread. The controller prepares in the background what every worker needs: the compiled standard library and coverage's static analysis, the latter kept between runs in pytest's cache.
 
 ## Gates and Invariants

@@ -7,7 +7,7 @@ reads what was written to fd 2 (the run's stderr file) through :class:`StderrTai
 session of its own; every process left in that session when the run ends is killed,
 including children that moved to groups of their own (``setpgid``), so none outlives the run.
 
-A run is a child of a per-worker *zygote* (``tests/_zygote.py``) that has already imported
+A run is a child of a *zygote* (``tests/_zygote.py``) that has already imported
 the harness and compiled the standard library in memory, or, when no zygote may serve it, a
 cold ``python -m tests.agl.isolated_runner`` subprocess. The zygote never runs a scenario, so
 a child inherits only the zygote's imports, the immutable compile caches it filled, its gc
@@ -66,11 +66,14 @@ _session: tuple[Path, Path] | None = None
 _session_coverage: dict[str, str] = {}
 
 # Whether runs may use the zygote (``AGM_TEST_NO_ZYGOTE`` at bind time says not, and a zygote
-# that failed to start ends it for the session), and the worker's zygote once a run has
-# started it, with the interpreter-start environment it was started under.
+# that failed to start ends it for the session), and the zygote once a run has
+# needed it, with the interpreter-start environment it was started under.
 _zygote_enabled = False
 _warm: _zygote.Launcher | None = None
 _warm_interpreter: dict[str, str] = {}
+
+# The interpreter-start environment of the suite, which one shared by the run was started under.
+_session_interpreter: dict[str, str] = {}
 
 
 def bind_session(invocation_dir: Path | None, temp_root: Path | None) -> None:
@@ -81,7 +84,7 @@ def bind_session(invocation_dir: Path | None, temp_root: Path | None) -> None:
     fixes the coverage the worker's zygote runs under and whether it may be used at all;
     unbinding stops it and merges what the runs measured.
     """
-    global _session, _session_coverage, _zygote_enabled
+    global _session, _session_coverage, _session_interpreter, _zygote_enabled
     _stop_warm()
     if invocation_dir is None or temp_root is None:
         _session = None
@@ -91,6 +94,7 @@ def bind_session(invocation_dir: Path | None, temp_root: Path | None) -> None:
         return
     _session = (invocation_dir, temp_root)
     _session_coverage = _coverage_environment(invocation_dir, None)
+    _session_interpreter = _interpreter_environment(os.environ)
     _zygote_enabled = not os.environ.get(_zygote.DISABLE_ENV)
 
 
@@ -282,7 +286,7 @@ def _interpreter_environment(environment: Mapping[str, str]) -> dict[str, str]:
 def _warm_launcher(
     environment: dict[str, str], coverage_environment: dict[str, str]
 ) -> _zygote.Launcher | None:
-    """The worker's zygote if it may serve a run, started or restarted as needed.
+    """The zygote if it may serve a run, started or restarted as needed.
 
     A zygote that fails to start ends zygote use for the session, with a warning.
     """
@@ -294,7 +298,6 @@ def _warm_launcher(
         _stop_warm()
     if _warm is None:
         assert _session is not None
-        name = _zygote.unique_name("isolated-zygote")
         # The zygote measures nothing: each child starts coverage itself.
         zygote_environment = {
             k: v
@@ -304,21 +307,19 @@ def _warm_launcher(
         try:
             _warm = _zygote.start(
                 _zygote.Launcher,
-                [sys.executable, "-m", __name__, ZYGOTE_FLAG],
-                name=name,
+                COMMAND,
+                kind=KIND,
                 env=zygote_environment,
-                log=_session[1] / f"{name}.log",
-                cwd=str(REPO_ROOT),
+                log=_session[1] / f"{_zygote.unique_name(KIND)}.log",
+                cwd=REPO_ROOT,
                 startup_timeout=_ZYGOTE_STARTUP_TIMEOUT,
             )
         except _zygote.LauncherError as error:
             _zygote_enabled = False
             warnings.warn(f"isolated runs stop using a zygote and run cold: {error}", stacklevel=2)
             return None
-        _warm_interpreter = interpreter
-    elif interpreter != _warm_interpreter:
-        return None
-    return _warm
+        _warm_interpreter = _session_interpreter if _warm.shared else interpreter
+    return _warm if interpreter == _warm_interpreter else None
 
 
 def _launch_warm(
@@ -468,6 +469,10 @@ def _main(scratch: Path) -> None:
 
 # Argument that makes ``python -m tests.agl.isolated_runner`` serve as a zygote.
 ZYGOTE_FLAG = "--zygote"
+
+# The kind of zygote, and the command that starts one.
+KIND = "isolated-zygote"
+COMMAND = (sys.executable, "-m", "tests.agl.isolated_runner", ZYGOTE_FLAG)
 
 # What a run imports on its way to a scenario or callable, beyond the AgL stack that
 # ``PipelineDriver`` brings along.

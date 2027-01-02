@@ -1,7 +1,8 @@
 """The compiled standard library, built once per run and copied into each worker's cache.
 
-The controller starts :func:`start` while it creates the workers; a worker takes its copy in
-:func:`plant`, before it preloads the library from it. Run as a module, this compiles the library.
+The controller starts :func:`start` while it creates the workers; a worker, and each of the run's
+zygotes, takes its copy in :func:`plant`, before it preloads the library from it. Run as a module,
+this compiles the library.
 """
 
 from __future__ import annotations
@@ -15,6 +16,9 @@ from collections.abc import Callable
 from pathlib import Path
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
+
+# Names the seed a zygote plants in its own cache.
+ENVIRONMENT_KEY = "_AGM_TEST_STDLIB_SEED"
 
 
 def _gate(seed: Path) -> Path:
@@ -52,6 +56,13 @@ def plant(seed: Path, cache: Path) -> None:
     with _gate(seed).open("rb") as gate:
         fcntl.flock(gate, fcntl.LOCK_SH)
     shutil.copytree(seed, cache, dirs_exist_ok=True)
+
+
+def plant_in_server() -> None:
+    """Plant the seed this zygote was started with, if any, in its cache."""
+    seed = os.environ.pop(ENVIRONMENT_KEY, None)
+    if seed is not None:
+        plant(Path(seed), Path(os.environ["XDG_CACHE_HOME"]))
 
 
 if __name__ == "__main__":
