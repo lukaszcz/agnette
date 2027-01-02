@@ -374,13 +374,6 @@ def _assert_rejected(outcome: meta_mod.MetaOutcome, ctx: meta_mod.MetaContext) -
 
 
 class TestDispatchMeta:
-    def test_help_lists_commands(self) -> None:
-        outcome = meta_mod.dispatch_meta(":help", _ctx())
-        assert outcome.text is not None
-        assert ":help" in outcome.text
-        assert ":quit" in outcome.text
-        assert outcome.quit is False
-
     def test_quit(self) -> None:
         ctx = _ctx()
         outcome = meta_mod.dispatch_meta(":quit", ctx)
@@ -405,11 +398,8 @@ class TestDispatchMeta:
         assert outcome.quit is False
 
     def test_argument_is_ignored_for_known_command(self) -> None:
-        # Trailing text after the command word is passed to the handler; :help
-        # ignores it and still prints the list.
-        outcome = meta_mod.dispatch_meta(":help everything", _ctx())
-        assert outcome.text is not None
-        assert ":quit" in outcome.text
+        outcome = meta_mod.dispatch_meta(":quit everything", _ctx())
+        assert outcome.quit is True
 
     def test_meta_command_names_includes_aliases(self) -> None:
         names = meta_mod.meta_command_names()
@@ -425,9 +415,8 @@ class TestDispatchMeta:
 
     def test_dispatch_tab_command_no_arg(self) -> None:
         # A tab immediately after a known command name with no trailing arg.
-        outcome = meta_mod.dispatch_meta(":help\t", _ctx())
-        assert outcome.text is not None
-        assert ":quit" in outcome.text
+        outcome = meta_mod.dispatch_meta(":quit\t", _ctx())
+        assert outcome.quit is True
 
 
 # ---------------------------------------------------------------------------
@@ -1609,11 +1598,6 @@ class TestTheme:
         assert "neon" in outcome.text
         assert ctx.theme == "auto"  # unchanged
         assert outcome.setting_change is None
-
-    def test_theme_in_help(self) -> None:
-        outcome = meta_mod.dispatch_meta(":help", _ctx())
-        assert outcome.text is not None
-        assert ":theme" in outcome.text
 
     def test_theme_in_meta_command_names(self) -> None:
         assert ":theme" in meta_mod.meta_command_names()

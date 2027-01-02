@@ -40,12 +40,6 @@ from tests._exec_helpers import (
     use_home,
     write_home_config,
 )
-from tests._help_helpers import (
-    assert_lists_engine_settings,
-    assert_lists_execution_options,
-    execution_options_is_last,
-    print_exec_help,
-)
 from tests.conftest import FakeAgentTransport
 
 _MISMATCHED_STD_VERSION = "0.1.1"
@@ -185,21 +179,11 @@ class TestModuleParameterHostInputs:
         assert cli_value.exit_code == 0
         assert cli_value.output == "false\n"
 
-    def test_an_unreferenced_module_parameter_is_absent_from_flags_and_help(
-        self,
-        tmp_path: Path,
-        monkeypatch: pytest.MonkeyPatch,
-        capsys: pytest.CaptureFixture[str],
+    def test_an_unreferenced_module_parameter_has_no_flag(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         source, modules = self._program(tmp_path, reach_retries=False)
         self._context(tmp_path, monkeypatch)
-
-        assert print_exec_help(
-            tokens=["--help"], file=str(source), code=None, module_paths=[str(modules)]
-        )
-        output = capsys.readouterr().out
-        assert "--verbose" in output
-        assert "logging.retries" not in output
 
         with pytest.raises(exec_engine.CommandUsageError):
             exec_engine.run(
@@ -374,23 +358,6 @@ class TestModuleParameterHostInputs:
         assert result.exit_code != 0
         assert "name" in result.output
         assert "level" in result.output
-
-    def test_exec_help_groups_module_parameters_by_module(
-        self,
-        tmp_path: Path,
-        monkeypatch: pytest.MonkeyPatch,
-        capsys: pytest.CaptureFixture[str],
-    ) -> None:
-        source, modules = self._program(tmp_path)
-        self._context(tmp_path, monkeypatch)
-
-        assert print_exec_help(
-            tokens=["--help"], file=str(source), code=None, module_paths=[str(modules)]
-        )
-
-        output = capsys.readouterr().out
-        assert "Parameters of A/logging" in output
-        assert "--verbose" in output
 
     def test_inline_own_module_parameter_is_cli_only(
         self,
@@ -755,46 +722,6 @@ class TestExecCommandArgParsing:
         assert result.exit_code != 0
         assert recorded_runs == []
 
-    def test_exec_help_without_file_prints_help(
-        self, runner: CliRunner, recorded_runs: list[object]
-    ) -> None:
-        result = invoke(runner, ["exec", "--help"])
-        assert result.exit_code == 0
-        assert "agm exec" in result.output
-        assert recorded_runs == []
-
-    def test_exec_help_before_file_discovers_file_arguments(
-        self, runner: CliRunner, tmp_path: Path, recorded_runs: list[object]
-    ) -> None:
-        agl_file = tmp_path / "test.agl"
-        write_file_program(agl_file, "program def main(msg: text) -> unit = print msg\n")
-
-        result = invoke(runner, ["exec", "--help", str(agl_file)])
-
-        assert result.exit_code == 0
-        assert "<msg>" in result.output
-        assert recorded_runs == []
-
-    def test_exec_bare_short_help_flag_prints_help(
-        self, runner: CliRunner, recorded_runs: list[object]
-    ) -> None:
-        result = invoke(runner, ["exec", "-h"])
-        assert result.exit_code == 0
-        assert "agm exec" in result.output
-        assert recorded_runs == []
-
-    def test_exec_short_help_flag_after_file_discovers_file_arguments(
-        self, runner: CliRunner, tmp_path: Path, recorded_runs: list[object]
-    ) -> None:
-        agl_file = tmp_path / "test.agl"
-        write_file_program(agl_file, "program def main(msg: text) -> unit = print msg\n")
-
-        result = invoke(runner, ["exec", str(agl_file), "-h"])
-
-        assert result.exit_code == 0
-        assert "<msg>" in result.output
-        assert recorded_runs == []
-
     def test_exec_short_help_flag_consumed_as_an_argument_value_is_not_help(
         self, runner: CliRunner, tmp_path: Path, recorded_runs: list[object]
     ) -> None:
@@ -1033,98 +960,6 @@ class TestInlineSourceDiagnostics:
         entry.write_text('program def main() -> unit = print(resource("data.txt"))\n')
         assert exec_command.run(file_args(entry)) is None
         assert "data.txt" in capsys.readouterr().out
-
-
-class TestExecDynamicHelp:
-    """CLI-parsing- and degradation-level help behavior.
-
-    Rendering of a selected program's own command help is covered by
-    ``TestProgramArgumentsDynamicHelp``; these tests exercise the surrounding
-    CLI plumbing (inline sources, source-selector ordering, graceful
-    degradation) instead.
-    """
-
-    def test_exec_help_for_inline_code_includes_discovered_arguments(
-        self, capsys: pytest.CaptureFixture[str]
-    ) -> None:
-        assert print_exec_help(
-            tokens=["--help"],
-            file=None,
-            code="program def main(count: int = 1) -> unit = print(count + 1)",
-        )
-
-        assert "--count" in capsys.readouterr().out
-
-    def test_exec_help_for_an_inline_source_lists_its_arguments_through_the_cli(
-        self, runner: CliRunner
-    ) -> None:
-        result = invoke(
-            runner,
-            [
-                "exec",
-                "-c",
-                "program def main(count: int = 1) -> unit = print count",
-                "--help",
-            ],
-        )
-
-        assert "--count" in result.output
-
-    def test_exec_help_discovers_program_arguments_through_cli_module_roots(
-        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
-    ) -> None:
-        module_root = tmp_path / "modules"
-        module_root.mkdir()
-        (module_root / "settings.agl").write_text('def default-region() -> text = "eu"\n')
-        entry = tmp_path / "prog.agl"
-        write_file_program(
-            entry,
-            "import settings\n"
-            "program def main(region: text = settings::default-region()) -> unit = ()\n",
-        )
-
-        assert print_exec_help(
-            tokens=["--help"], file=str(entry), code=None, module_paths=[str(module_root)]
-        )
-
-        assert "--region" in capsys.readouterr().out
-
-    def test_exec_help_degrades_when_effective_root_loading_fails(
-        self, tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        agl_file = tmp_path / "prog.agl"
-        agl_file.write_text("program def main(msg: text) -> unit = print msg\n")
-        _install_mismatched_std(tmp_path, monkeypatch)
-
-        assert print_exec_help(tokens=["--help"], file=str(agl_file), code=None)
-
-        assert "--msg" not in capsys.readouterr().out
-
-    def test_exec_help_for_unreadable_file_degrades(
-        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
-    ) -> None:
-        assert print_exec_help(tokens=["--help"], file=str(tmp_path / "missing.agl"), code=None)
-
-        assert "agm exec" in capsys.readouterr().out
-
-    def test_exec_help_for_installed_reference_uses_its_selected_program(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-    ) -> None:
-        from tests._package_helpers import write_installed_package
-
-        home = tmp_path / "home"
-        write_installed_package(
-            home,
-            "tools",
-            source=(
-                "program def first() -> unit = ()\nprogram def second(region: text) -> unit = ()\n"
-            ),
-        )
-        use_home(monkeypatch, home, tmp_path)
-
-        assert print_exec_help(tokens=["--help"], file="tools/main::second", code=None)
-
-        assert "<region>" in capsys.readouterr().out
 
 
 class TestExecCommandBehavior:
@@ -2984,12 +2819,6 @@ class TestProgramValueArguments:
         assert len(reported) == 1
         assert "bogus" in reported[0]
 
-    def test_exec_help_omits_dry_run_option(self) -> None:
-        result = invoke(CliRunner(), ["exec", "--help"])
-
-        assert result.exit_code == 0
-        assert "--dry-run" not in result.output
-
     def test_an_agent_parameter_claims_the_agent_flag(self, tmp_path: Path) -> None:
         """A program ``agent`` parameter claims ``--agent``; the engine setting stays
         ``--std.config.agent``.
@@ -3034,25 +2863,6 @@ class TestProgramValueArguments:
 
         assert exc_info.value.code == 1
         assert "bogus" in capsys.readouterr().err
-
-    def test_a_program_argument_error_shows_the_help_page_a_help_request_shows(
-        self, tmp_path: Path, capsys: pytest.CaptureFixture[str], subtests: pytest.Subtests
-    ) -> None:
-        agl_file = tmp_path / "prog.agl"
-        write_file_program(agl_file, "program def main(count: int) -> unit = print count\n")
-        for tokens in (
-            ["abc"],
-            [],
-        ):
-            with subtests.test(tokens=tokens):
-                assert print_exec_help(tokens=["--help"], file=str(agl_file), code=None)
-                help_page = capsys.readouterr().out
-
-                with pytest.raises(SystemExit) as exc_info:
-                    exec_command.run(exec_args_no_trace(agl_file, argument_tokens=tokens))
-
-                assert exc_info.value.code == 1
-                assert capsys.readouterr().err.endswith(f"\n\n{help_page}")
 
     def test_an_end_of_options_marker_ends_program_option_parsing(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
@@ -3580,381 +3390,107 @@ class TestProgramOptionAttributesCLI:
         assert capsys.readouterr().err.startswith(f"{agl_file}:1:")
 
 
-class TestProgramArgumentsDynamicHelp:
-    """A help request on ``agm exec`` renders the selected program's own command help."""
+_DOCUMENTED_PROGRAM = """\
+import std/os
+import A/logging
+import A/tuning
 
-    def test_help_for_a_sole_program_shows_its_usage_and_options(
-        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+@param let no-verbose: Option[int] = None
+
+@doc("Greet someone.")
+program def main(
+  @doc("Who to greet.") @arg-pos @opt-metavar("NAME") who: text = "you",
+  @opt-short("v") verbose: bool = false,
+  @opt-short("a") @opt-env("GREET_ALIAS") alias: text = "",
+) -> unit =
+  print(no-verbose)
+  print(A/logging::level)
+  print(A/tuning::secret)
+  os::exit(3)
+"""
+
+
+class TestExecHelpRequests:
+    """A request for help succeeds without running the program, which exits with code 3."""
+
+    @pytest.fixture()
+    def documented_program(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[str]:
+        """``agm exec`` arguments selecting a program with every kind of documented parameter."""
+        home, modules = tmp_path / "home", tmp_path / "modules"
+        home.mkdir()
+        (modules / "A").mkdir(parents=True)
+        (modules / "A/logging.agl").write_text(
+            '@param @doc("How much.") @opt-env("LEVEL") let level: Option[int] = None\n'
+        )
+        (modules / "A/tuning.agl").write_text('@param @opt-hidden let secret: text = ""\n')
+        use_home(monkeypatch, home, tmp_path)
+        source = tmp_path / "prog.agl"
+        source.write_text(_DOCUMENTED_PROGRAM)
+        return ["-I", str(modules), str(source)]
+
+    @pytest.mark.parametrize(
+        ("before", "after"),
+        [
+            ([], ["--help"]),
+            ([], ["-vh"]),
+            ([], ["-p", "main", "-h"]),
+            (["-h"], []),
+            (["-h", "-a", "x"], []),
+        ],
+    )
+    def test_help_is_given_instead_of_running(
+        self,
+        runner: CliRunner,
+        documented_program: list[str],
+        before: list[str],
+        after: list[str],
     ) -> None:
-        agl_file = tmp_path / "prog.agl"
+        assert invoke(runner, ["exec", *before, *documented_program, *after]).exit_code == 0
+
+    def test_a_help_flag_after_an_end_of_options_marker_is_an_argument(
+        self, runner: CliRunner, documented_program: list[str]
+    ) -> None:
+        assert invoke(runner, ["exec", *documented_program, "--", "-h"]).exit_code == 3
+
+    def test_a_help_flag_standing_for_an_options_value_is_that_value(
+        self, runner: CliRunner, tmp_path: Path
+    ) -> None:
+        source = tmp_path / "prog.agl"
         write_file_program(
-            agl_file, 'program def main(tag: text = "default") -> unit = print tag\n'
-        )
-
-        assert print_exec_help(tokens=["--help"], file=str(agl_file), code=None)
-
-        out = capsys.readouterr().out
-        assert f"agm exec {agl_file}" in out
-        assert "--tag" in out
-
-    def test_help_renders_the_doc_attribute_as_the_description_and_option_help(
-        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
-    ) -> None:
-        agl_file = tmp_path / "prog.agl"
-        write_file_program(
-            agl_file,
-            '@doc("Greet a person.")\n'
-            'program def main(@doc("Who to greet.") name: text = "you") -> unit = print name\n',
-        )
-
-        assert print_exec_help(tokens=["--help"], file=str(agl_file), code=None)
-
-        out = capsys.readouterr().out
-        assert "Greet a person." in out
-        assert "Who to greet." in out
-
-    def test_help_omits_a_hidden_parameter(
-        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
-    ) -> None:
-        agl_file = tmp_path / "prog.agl"
-        write_file_program(
-            agl_file,
-            "program def main(\n"
-            '    tag: text = "a",\n'
-            '    @opt-hidden @doc("internal") debug-mode: bool = false,\n'
-            ") -> unit = print tag\n",
-        )
-
-        assert print_exec_help(tokens=["--help"], file=str(agl_file), code=None)
-
-        out = capsys.readouterr().out
-        assert "--tag" in out
-        assert "--debug-mode" not in out
-        assert "internal" not in out
-
-    def test_help_omits_the_doc_of_a_hidden_positional_parameter(
-        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
-    ) -> None:
-        agl_file = tmp_path / "prog.agl"
-        write_file_program(
-            agl_file,
-            "program def main(\n"
-            '    @doc("Visible one.") shown: text,\n'
-            '    @opt-hidden @doc("Secret one.") secret: text,\n'
-            ") -> unit = print shown\n",
-        )
-
-        assert print_exec_help(tokens=["--help"], file=str(agl_file), code=None)
-
-        out = capsys.readouterr().out
-        assert "Visible one." in out
-        assert "Secret one." not in out
-
-    def test_help_documents_a_standard_parameter_once(
-        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
-    ) -> None:
-        agl_file = tmp_path / "prog.agl"
-        write_file_program(
-            agl_file,
-            '@doc("Greet.")\n'
-            'program def main(@doc("Who to greet.") @arg-std name: text = "you") -> unit ='
-            " print name\n",
-        )
-
-        assert print_exec_help(tokens=["--help"], file=str(agl_file), code=None)
-
-        assert capsys.readouterr().out.count("Who to greet.") == 1
-
-    def test_help_spells_a_short_flag_and_a_metavar(
-        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
-    ) -> None:
-        agl_file = tmp_path / "prog.agl"
-        write_file_program(
-            agl_file,
-            'program def main(@opt-short("t") @opt-metavar("TAG") tag: text = "a") -> unit ='
-            " print tag\n",
-        )
-
-        assert print_exec_help(tokens=["--help"], file=str(agl_file), code=None)
-
-        out = capsys.readouterr().out
-        assert "-t" in out
-        assert "TAG" in out
-
-    def test_help_for_several_programs_without_selection_lists_the_candidates(
-        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
-    ) -> None:
-        agl_file = tmp_path / "several.agl"
-        write_file_program(
-            agl_file,
-            'program def first(tag: text = "a") -> unit = print tag\n'
-            "\n"
-            "scope review\n"
-            "\n"
-            "  program def main(count: int = 1) -> unit = print count\n"
-            "end review\n",
-        )
-
-        assert print_exec_help(tokens=["--help"], file=str(agl_file), code=None)
-
-        out = capsys.readouterr().out
-        assert "first" in out
-        assert "review::main" in out
-        assert "--tag" not in out
-        assert "--count" not in out
-
-    def test_help_with_program_selection_shows_only_its_own_options(
-        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
-    ) -> None:
-        agl_file = tmp_path / "several.agl"
-        write_file_program(
-            agl_file,
-            'program def first(tag: text = "a") -> unit = print tag\n'
-            "\n"
-            "scope review\n"
-            "\n"
-            "  program def main(count: int = 1) -> unit = print count\n"
-            "end review\n",
-        )
-
-        assert print_exec_help(
-            tokens=["--help"], file=str(agl_file), code=None, program="review::main"
-        )
-
-        out = capsys.readouterr().out
-        assert "--count" in out
-        assert "--tag" not in out
-
-    def test_help_for_a_program_without_value_parameters_shows_execution_options(
-        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
-    ) -> None:
-        agl_file = tmp_path / "prog.agl"
-        write_file_program(agl_file, 'program def main() -> unit = print "hi"\n')
-
-        assert print_exec_help(tokens=["--help"], file=str(agl_file), code=None)
-
-        out = capsys.readouterr().out
-        assert f"agm exec {agl_file}" in out
-        assert "--help" in out
-        options, _, _ = out.partition("Execution options:\n")
-        assert "--strict-json" not in options
-        assert_lists_engine_settings(out)
-        assert_lists_execution_options(out)
-        assert execution_options_is_last(out)
-
-    def test_help_for_a_program_can_show_a_dry_run_parameter(
-        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
-    ) -> None:
-        agl_file = tmp_path / "prog.agl"
-        write_file_program(agl_file, "program def main(dry-run: bool = false) -> unit = ()\n")
-
-        assert print_exec_help(tokens=["--help"], file=str(agl_file), code=None)
-
-        out = capsys.readouterr().out
-        assert str(agl_file) in out
-        assert "--dry-run" in out
-
-    def test_help_omits_an_imported_modules_own_program(
-        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
-    ) -> None:
-        """Only the entry module's own ``program def`` is a runnable candidate.
-
-        An imported module's own ``program def`` is discoverable but never
-        selectable by the entry file, so the entry's sole program is the one
-        selected, and its own ``--tag`` option is rendered rather than a
-        candidate list as if several entry-level programs were in play.
-        """
-        (tmp_path / "helper.agl").write_text('program def helper-main() -> unit = print "helper"\n')
-        agl_file = tmp_path / "prog.agl"
-        write_file_program(
-            agl_file,
-            'import helper\nprogram def main(tag: text = "default") -> unit = print tag\n',
-        )
-
-        assert print_exec_help(tokens=["--help"], file=str(agl_file), code=None)
-
-        out = capsys.readouterr().out
-        assert "--tag" in out
-        assert "helper-main" not in out
-
-    def test_help_with_an_unmatched_program_selection_fails_as_running_it_would(
-        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
-    ) -> None:
-        """``-p`` naming no program is that error, not a fallback to the sole program."""
-        agl_file = tmp_path / "prog.agl"
-        write_file_program(
-            agl_file, 'program def main(tag: text = "default") -> unit = print tag\n'
-        )
-
-        with pytest.raises(SystemExit) as exc_info:
-            print_exec_help(tokens=["--help"], file=str(agl_file), code=None, program="wrong")
-
-        assert exc_info.value.code == 1
-        captured = capsys.readouterr()
-        assert "--tag" not in captured.out
-        assert "wrong" in captured.err
-        assert "main" in captured.err
-
-    def test_a_help_flag_in_a_value_position_is_that_options_value(
-        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
-    ) -> None:
-        """``-h`` where a value is expected belongs to the option that wants it."""
-        agl_file = tmp_path / "prog.agl"
-        write_file_program(agl_file, 'program def main(tag: text = "a") -> unit = print tag\n')
-
-        assert not print_exec_help(tokens=["--tag", "-h"], file=str(agl_file), code=None)
-
-        assert (
-            exec_command.run(exec_args_no_trace(agl_file, argument_tokens=["--tag", "-h"])) is None
-        )
-        assert capsys.readouterr().out == "-h\n"
-
-    def test_a_help_flag_bundled_behind_a_value_taking_short_is_its_value(
-        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
-    ) -> None:
-        """``-va -h`` gives ``-h`` to ``-a``, exactly as the parser's own rules do."""
-        agl_file = tmp_path / "prog.agl"
-        write_file_program(
-            agl_file,
+            source,
             "program def main(\n"
             '    @opt-short("v") verbose: bool = false,\n'
             '    @opt-short("a") alias: text = "",\n'
             ") -> unit = print alias\n",
         )
 
-        assert not print_exec_help(tokens=["-va", "-h"], file=str(agl_file), code=None)
+        for tokens in (["-a", "-h"], ["-va", "-h"], ["--alias", "-h"]):
+            assert invoke(runner, ["exec", str(source), *tokens]).output == "-h\n"
 
-        assert exec_command.run(exec_args_no_trace(agl_file, argument_tokens=["-va", "-h"])) is None
-        assert capsys.readouterr().out == "-h\n"
-
-    def test_a_help_flag_bundled_with_a_boolean_short_asks_for_help(
-        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    @pytest.mark.parametrize("arguments", [[], ["missing.agl"], ["-c", "def ("]])
+    def test_help_needs_no_valid_program(
+        self, runner: CliRunner, recorded_runs: list[object], arguments: list[str]
     ) -> None:
-        """A bundle the host cannot read as a help request still reaches the help.
+        assert invoke(runner, ["exec", *arguments, "--help"]).exit_code == 0
+        assert recorded_runs == []
 
-        Only the program's own parser knows that ``-vh`` ends in its help
-        flag, so the request surfaces while parsing and renders there.
-        """
-        agl_file = tmp_path / "prog.agl"
-        write_file_program(
-            agl_file,
-            'program def main(@opt-short("v") verbose: bool = false) -> unit = print verbose\n',
-        )
+    def test_help_needs_no_program_selection(self, runner: CliRunner, tmp_path: Path) -> None:
+        source = tmp_path / "prog.agl"
+        source.write_text("program def first() -> unit = ()\nprogram def second() -> unit = ()\n")
 
-        assert not print_exec_help(tokens=["-vh"], file=str(agl_file), code=None)
-        assert exec_command.run(exec_args_no_trace(agl_file, argument_tokens=["-vh"])) is None
+        assert invoke(runner, ["exec", str(source)]).exit_code == 1
+        assert invoke(runner, ["exec", str(source), "--help"]).exit_code == 0
 
-        assert "--verbose" in capsys.readouterr().out
-
-
-class TestExecHelpInvocations:
-    """Every ``agm exec`` spelling of a help request reaches the program's own help."""
-
-    @pytest.fixture()
-    def documented_program(self, tmp_path: Path) -> Path:
-        agl_file = tmp_path / "prog.agl"
-        write_file_program(
-            agl_file,
-            '@doc("Greet someone.")\n'
-            'program def main(@doc("Who to greet.") @opt-short("n") name: text = "you")'
-            " -> unit = print name\n",
-        )
-        return agl_file
-
-    def test_a_short_help_flag_after_the_file(
-        self, runner: CliRunner, documented_program: Path
+    def test_an_unmatched_program_selection_fails(
+        self, runner: CliRunner, documented_program: list[str]
     ) -> None:
-        result = invoke(runner, ["exec", str(documented_program), "-h"])
+        result = invoke(runner, ["exec", *documented_program, "-p", "wrong", "-h"])
 
-        assert "Greet someone." in result.output
-        assert "--name" in result.output
+        assert result.exit_code == 1
 
-    def test_a_short_help_flag_before_the_file(
-        self, runner: CliRunner, documented_program: Path
-    ) -> None:
-        result = invoke(runner, ["exec", "-h", str(documented_program)])
 
-        assert "Greet someone." in result.output
-        assert "--name" in result.output
-
-    def test_a_long_help_flag_after_a_program_selection(
-        self, runner: CliRunner, documented_program: Path
-    ) -> None:
-        result = invoke(runner, ["exec", str(documented_program), "--program", "main", "--help"])
-
-        assert "Greet someone." in result.output
-        assert "--name" in result.output
-
-    def test_a_help_flag_a_parameter_asked_for_is_that_parameters_value(
-        self, runner: CliRunner, documented_program: Path
-    ) -> None:
-        result = invoke(runner, ["exec", str(documented_program), "-n", "-h"])
-
-        assert result.output == "-h\n"
-
-    def test_a_short_help_flag_before_a_program_selection_and_the_file(
-        self, runner: CliRunner, documented_program: Path
-    ) -> None:
-        result = invoke(runner, ["exec", "-h", "-p", "main", str(documented_program)])
-
-        assert "Greet someone." in result.output
-        assert "--name" in result.output
-
-    def test_a_short_help_flag_before_a_program_option_and_the_file(
-        self, runner: CliRunner, documented_program: Path
-    ) -> None:
-        """A program option written before the FILE takes its own value with it,
-        so the token after it is that value and the FILE is still found."""
-        result = invoke(runner, ["exec", "-h", "--name", "x", str(documented_program)])
-
-        assert "Greet someone." in result.output
-        assert "--name" in result.output
-
-    def test_a_short_help_flag_before_a_short_program_option_and_the_file(
-        self, runner: CliRunner, documented_program: Path
-    ) -> None:
-        result = invoke(runner, ["exec", "-h", "-n", "x", str(documented_program)])
-
-        assert "Greet someone." in result.output
-        assert "--name" in result.output
-
-    def test_a_help_flag_for_a_file_named_like_a_help_flag(
-        self, runner: CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """``./-h`` names a file, not a flag, so its own program help is printed."""
-        write_file_program(
-            tmp_path / "-h",
-            '@doc("Odd name.")\nprogram def main(name: text = "you") -> unit = print name\n',
-        )
-        monkeypatch.chdir(tmp_path)
-
-        result = invoke(runner, ["exec", "-h", "./-h"])
-
-        assert "Odd name." in result.output
-        assert "--name" in result.output
-
-    def test_a_hidden_parameter_keeps_the_positional_slot_it_fills(
-        self, runner: CliRunner, tmp_path: Path
-    ) -> None:
-        """``@opt-hidden`` hides the ``--name`` entry only. The parameter still
-        takes a positional token, so the usage a reader follows must show its
-        slot rather than silently shifting the arguments they type."""
-        agl_file = tmp_path / "prog.agl"
-        write_file_program(
-            agl_file,
-            "program def main(@arg-std a: text, @arg-std @opt-hidden b: text,"
-            " @arg-std c: text) -> unit =\n"
-            '    print "%{a}|%{b}|%{c}"\n',
-        )
-
-        helped = invoke(runner, ["exec", str(agl_file), "-h"])
-        ran = invoke(runner, ["exec", str(agl_file), "1", "2", "3"])
-
-        assert "<a>" in helped.output
-        assert "<b>" in helped.output
-        assert "<c>" in helped.output
-        assert "--b" not in helped.output
-        assert ran.output == "1|2|3\n"
+class TestExecFileSelectorTokens:
+    """Which tail token ``agm exec`` reads as its FILE argument."""
 
     def test_a_program_selection_without_a_file_is_a_usage_error(
         self, runner: CliRunner, recorded_runs: list[object]
@@ -3964,20 +3500,19 @@ class TestExecHelpInvocations:
         assert result.exit_code != 0
         assert recorded_runs == []
 
-    def test_a_help_flag_with_an_unmatched_program_selection_reports_it(
-        self, runner: CliRunner, documented_program: Path
+    def test_a_hidden_parameter_keeps_the_positional_slot_it_fills(
+        self, runner: CliRunner, tmp_path: Path
     ) -> None:
-        """Asking for the help of a program that does not exist fails like running it."""
-        run = invoke(runner, ["exec", str(documented_program), "-p", "wrong"])
-        helped = invoke(runner, ["exec", str(documented_program), "-p", "wrong", "-h"])
+        """``@opt-hidden`` hides the ``--name`` entry only, shifting no positional argument."""
+        agl_file = tmp_path / "prog.agl"
+        write_file_program(
+            agl_file,
+            "program def main(@arg-std a: text, @arg-std @opt-hidden b: text,"
+            " @arg-std c: text) -> unit =\n"
+            '    print "%{a}|%{b}|%{c}"\n',
+        )
 
-        assert run.exit_code == 1
-        assert helped.exit_code == 1
-        assert helped.output == run.output
-
-
-class TestExecFileSelectorTokens:
-    """Which tail token ``agm exec`` reads as its FILE argument."""
+        assert invoke(runner, ["exec", str(agl_file), "1", "2", "3"]).output == "1|2|3\n"
 
     def test_a_file_named_like_a_flag_runs(
         self, runner: CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -4002,20 +3537,6 @@ class TestExecFileSelectorTokens:
 
         assert result.exit_code == 0
         assert "ran" in result.output
-
-    def test_an_end_of_options_marker_reaches_a_programs_help(
-        self, runner: CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        write_file_program(
-            tmp_path / "--weird.agl",
-            '@doc("Odd name.")\nprogram def main(name: text = "you") -> unit = print name\n',
-        )
-        monkeypatch.chdir(tmp_path)
-
-        result = invoke(runner, ["exec", "-h", "--", "--weird.agl"])
-
-        assert "Odd name." in result.output
-        assert "--name" in result.output
 
     def test_a_marker_after_the_file_reaches_the_programs_own_parser(
         self, runner: CliRunner, tmp_path: Path

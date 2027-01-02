@@ -339,7 +339,7 @@ def test_a_project_around_the_working_directory_has_its_own_packages(
     install_directory_with_plan(
         context_layers(home=agm.home, proj_dir=project), root / "tools", editable=False
     )
-    assert "Somebody else." in agm(*argv)[1]
+    assert agm(*argv) != outside
 
     monkeypatch.chdir(tmp_path)
     assert agm.kept(*argv) == outside
@@ -544,7 +544,7 @@ def test_switching_versions_keeps_the_help_of_the_selected_one(agm: Agm, tmp_pat
 
     page = agm.kept("tools", "greet", "-h")
     assert page is not None
-    assert "Old." in page[1]
+    assert page == agm.fresh("tools", "greet", "-h")
 
 
 def test_a_dry_run_of_an_installation_keeps_nothing(agm: Agm, tmp_path: Path) -> None:

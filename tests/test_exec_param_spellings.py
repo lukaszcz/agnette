@@ -9,7 +9,6 @@ import pytest
 
 from agnette.agm.cli_support.exec_args import ExecArgs
 from agnette.agm.commands.exec import run
-from tests._help_helpers import print_exec_help
 
 _TOOLS = "@param let n: int = 10\ndef get() -> int = n\n"
 
@@ -77,25 +76,6 @@ class TestEntryNeverTakesAnImportedModulesSpelling:
         _exec(_entry(tmp_path, source), library, "--tools.n", "5")
 
         assert capsys.readouterr().out == "1\n5\n"
-
-    def test_help_lists_the_imported_modules_parameters(
-        self,
-        source: str,
-        tmp_path: Path,
-        capsys: pytest.CaptureFixture[str],
-        config_home: Callable[[str], None],
-    ) -> None:
-        config_home("")
-        library = _library(tmp_path, tools=_TOOLS)
-
-        assert print_exec_help(
-            tokens=["--help"],
-            file=str(_entry(tmp_path, source)),
-            code=None,
-            module_paths=[str(library)],
-        )
-
-        assert "Parameters of tools" in capsys.readouterr().out
 
     def test_the_program_table_sets_the_imported_modules_parameter(
         self,

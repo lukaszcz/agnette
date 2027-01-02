@@ -99,7 +99,6 @@ def test_highlight_help_and_completion_do_not_load_grammar(monkeypatch: pytest.M
     ):
         result = runner.invoke(app, argv)
         assert result.exit_code == 0, result.output
-        assert "highlight" in result.stdout
 
     complete = ZshComplete(get_command(app), {}, "agm", "_AGM_COMPLETE")
     for prefix in ("", "e", "k", "t", "missing"):

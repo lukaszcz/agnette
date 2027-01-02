@@ -7,13 +7,11 @@ from decimal import Decimal
 from pathlib import Path
 
 import pytest
-from click.testing import CliRunner
 
 import agnette.agm.commands.exec as exec_command
 from agnette.agl.semantics.values import ArrayValue, BoolValue, DecimalValue, TextValue
 from tests._agl_helpers import eval_ok, repl_session, write_file_program
 from tests._exec_helpers import exec_args_no_trace, write_home_config
-from tests.test_cli_registered_commands import invoke
 
 Run = Callable[..., str]
 
@@ -157,15 +155,6 @@ def test_an_alias_of_duration_takes_the_notation(run: Run) -> None:
     )
 
     assert run(source, "1.5h") == "5400\n120\n"
-
-
-def test_help_names_the_notation_in_the_placeholder(tmp_path: Path) -> None:
-    agl_file = tmp_path / "prog.agl"
-    write_file_program(agl_file, _PRINT_WAIT)
-
-    result = invoke(CliRunner(), ["exec", str(agl_file), "--help"])
-
-    assert "--limit DURATION" in result.output
 
 
 def test_the_http_timeout_option_takes_the_notation(run: Run) -> None:

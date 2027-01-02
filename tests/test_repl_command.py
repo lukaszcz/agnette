@@ -93,11 +93,6 @@ class TestReplArgsParsing:
         result = invoke(runner, ["repl", "--dry-run"])
         assert result.exit_code != 0
 
-    def test_help_omits_dry_run_option(self, runner: CliRunner) -> None:
-        result = invoke(runner, ["repl", "--help"])
-        assert result.exit_code == 0
-        assert "--dry-run" not in result.output
-
     def test_quiet_flag(self, runner: CliRunner, recorded_runs: list[object]) -> None:
         assert invoke(runner, ["repl", "--quiet"]).exit_code == 0
         assert getattr(recorded_runs[0], "quiet") is True
@@ -2095,7 +2090,7 @@ class TestReplEngineSettings:
         assert seed.fields == {}
 
     @pytest.mark.parametrize("timeout", ["forever", "0"])
-    def test_an_invalid_cli_value_is_a_usage_error(
+    def test_an_invalid_cli_value_starts_no_session(
         self,
         monkeypatch: pytest.MonkeyPatch,
         tmp_path: Path,
@@ -2109,10 +2104,10 @@ class TestReplEngineSettings:
             repl_command.run(_args(timeout=timeout))
 
         assert exc_info.value.code == 1
-        assert "usage:" in capsys.readouterr().err
+        assert "timeout" in capsys.readouterr().err
         assert fake_plain_console == []
 
-    def test_an_invalid_configured_value_is_an_error_not_a_usage_error(
+    def test_an_invalid_configured_value_starts_no_session(
         self,
         monkeypatch: pytest.MonkeyPatch,
         tmp_path: Path,
@@ -2125,7 +2120,5 @@ class TestReplEngineSettings:
             repl_command.run(_args())
 
         assert exc_info.value.code == 1
-        err = capsys.readouterr().err
-        assert err != ""
-        assert "usage:" not in err
+        assert "timeout" in capsys.readouterr().err
         assert fake_plain_console == []

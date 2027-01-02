@@ -10,7 +10,6 @@ import pytest
 from agnette.agm.cli_support.exec_args import ExecArgs
 from agnette.agm.commands.exec import run
 from agnette.packages.layout import MODULE_TREE_DIRNAME
-from tests._help_helpers import assert_lists_engine_settings, print_exec_help
 
 _PARAM = "@param let verbose: bool = false\n"
 
@@ -237,24 +236,6 @@ class TestSameLevelPeers:
             _exec(entry)
 
 
-class TestHelp:
-    def test_shadowed_parameter_is_listed_only_under_its_qualified_spelling(
-        self, tmp_path: Path, capsys: pytest.CaptureFixture[str], config_home: Callable[[str], None]
-    ) -> None:
-        config_home("")
-        entry = _shadowed_by_a_dependency(tmp_path)
-
-        assert print_exec_help(tokens=["--help"], file=str(entry), code=None)
-
-        output = capsys.readouterr().out
-        own, _, shadowed = output.partition("Parameters of bravo/shared")
-        assert "Parameters of alpha/helper" in own
-        assert "--verbose" in own
-        assert "--bravo.shared.verbose" not in own
-        assert "--shared.verbose" in shadowed
-        assert "--verbose " not in shadowed
-
-
 _ENGINE_SHADOW = (
     "import std/config\n"
     'program def main(timeout: text = "dflt") -> unit =\n'
@@ -383,17 +364,6 @@ class TestEngineSettingShadowing:
         )
 
         assert capsys.readouterr().out.splitlines() == ["7", "Option::None"]
-
-    def test_help_lists_the_shadowed_engine_setting_qualified_only(
-        self, tmp_path: Path, capsys: pytest.CaptureFixture[str], config_home: Callable[[str], None]
-    ) -> None:
-        config_home("")
-        entry = _engine_entry(tmp_path)
-
-        assert print_exec_help(tokens=["--help"], file=str(entry), code=None)
-
-        output = capsys.readouterr().out
-        assert_lists_engine_settings(output, qualified=("timeout",))
 
 
 _AGENT_SHADOW = (

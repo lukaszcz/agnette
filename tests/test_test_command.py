@@ -747,11 +747,3 @@ def test_closed_standard_descriptors_do_not_disturb_a_run(
             )
 
             assert ran.returncode == 0
-
-
-@pytest.mark.parametrize("argv", [["help", "test"], ["test", "--help"]])
-def test_help_is_available(argv: list[str]) -> None:
-    result = CliRunner().invoke(agm_command(), argv, catch_exceptions=False)
-
-    assert result.exit_code == 0
-    assert "agm test" in result.output

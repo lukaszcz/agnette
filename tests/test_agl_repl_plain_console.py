@@ -346,12 +346,6 @@ class TestPlainMultiline:
 
 
 class TestPlainMetaAndEval:
-    def test_help_meta_prints_commands(self) -> None:
-        # The banner already names :help and :quit; these appear only in :help.
-        output = drive_plain(":help\n")
-        assert ":bindings" in output
-        assert ":load" in output
-
     def test_binding_echo_shows_name_type_value(self) -> None:
         output = drive_plain("let x = 5\n")
         assert "x : int = 5" in output

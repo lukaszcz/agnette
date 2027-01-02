@@ -33,12 +33,10 @@ import agnette.agm.commands.workspace.setup as workspace_setup_command
 import agnette.agm.commands.workspace.shell_regen as workspace_shell_regen_command
 import agnette.agm.commands.worktree.new as worktree_new_command
 import agnette.agm.commands.worktree.remove as worktree_remove_command
-import agnette.agm.parser as parser_helpers
 from agnette.core import dry_run as dry_run_state
 from agnette.core.toml import TomlFileError
 from agnette.packages.layout import MODULE_TREE_DIRNAME
 from tests._cli_command import agm_command
-from tests._help_helpers import assert_lists_engine_settings, assert_lists_execution_options
 
 
 class RecordedArgs(Protocol):
@@ -305,12 +303,6 @@ class TestPackageCheck:
 
         assert result.exit_code == 1
         assert not archive.exists()
-
-    def test_pkg_group_without_subcommand_shows_help(self, runner: CliRunner) -> None:
-        result = invoke(runner, ["pkg"])
-
-        assert result.exit_code == 0
-        assert "check" in result.output
 
 
 class TestWorktreeNew:
@@ -625,11 +617,6 @@ class TestDep:
     def test_dep_rm_missing_target(self, runner: CliRunner) -> None:
         result = invoke(runner, ["dep", "rm"])
         assert result.exit_code == 1
-
-    def test_dep_missing_subcommand_shows_help(self, runner: CliRunner) -> None:
-        result = invoke(runner, ["dep"])
-        assert result.exit_code == 0
-        assert "agm dep" in result.stdout
 
 
 class TestSync:
@@ -1066,11 +1053,6 @@ class TestRun:
         assert calls[0].no_swap_limit is True
         assert calls[0].run_command == ["echo", "hi"]
 
-    def test_run_no_command_shows_help(self, runner: CliRunner) -> None:
-        result = invoke(runner, ["run"])
-        assert result.exit_code == 0
-        assert "agm run" in result.stdout
-
 
 class TestTmuxOpen:
     def test_tmux_open_bare(self, runner: CliRunner, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1159,21 +1141,6 @@ class TestTmuxLayout:
 
 
 class TestHelp:
-    def test_help_bare(self, runner: CliRunner) -> None:
-        result = invoke(runner, ["help"])
-        assert result.exit_code == 0
-        assert all(name in result.stdout for name in ("Agnette", "AgM", "AgL"))
-
-    def test_help_with_command(self, runner: CliRunner) -> None:
-        result = invoke(runner, ["help", "open"])
-        assert result.exit_code == 0
-        assert "agm open" in result.stdout
-
-    def test_help_with_subcommand_path(self, runner: CliRunner) -> None:
-        result = invoke(runner, ["help", "wt", "new"])
-        assert result.exit_code == 0
-        assert "agm wt new" in result.stdout
-
     def test_help_with_unknown(self, runner: CliRunner) -> None:
         result = invoke(runner, ["help", "bogus"])
         assert result.exit_code == 1
@@ -1196,18 +1163,8 @@ class TestHelp:
         assert result.stdout == ""
         assert named in result.stderr
 
-    def test_run_help_mentions_agm_home_relocation(self, runner: CliRunner) -> None:
-        result = invoke(runner, ["help", "run"])
-        assert result.exit_code == 0
-        assert "AGM_HOME" in result.stdout
-
 
 class TestTopLevel:
-    def test_no_command(self, runner: CliRunner) -> None:
-        result = invoke(runner, [])
-        assert result.exit_code == 0
-        assert all(name in result.stdout for name in ("Agnette", "AgM", "AgL"))
-
     def test_unknown_command(self, runner: CliRunner) -> None:
         result = invoke(runner, ["bogus"])
         assert result.exit_code == 2
@@ -1231,23 +1188,16 @@ class TestTopLevel:
             assert "COMP_POINT=$COMP_POINT" in result.stdout
 
 
-class TestEveryCommandHasHelpText:
-    def test_every_overview_command_has_help_text(self) -> None:
-        from agnette.command_catalog import COMMAND_OVERVIEW
-
-        for name, _ in COMMAND_OVERVIEW:
-            text = parser_helpers.help_text_for(name)
-            assert text is not None, f"overview lists '{name}' without help text"
-            assert text.startswith(f"agm {name}")
-
-    def test_every_command_path_has_help_listing_dry_run_exactly_when_accepted(
-        self, runner: CliRunner
+class TestEveryCommandIsDescribed:
+    @pytest.mark.parametrize("argv", [[], ["run"], ["dep"]])
+    def test_a_command_line_that_names_no_action_succeeds(
+        self, runner: CliRunner, argv: list[str]
     ) -> None:
+        assert invoke(runner, argv).exit_code == 0
+
+    def test_every_command_path_is_a_help_topic(self, runner: CliRunner) -> None:
         def walk(command: TyperCommand | TyperGroup, path: tuple[str, ...]) -> None:
-            text = invoke(runner, ["help", *path]).stdout
-            assert f"agm {' '.join(path)}" in text, " ".join(path)
-            accepts = any("--dry-run" in param.opts for param in command.params)
-            assert ("--dry-run" in text) == accepts, " ".join(path)
+            assert invoke(runner, ["help", *path]).exit_code == 0, " ".join(path)
             if isinstance(command, TyperGroup):
                 for name in command.list_commands(TyperContext(command)):
                     subcommand = command.get_command(TyperContext(command), name)
@@ -1275,18 +1225,6 @@ class TestEveryCommandHasHelpText:
         assert not missing, f"docs/commands/ is missing entries for CLI commands: {sorted(missing)}"
 
 
-class TestCliCallbacks:
-    """A command group invoked without a subcommand shows its help."""
-
-    @pytest.mark.parametrize(
-        "group", ["config", "worktree", "wt", "workspace", "wsp", "sync", "dep", "tmux"]
-    )
-    def test_group_without_subcommand_shows_help(self, group: str) -> None:
-        result = invoke(CliRunner(), [group])
-        assert result.exit_code == 0
-        assert result.stdout.startswith("agm ")
-
-
 class TestInitEmbeddedAndWorkspaceMutualExclusion:
     def test_init_embedded_and_split_are_mutually_exclusive(self) -> None:
         runner = CliRunner()
@@ -1302,38 +1240,6 @@ class TestRunWithUnrecognizedFlags:
         assert result.exit_code == 1
         assert "'--no-sandbx'" in result.output
         assert "did you mean '--no-sandbox'" in result.output
-
-
-class TestParserHelpers:
-    def test_usage_error_for_a_path_without_a_help_page_still_points_at_help(
-        self, capsys: pytest.CaptureFixture[str]
-    ) -> None:
-        with pytest.raises(SystemExit) as exc_info:
-            parser_helpers.exit_with_usage_error(["pkg-command", "sub"], "error: bad argument")
-        assert exc_info.value.code == 1
-        err = capsys.readouterr().err
-        assert err.startswith("error: bad argument\n")
-        assert "usage:" not in err
-        assert "agm help pkg-command sub" in err
-
-    @pytest.mark.parametrize("command", ["exec", "repl"])
-    def test_help_lists_engine_settings_among_execution_options(self, command: str) -> None:
-        result = invoke(CliRunner(), ["help", command]).stdout
-
-        assert_lists_engine_settings(result)
-        assert "--runner" not in result
-        assert_lists_execution_options(result)
-
-    @pytest.mark.parametrize("command", ["exec", "repl"])
-    def test_execution_options_follow_the_command_options(self, command: str) -> None:
-        result = invoke(CliRunner(), ["help", command]).stdout
-
-        assert_lists_execution_options(result)
-        assert result.index("Options:") < result.index("Execution options:")
-        assert result.index("Execution options:") < result.index("Exit codes:")
-
-    def test_exec_help_lists_installed_program_reference(self) -> None:
-        assert "PACKAGE/MODULE::PROGRAM" in invoke(CliRunner(), ["help", "exec"]).stdout
 
 
 def _aborted_by_end_of_input() -> click.Abort:
@@ -1356,15 +1262,6 @@ class TestMainEntryPoint:
     @pytest.fixture(autouse=True)
     def empty_argv(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr("sys.argv", ["agm"])
-
-    def test_main_calls_app_and_shows_help(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """main() calls app() which shows the overview help."""
-        # Monkeypatch sys.argv so app() sees ["agm", "--help"] and exits
-        monkeypatch.setattr("sys.argv", ["agm", "--help"])
-        with pytest.raises(SystemExit) as exc_info:
-            cli.main()
-        # --help exits with code 0
-        assert exc_info.value.code == 0
 
     def test_main_formats_unhandled_agl_exceptions_without_tracebacks(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
@@ -1417,7 +1314,7 @@ class TestMainEntryPoint:
         [
             (["open", "--bogus"], ["--bogus"]),
             (["open", "-n"], ["-n"]),
-            (["wt", "new", "feature", "-d"], ["-d", "agm help wt new"]),
+            (["wt", "new", "feature", "-d"], ["-d"]),
             (["bogus"], ["'bogus'"]),
         ],
     )

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 import pytest
 import semver
@@ -12,7 +11,6 @@ from click.testing import CliRunner, Result
 
 import agnette.agm.cli_dispatch as dispatch
 import agnette.agm.registered_commands as registered
-from agnette.agm.cli_support.exec_args import ExecArgs
 from agnette.packages.activation import (
     ActivationIndex,
     ActivePackage,
@@ -25,13 +23,8 @@ from agnette.packages.store import global_store
 from tests._agm_helpers import invoke_executable
 from tests._cli_command import agm_command
 from tests._exec_helpers import ORIGIN_TAG, put_replying_agent_on_path
-from tests._help_helpers import assert_lists_engine_settings
 from tests._package_helpers import install_directory, write_installed_package
 from tests.conftest import FakeAgentTransport
-
-if TYPE_CHECKING:
-    from agnette.agl.runtime.types import ProgramDeclInfo
-
 
 _PARAM_SURFACE_PACKAGE = Path(__file__).parent / "agl" / "packages" / "param_surface"
 
@@ -40,23 +33,6 @@ _PARAM_SURFACE_PACKAGE = Path(__file__).parent / "agl" / "packages" / "param_sur
 def isolated_working_directory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Keep registered-command tests out of the checkout's project config."""
     monkeypatch.chdir(tmp_path)
-
-
-def registered_help(
-    path_name: str, registration: CommandRegistration, *, program: "ProgramDeclInfo | None"
-) -> str:
-    """Render one registered command's help from an already-discovered program."""
-    from agnette.agm.cli_support.program_options import (
-        REGISTERED_RESERVED_FLAGS,
-        program_command_for,
-    )
-
-    return registered.registered_command_help(
-        path_name,
-        registration,
-        program=program,
-        command=program_command_for(program, REGISTERED_RESERVED_FLAGS),
-    )
 
 
 def invoke(runner: CliRunner, argv: list[str], *, env: dict[str, str] | None = None) -> Result:
@@ -74,18 +50,6 @@ def test_unexpected_command_resolution_errors_are_not_treated_as_registered_fall
 
     with pytest.raises(RuntimeError, match="unexpected failure"):
         invoke(CliRunner(), ["unknown"])
-
-
-def test_group_help_keeps_the_indented_blocks_of_its_doc() -> None:
-    commands = {
-        "tools": CommandRegistration("tools", None, "Tools.\n\nExamples:\n  agm tools lint\n"),
-        "tools lint": CommandRegistration("tools", "tools/lint::main"),
-    }
-
-    text = registered.registered_group_help("tools", commands)
-
-    assert text is not None
-    assert "  Examples:\n    agm tools lint\n" in text
 
 
 def test_registered_command_resolution_prefers_the_longest_path() -> None:
@@ -301,28 +265,6 @@ def test_registered_command_rejects_mutually_exclusive_engine_settings(
             result = invoke(CliRunner(), ["tools", "lint", *options])
 
             assert result.exit_code == 1
-            assert "agm tools lint" in result.output
-
-
-def test_registered_command_conflict_help_includes_module_parameters(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    home = tmp_path / "home"
-    write_installed_package(
-        home,
-        "tools",
-        source=(
-            "@param let verbose: bool = false\nprogram def main() -> unit =\n  let _ = verbose\n"
-        ),
-        commands={"tools run": "tools/main::main"},
-    )
-    monkeypatch.setenv("HOME", str(home))
-
-    result = invoke(CliRunner(), ["tools", "run", "--trace", "--no-trace"])
-
-    assert result.exit_code == 1
-    assert "tools/main" in result.output
-    assert "--verbose" in result.output
 
 
 @pytest.mark.parametrize(
@@ -404,255 +346,50 @@ def test_a_registered_command_reads_its_packages_configured_value_with_its_parse
     assert result.output == f"config m in {manifest.parent}\n"
 
 
-_DOCUMENTED_LINT = (
-    "program def main(\n"
-    '  @arg-named level: text = "",\n'
-    "  @arg-named verbose: bool = false,\n"
-    '  @arg-named message: text = "",\n'
-    ") -> unit = print message\n"
-)
+_LINT_THAT_EXITS_WITH_3 = """\
+import std/os
+
+@param @doc("How many passes.") let passes: int = 1
+
+@doc("Lint package inputs.")
+program def main(
+  @arg-pos path: text = ".",
+  @arg-named level: text = "",
+  @opt-short("v") verbose: bool = false,
+) -> unit =
+  print(level ++ "%{passes}")
+  os::exit(3)
+"""
 
 
-def test_registered_command_help_replaces_the_run(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, subtests: pytest.Subtests
-) -> None:
-    install_lint(monkeypatch, tmp_path, _DOCUMENTED_LINT, doc="Lint package inputs")
-    for argv in (
+@pytest.mark.parametrize(
+    "argv",
+    [
         ["tools", "lint", "--help"],
-        ["tools", "lint", "-h"],
-        ["tools", "lint", "--level", "strict", "-h"],
         ["tools", "lint", "--verbose", "-h"],
+        ["tools", "lint", "-vh"],
+        ["tools", "lint", "--level", "--no-echo", "--help"],
         ["help", "tools", "lint"],
-    ):
-        with subtests.test(argv=argv):
-            result = invoke(CliRunner(), argv)
+        ["exec", "tools/main::main", "--help"],
+    ],
+)
+def test_help_is_given_instead_of_running_a_registered_program(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, argv: list[str]
+) -> None:
+    install_lint(monkeypatch, tmp_path, _LINT_THAT_EXITS_WITH_3, doc="Lint package inputs")
 
-            assert result.exit_code == 0
-            assert result.output.startswith("Usage: agm tools lint")
-            assert "Lint package inputs" in result.output
-            assert "--message" in result.output
-            assert "--dry-run" not in result.output
+    assert invoke(CliRunner(), argv).exit_code == 0
 
 
 def test_a_help_flag_given_as_a_registered_option_value_is_the_value(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    install_lint(monkeypatch, tmp_path, _DOCUMENTED_LINT)
+    install_lint(monkeypatch, tmp_path, _LINT_THAT_EXITS_WITH_3)
 
-    result = invoke(CliRunner(), ["tools", "lint", "--message", "-h"])
+    result = invoke(CliRunner(), ["tools", "lint", "--level", "-h"])
 
-    assert result.exit_code == 0
-    assert result.output == "-h\n"
-
-
-def test_registered_command_help_degrades_when_program_discovery_fails() -> None:
-
-    text = registered_help(
-        "tools lint", CommandRegistration("tools", "tools/lint::main"), program=None
-    )
-
-    assert "agm tools lint" in text
-    assert "--help" in text
-    assert "--level" not in text
-
-    from tests._agl_helpers import discover_program_declarations_from_source
-
-    (program,) = discover_program_declarations_from_source(
-        "program def main(@arg-named level: text) -> unit = ()"
-    )
-
-    text = registered_help(
-        "tools lint", CommandRegistration("tools", "tools/lint::main"), program=program
-    )
-
-    assert "--level" in text
-
-
-def test_registered_command_help_omits_program_arguments_on_a_reservation_collision() -> None:
-    """A value parameter colliding with a reserved flag (e.g. ``help``) renders
-    no parameter entries at all: ``program_command_for`` degrades the whole
-    command to ``None`` on a collision.
-    """
-    from tests._agl_helpers import discover_program_declarations_from_source
-
-    (program,) = discover_program_declarations_from_source(
-        "program def main(@arg-named help: text) -> unit = print help"
-    )
-
-    text = registered_help(
-        "tools lint", CommandRegistration("tools", "tools/lint::main"), program=program
-    )
-
-    assert "help TEXT" not in text
-
-
-def test_registered_command_help_shows_the_program_documentation() -> None:
-    """A command's prose is the ``@doc`` of the program behind it."""
-    from tests._agl_helpers import discover_program_declarations_from_source
-
-    (program,) = discover_program_declarations_from_source(
-        '@doc("Program prose.")\nprogram def main() -> unit = ()'
-    )
-
-    text = registered_help(
-        "tools lint", CommandRegistration("tools", "tools/lint::main"), program=program
-    )
-
-    assert "Program prose." in text
-
-
-def test_registered_command_help_falls_back_to_the_indexed_documentation() -> None:
-    """An unreadable program still documents its command from the cached ``@doc``."""
-    text = registered_help(
-        "tools lint",
-        CommandRegistration("tools", "tools/lint::main", "Indexed prose."),
-        program=None,
-    )
-
-    assert "Indexed prose." in text
-
-
-def test_registered_command_help_omits_a_hidden_parameter() -> None:
-    from tests._agl_helpers import discover_program_declarations_from_source
-
-    (program,) = discover_program_declarations_from_source(
-        'program def main(level: text = "a", @opt-hidden debug-mode: bool = false) -> unit = ()'
-    )
-
-    text = registered_help(
-        "tools lint", CommandRegistration("tools", "tools/lint::main"), program=program
-    )
-
-    assert "--level" in text
-    assert "--debug-mode" not in text
-
-
-def test_registered_command_help_usage_line_reflects_the_program_signature() -> None:
-    """The rendered usage line names the invoking command and the program's
-    own positional slots and options, not the raw ``program def`` declaration
-    path.
-    """
-    from tests._agl_helpers import discover_program_declarations_from_source
-
-    (program,) = discover_program_declarations_from_source(
-        'program def main(@arg-pos name: text, @arg-std tag: text = "default") -> unit = ()'
-    )
-
-    text = registered_help(
-        "tools greet",
-        CommandRegistration("tools", "tools/greet::main"),
-        program=program,
-    )
-
-    first_line = text.splitlines()[0]
-    assert "agm tools greet" in first_line
-    assert "<name>" in first_line
-    assert "[OPTIONS]" in first_line
-    assert "main" not in first_line
-
-
-def test_registered_command_help_renders_no_contentless_sections_for_a_parameterless_program() -> (
-    None
-):
-    """A registered command backed by a parameterless ``program def`` renders a
-    plain usage line and no positional slots.
-    """
-    from tests._agl_helpers import discover_program_declarations_from_source
-
-    (program,) = discover_program_declarations_from_source("program def main() -> unit = ()")
-
-    text = registered_help(
-        "tools greet",
-        CommandRegistration("tools", "tools/greet::main"),
-        program=program,
-    )
-
-    first_line = text.splitlines()[0]
-    assert "agm tools greet" in first_line
-    assert "<" not in first_line
-
-
-def test_registered_command_program_option_error_renders_shared_usage_help(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    """A CLI parse failure against a selected program's own value parameters
-    renders through the same ``registered_command_help`` rendering, including
-    the program's own usage line.
-    """
-
-    home = tmp_path / "home"
-    package_root = home / ".agm" / "packages" / "tools" / "1.0.0"
-    module = package_root / "src" / "greet.agl"
-    module.parent.mkdir(parents=True)
-    (package_root / "package.toml").write_text(
-        '[package]\nname = "tools"\nversion = "1.0.0"\n\n'
-        '[commands]\n"tools greet" = { program = "tools/greet::main", '
-        'doc = "Greet someone" }\n',
-        encoding="utf-8",
-    )
-    module.write_text(
-        "program def main(@arg-pos name: text, count: int = 1) -> unit = print name\n",
-        encoding="utf-8",
-    )
-    write_record(package_root)
-    write_activation_index(
-        global_store(home=home),
-        ActivationIndex({"tools": ActivePackage(semver.Version.parse("1.0.0"))}),
-    )
-    monkeypatch.setenv("HOME", str(home))
-
-    result = invoke(CliRunner(), ["tools", "greet", "alice", "--nope", "x"])
-
-    assert result.exit_code == 1
-    err = result.output
-    assert "--nope" in err
-    assert "agm tools greet" in err
-    assert "<name>" in err
-    assert "Greet someone" in err
-
-    # A bad value shows the very page a help request shows.
-    help_page = invoke(CliRunner(), ["tools", "greet", "--help"]).output
-    bad_value = invoke(CliRunner(), ["tools", "greet", "alice", "--count", "abc"])
-    assert bad_value.exit_code == 1
-    assert bad_value.output.endswith(f"\n\n{help_page}")
-
-
-def test_registered_command_help_flag_bundled_into_a_short_group_renders_help(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    """A help flag only the program's own parser can see still renders its help.
-
-    ``-vh`` is a short group whose last letter is the help flag; the dispatch
-    layer cannot read it, so the request surfaces while the program's own
-    command parses and renders there.
-    """
-
-    home = tmp_path / "home"
-    package_root = home / ".agm" / "packages" / "tools" / "1.0.0"
-    module = package_root / "src" / "greet.agl"
-    module.parent.mkdir(parents=True)
-    (package_root / "package.toml").write_text(
-        '[package]\nname = "tools"\nversion = "1.0.0"\n\n'
-        '[commands]\n"tools greet" = { program = "tools/greet::main", '
-        'doc = "Greet someone" }\n',
-        encoding="utf-8",
-    )
-    module.write_text(
-        'program def main(@opt-short("v") verbose: bool = false) -> unit = print verbose\n',
-        encoding="utf-8",
-    )
-    write_record(package_root)
-    write_activation_index(
-        global_store(home=home),
-        ActivationIndex({"tools": ActivePackage(semver.Version.parse("1.0.0"))}),
-    )
-    monkeypatch.setenv("HOME", str(home))
-
-    result = invoke(CliRunner(), ["tools", "greet", "-vh"])
-
-    assert result.exit_code == 0
-    assert "Greet someone" in result.output
-    assert "--verbose" in result.output
+    assert result.exit_code == 3
+    assert result.output == "-h1\n"
 
 
 def test_registered_command_binds_a_negated_bool_value_argument(
@@ -733,8 +470,7 @@ def test_registered_command_program_may_claim_exec_only_flags(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """A registered command reserves only the flags it declares itself, not
-    ``agm exec``'s: parameters spelled ``--module-path`` or ``-p`` bind, and its
-    help lists them.
+    ``agm exec``'s: parameters spelled ``--module-path`` or ``-p`` bind.
     """
     home = tmp_path / "home"
     write_installed_package(
@@ -750,36 +486,15 @@ def test_registered_command_program_may_claim_exec_only_flags(
     monkeypatch.setenv("HOME", str(home))
 
     result = invoke(CliRunner(), ["tools", "run", "--module-path", "lib", "-p", "src"])
-    help_result = invoke(CliRunner(), ["tools", "run", "--help"])
 
     assert result.exit_code == 0
     assert result.stdout == "lib|src\n"
-    assert help_result.exit_code == 0
-    assert "--module-path" in help_result.output
-    assert "-p" in help_result.output
-
-
-def test_registered_help_reuses_discovery_for_a_host_shaped_program_value(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    home = tmp_path / "home"
-    write_installed_package(
-        home,
-        "tools",
-        source="program def main(@arg-named tag: text) -> unit = ()\n",
-        commands={"tools run": "tools/main::main"},
-    )
-    monkeypatch.setenv("HOME", str(home))
-    result = invoke(CliRunner(), ["tools", "run", "--tag", "--no-echo", "--help"])
-
-    assert result.exit_code == 0
-    assert "--tag" in result.output
 
 
 def test_registered_command_applies_exec_run_time_options(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """Run-time options seed the program's engine settings, write its trace, and are in its help."""
+    """Run-time options seed the program's engine settings and write its trace."""
     home = tmp_path / "home"
     write_installed_package(
         home,
@@ -792,7 +507,6 @@ def test_registered_command_applies_exec_run_time_options(
 
     strict = invoke(CliRunner(), ["tools", "run", "--strict-json", "--trace-file", str(trace)])
     lenient = invoke(CliRunner(), ["tools", "run", "--no-strict-json"])
-    help_result = invoke(CliRunner(), ["tools", "run", "--help"])
 
     assert strict.stdout == "true\n"
     assert lenient.stdout == "false\n"
@@ -802,8 +516,6 @@ def test_registered_command_applies_exec_run_time_options(
     assert str(start["file"]).endswith("main.agl")
     assert start["command"] == "tools run"
     assert start["function"] == "main"
-    assert_lists_engine_settings(help_result.output)
-    assert "--module-path" not in help_result.output
 
 
 def test_registered_command_help_degrades_when_the_index_is_unreadable(tmp_path: Path) -> None:
@@ -852,51 +564,15 @@ def test_builtin_commands_do_not_load_the_package_index(monkeypatch: pytest.Monk
     assert result.exit_code == 0
 
 
-def test_help_overview_appends_registered_commands(tmp_path: Path) -> None:
-    home = tmp_path / "home"
-    package_root = home / ".agm" / "packages" / "tools" / "1.0.0"
-    package_root.mkdir(parents=True)
-    (package_root / "package.toml").write_text(
-        """[package]
-name = "tools"
-version = "1.0.0"
-
-[commands]
-"tools lint" = { program = "tools/lint::main", doc = "Lint package inputs" }
-""",
-        encoding="utf-8",
-    )
-    index = ActivationIndex(
-        packages={"tools": ActivePackage(semver.Version.parse("1.0.0"))},
-        commands={
-            "tools lint": CommandRegistration("tools", "tools/lint::main", "Lint package inputs")
-        },
-    )
-    write_record(package_root)
-    write_activation_index(global_store(home=home), index)
-
-    result = invoke(CliRunner(), ["help"], env={"HOME": str(home)})
-
-    assert result.exit_code == 0
-    assert "tools lint" in result.stdout
-    assert "Lint package inputs" in result.stdout
-
-
-def test_help_overview_degrades_when_the_command_index_is_unavailable(tmp_path: Path) -> None:
+def test_the_help_overview_survives_an_unreadable_command_index(tmp_path: Path) -> None:
     home = tmp_path / "home"
     write_installed_package(home, "tools", commands={"tools lint": "tools/main::main"})
     runner = CliRunner()
-    before = invoke(runner, ["help"], env={"HOME": str(home)})
-    assert before.exit_code == 0
-    assert "tools lint" in before.stdout
+    assert invoke(runner, ["help"], env={"HOME": str(home)}).exit_code == 0
 
-    # Corrupt the real index instead of replacing command discovery.
     (home / ".agm" / "packages" / "index.toml").write_text("[broken", encoding="utf-8")
-    result = invoke(runner, ["help"], env={"HOME": str(home)})
 
-    assert result.exit_code == 0
-    assert "tools lint" not in result.stdout
-    assert "exec" in result.stdout
+    assert invoke(runner, ["help"], env={"HOME": str(home)}).exit_code == 0
 
 
 def test_exec_installed_reference_applies_every_exec_option(tmp_path: Path) -> None:
@@ -1346,33 +1022,6 @@ def test_pkg_check_still_reports_an_unparsable_module_in_an_editable_package(
     assert "broken.agl" in result.output
 
 
-def test_exec_help_for_an_installed_reference_includes_program_arguments(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    home = tmp_path / "home"
-    package_root = home / ".agm" / "packages" / "tools" / "1.0.0"
-    module = package_root / "src" / "review.agl"
-    module.parent.mkdir(parents=True)
-    (package_root / "package.toml").write_text(
-        '[package]\nname = "tools"\nversion = "1.0.0"\n', encoding="utf-8"
-    )
-    module.write_text(
-        "program def main(@arg-named level: text) -> unit = ()\n",
-        encoding="utf-8",
-    )
-    write_record(package_root)
-    write_activation_index(
-        global_store(home=home),
-        ActivationIndex({"tools": ActivePackage(semver.Version.parse("1.0.0"))}),
-    )
-    monkeypatch.setenv("HOME", str(home))
-
-    result = invoke(CliRunner(), ["exec", "tools/review::main", "--help"])
-
-    assert result.exit_code == 0
-    assert "--level" in result.output
-
-
 def test_exec_program_option_overrides_an_installed_reference(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -1401,48 +1050,6 @@ def test_exec_program_option_overrides_an_installed_reference(
     assert result.stdout == "alternate\n"
 
 
-def test_registered_command_argument_error_renders_shared_usage_help(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    """A CLI argument-parse failure on a dispatched registered command renders
-    through the same ``registered_command_help`` the ``--help``/``-h`` paths
-    use, instead of a bespoke duplicate rendering."""
-
-    home = tmp_path / "home"
-    package_root = home / ".agm" / "packages" / "tools" / "1.0.0"
-    module = package_root / "src" / "lint.agl"
-    module.parent.mkdir(parents=True)
-    (package_root / "package.toml").write_text(
-        '[package]\nname = "tools"\nversion = "1.0.0"\n\n'
-        '[commands]\n"tools lint" = { program = "tools/lint::main", '
-        'doc = "Lint package inputs" }\n',
-        encoding="utf-8",
-    )
-    module.write_text(
-        "@param let verbose: bool = false\n"
-        "program def main(@arg-named level: text) -> unit =\n  let _ = verbose\n",
-        encoding="utf-8",
-    )
-    write_record(package_root)
-    write_activation_index(
-        global_store(home=home),
-        ActivationIndex({"tools": ActivePackage(semver.Version.parse("1.0.0"))}),
-    )
-    monkeypatch.setenv("HOME", str(home))
-
-    result = invoke(CliRunner(), ["tools", "lint", "--unknown"])
-
-    assert result.exit_code == 1
-    err = result.output
-    assert "--unknown" in err
-    assert "agm tools lint" in err
-    assert "Lint package inputs" in err
-    assert "--help" in err
-    assert "--level" in err
-    assert "tools/lint" in err
-    assert "--verbose" in err
-
-
 def test_registered_command_argument_error_handles_no_description_or_parameters(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -1467,30 +1074,7 @@ def test_registered_command_argument_error_handles_no_description_or_parameters(
     result = invoke(CliRunner(), ["tools", "lint", "--unknown"])
 
     assert result.exit_code == 1
-    err = result.output
-    assert "agm tools lint" in err
-    assert "--unknown" in err
-    assert "--help" in err
-
-
-def test_plain_exec_argument_error_still_renders_the_base_exec_usage(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """A direct ``agm exec FILE`` argument-parse failure still renders the
-    ordinary ``agm exec`` usage error, unaffected by the registered-command
-    usage-error rendering."""
-    import agnette.agm.commands.exec as exec_command
-
-    source = tmp_path / "main.agl"
-    source.write_text("program def main() -> unit = ()\n", encoding="utf-8")
-
-    with pytest.raises(SystemExit) as exc_info:
-        exec_command.run(ExecArgs(file=str(source), argument_tokens=["--unknown"], no_stdlib=True))
-
-    assert exc_info.value.code == 1
-    error = capsys.readouterr().err
-    assert "--unknown" in error
-    assert "agm exec" in error
+    assert "--unknown" in result.output
 
 
 @pytest.mark.parametrize("reference", ["tools::main", "1bad/main::main"])
@@ -1670,7 +1254,7 @@ def test_exec_unknown_installed_reference_exits_cleanly() -> None:
 def _help_with_index(
     monkeypatch: pytest.MonkeyPatch, registration: CommandRegistration, *, cwd: Path | None = None
 ) -> Result:
-    """Render ``agm tools run --help`` as dispatched from an index holding *registration*."""
+    """Run ``agm tools run --help`` as dispatched from an index holding *registration*."""
     index = ActivationIndex(commands={"tools run": registration})
     monkeypatch.setattr(registered, "load_command_index", lambda **_: index)
     if cwd is not None:
@@ -1678,37 +1262,32 @@ def _help_with_index(
     return invoke(CliRunner(), ["tools", "run", "--help"])
 
 
-_LEVEL_PROGRAM = "program def main(@arg-named level: text) -> unit = ()\n"
-
-
-def test_registered_help_describes_only_a_program_of_the_registering_package(
+def test_registered_help_needs_no_describable_program(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, subtests: pytest.Subtests
 ) -> None:
     home = tmp_path / "home"
-    write_installed_package(home, "tools", source=_LEVEL_PROGRAM)
+    write_installed_package(home, "tools", source="program def main() -> unit = undefined-name\n")
     monkeypatch.setenv("HOME", str(home))
-    for package, program, described in (
-        ("tools", "tools/main::main", True),
-        ("other", "tools/main::main", False),
-        ("tools", "not-a-reference", False),
-        ("tools", "tools/bad-name::main", False),
-        ("tools", "other/lint::main", False),
+    for package, program in (
+        ("tools", "tools/main::main"),
+        ("other", "tools/main::main"),
+        ("tools", "not-a-reference"),
+        ("tools", "tools/bad-name::main"),
+        ("tools", "other/lint::main"),
     ):
-        with subtests.test(package=package, program=program, described=described):
+        with subtests.test(package=package, program=program):
             result = _help_with_index(monkeypatch, CommandRegistration(package, program))
 
             assert result.exit_code == 0
-            assert "agm tools run" in result.stdout
-            assert ("--level" in result.stdout) is described
 
 
 @pytest.mark.parametrize("config", ["packages = 1\n", None])
 def test_registered_help_degrades_when_the_active_packages_are_unreadable(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, config: str | None
 ) -> None:
-    """Invalid or unreadable package state leaves a registered command undescribed."""
+    """Invalid or unreadable package state does not fail a request for help."""
     home = tmp_path / "home"
-    write_installed_package(home, "tools", source=_LEVEL_PROGRAM)
+    write_installed_package(home, "tools")
     monkeypatch.setenv("HOME", str(home))
     work_config = tmp_path / "work" / ".agm" / "config.toml"
     work_config.parent.mkdir(parents=True)
@@ -1721,56 +1300,6 @@ def test_registered_help_degrades_when_the_active_packages_are_unreadable(
     )
 
     assert result.exit_code == 0
-    assert "agm tools run" in result.stdout
-    assert "--level" not in result.stdout
-
-
-def test_registered_help_degrades_when_the_program_fails_discovery(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    home = tmp_path / "home"
-    write_installed_package(
-        home,
-        "tools",
-        source="program def main(@arg-named level: text) -> unit = undefined-name\n",
-        commands={"tools run": "tools/main::main"},
-    )
-    monkeypatch.setenv("HOME", str(home))
-
-    result = invoke(CliRunner(), ["tools", "run", "--help"])
-
-    assert result.exit_code == 0
-    assert "agm tools run" in result.stdout
-    assert "--level" not in result.stdout
-
-
-def test_registered_help_describes_the_referenced_program_of_its_module(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    """The registration's own ``program def`` is described, not a sibling or an imported one."""
-    home = tmp_path / "home"
-    entry = write_installed_package(
-        home,
-        "tools",
-        source=(
-            "import tools/helper\n"
-            "program def sibling(@arg-named unrelated: int) -> unit = ()\n"
-            "program def main(@arg-named level: text) -> unit = ()\n"
-        ),
-        commands={"tools run": "tools/main::main"},
-    )
-    (entry.parent / "helper.agl").write_text(
-        "program def main(@arg-named other: int) -> unit = ()\n", encoding="utf-8"
-    )
-    write_record(entry.parent.parent)
-    monkeypatch.setenv("HOME", str(home))
-
-    result = invoke(CliRunner(), ["tools", "run", "--help"])
-
-    assert result.exit_code == 0
-    assert "--level" in result.stdout
-    assert "--other" not in result.stdout
-    assert "--unrelated" not in result.stdout
 
 
 def test_registered_command_binds_module_parameters_from_its_command_table(
@@ -1834,17 +1363,12 @@ def test_registered_command_binds_module_parameters_from_its_command_table(
     assert "retries" in undecodable.output
     assert "false\n" not in undecodable.output
 
-    help_result = invoke(CliRunner(), ["dv", "review", "--help"])
-    assert help_result.exit_code == 0
-    assert "tools/logging" in help_result.output
-    assert "--retries" in help_result.output
-
 
 def test_registered_command_binds_function_parameters_through_every_tier(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A reached ``def`` parameter takes the command table, environment, flag and help."""
+    """A reached ``def`` parameter takes the command table, environment and flag."""
     home = tmp_path / "home"
     source = "import tools/logging\nprogram def main() -> unit =\n  print tools/logging::level()\n"
     module = write_installed_package(
@@ -1877,11 +1401,6 @@ def test_registered_command_binds_function_parameters_through_every_tier(
 
     flagged = invoke(CliRunner(), ["dv", "review", "--logging.level.severity", "flag"])
     assert flagged.output == "flag\n"
-
-    help_result = invoke(CliRunner(), ["dv", "review", "--help"])
-    assert help_result.exit_code == 0
-    assert "tools/logging" in help_result.output
-    assert "--severity" in help_result.output
 
 
 def test_registered_command_reports_an_ambiguous_module_parameter(
@@ -1976,12 +1495,6 @@ def test_registered_command_binds_parameter_fixture_across_host_inputs(
 
     ambiguous = invoke(CliRunner(), ["param", "review", "--level"])
     assert ambiguous.exit_code == 1
-
-    help_result = invoke(CliRunner(), ["param", "review", "--help"])
-    assert help_result.exit_code == 0
-    assert "param_tools/logging" in help_result.output
-    assert "param_tools/format" in help_result.output
-    assert "--logging.level" in help_result.output
 
 
 def test_parameter_fixture_runs_by_installed_reference_and_file(

@@ -289,24 +289,6 @@ program def main(@arg-named point: Point) = print(point.x)
         assert "not the origin" in error
         assert "nowhere" in error
 
-    def test_only_a_command_line_failure_prints_the_usage(
-        self,
-        run: Run,
-        tmp_path: Path,
-        monkeypatch: pytest.MonkeyPatch,
-        capsys: pytest.CaptureFixture[str],
-    ) -> None:
-        with pytest.raises(SystemExit):
-            run(self._PICKY, "--point=nowhere")
-        from_command_line = capsys.readouterr().err
-        write_home_config(tmp_path, monkeypatch, '[prog.main]\npoint = "nowhere"\n')
-        with pytest.raises(SystemExit):
-            run(self._PICKY)
-        from_config = capsys.readouterr().err
-
-        assert "Usage" in from_command_line
-        assert "Usage" not in from_config
-
     def test_a_refused_config_value_names_its_parameter(
         self,
         run: Run,

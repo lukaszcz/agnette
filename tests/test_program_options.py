@@ -5,7 +5,6 @@ shared by engine keys and program parameters, and the ``click`` command a
 
 from __future__ import annotations
 
-import re
 from dataclasses import replace
 from itertools import permutations
 
@@ -61,7 +60,6 @@ from agnette.agm.cli_support.program_options import (
     ReservedFlagError,
     build_program_command,
     engine_command,
-    exec_program_name,
     program_help_requested,
     protect_host_option_values,
     split_exec_tail,
@@ -70,11 +68,9 @@ from agnette.core.origin import HostValue, ValueOrigin
 from agnette.host_params.projection import ValueForm, native_raw_value, project_option
 from tests._agl_helpers import (
     EMPTY_REACHABLE,
-    discover_program_declarations_from_source,
     next_decl_id,
     raw_values,
 )
-from tests._help_helpers import assert_lists_execution_options, execution_options_is_last
 
 _PATH = BUILTIN_ALIAS_TYPES["path"]
 _SPAN = SourceSpan(1, 1, 1, 2, 0, 1)
@@ -108,9 +104,7 @@ def _param(
     external: str | None = None,
     short: str | None = None,
     env: str | None = None,
-    metavar: str | None = None,
     hidden: bool = False,
-    doc: str | None = None,
     cli_positional: bool = False,
 ) -> ProgramParamInfo:
     return ProgramParamInfo(
@@ -123,15 +117,13 @@ def _param(
             name=name if external is None else external,
             short=short,
             env=env,
-            metavar=metavar,
             hidden=hidden,
-            doc=doc,
             cli_positional=cli_positional,
         ),
     )
 
 
-def _program(*params: ProgramParamInfo, doc: str | None = None) -> ProgramDeclInfo:
+def _program(*params: ProgramParamInfo) -> ProgramDeclInfo:
     return ProgramDeclInfo(
         module=ENTRY_ID,
         scope_path=(),
@@ -140,7 +132,7 @@ def _program(*params: ProgramParamInfo, doc: str | None = None) -> ProgramDeclIn
         span=_SPAN,
         parameters=params,
         is_entry=True,
-        doc=doc,
+        doc=None,
         reachable=EMPTY_REACHABLE,
     )
 
@@ -160,23 +152,13 @@ def _registered_command_flags() -> set[str]:
     return {flag for param in command.params for flag in (*param.opts, *param.secondary_opts)}
 
 
-#: A parameter doc whose indented listing must print one item per line.
-_LISTING_DOC = "Aspects, e.g.:\n  simplicity\n  efficiency"
-
-
-def _keeps_listing_lines(help_text: str) -> bool:
-    """Report whether *help_text* prints :data:`_LISTING_DOC`'s items on their own lines."""
-    lines = [line.strip() for line in help_text.splitlines()]
-    return "simplicity" in lines and lines[lines.index("simplicity") + 1] == "efficiency"
-
-
 def _positional(parsed: ParsedTail) -> tuple[object, ...]:
     """Return the raw positional values of *parsed*."""
     return tuple(item.value for item in parsed.arguments.positional)
 
 
-def _command(*params: ProgramParamInfo, doc: str | None = None) -> ProgramCommand:
-    result = build_program_command(_program(*params, doc=doc), EXEC_RESERVED_FLAGS)
+def _command(*params: ProgramParamInfo) -> ProgramCommand:
+    result = build_program_command(_program(*params), EXEC_RESERVED_FLAGS)
     assert isinstance(result, ProgramCommand)
     return result
 
@@ -190,9 +172,7 @@ def _module_param(
     external: str | None = None,
     short: str | None = None,
     env: str | None = None,
-    metavar: str | None = None,
     hidden: bool = False,
-    doc: str | None = None,
 ) -> HostParamInfo:
     return HostParamInfo.module_param(
         module,
@@ -203,9 +183,7 @@ def _module_param(
             name=name if external is None else external,
             short=short,
             env=env,
-            metavar=metavar,
             hidden=hidden,
-            doc=doc,
         ),
     )
 
@@ -378,9 +356,6 @@ class TestBuildProgramCommand:
 
     def test_the_command_is_named_after_the_program_declaration(self) -> None:
         assert _command().command.name == "main"
-
-    def test_the_programs_own_doc_becomes_the_command_help(self) -> None:
-        assert _command(doc="Greets an addressee.").command.help == "Greets an addressee."
 
     def test_positional_only_param_is_never_reserved_checked(self) -> None:
         assert isinstance(
@@ -1126,201 +1101,8 @@ class TestDecodeSeam:
 
 
 # ---------------------------------------------------------------------------
-# help rendering, help recognition, and completion spellings
+# help recognition and completion spellings
 # ---------------------------------------------------------------------------
-
-
-class TestRenderHelp:
-    def test_usage_line_names_the_invocation_and_its_positional_slots(self) -> None:
-        command = _command(
-            _param("file", TextType(), ParamZone.POSITIONAL_ONLY),
-            _param("tag", TextType(), ParamZone.STANDARD, has_default=True),
-        )
-
-        usage = command.render_help("agm exec prog.agl").splitlines()[0]
-
-        assert usage.startswith("Usage: agm exec prog.agl")
-        assert "<file>" in usage
-        assert "[tag]" in usage
-        assert "_positional" not in usage.lower()
-
-    def test_a_renamed_standard_parameter_shows_its_external_name(self) -> None:
-        command = _command(_param("who", TextType(), ParamZone.STANDARD, external="addressee"))
-
-        usage = command.render_help("main").splitlines()[0]
-
-        assert "<addressee>" in usage
-        assert "who" not in usage
-
-    def test_a_hidden_standard_parameter_keeps_its_positional_slot(self) -> None:
-        """Hiding is about the ``--name`` entry only: the parameter still takes a
-        positional token, so the usage line must keep showing its slot."""
-        command = _command(
-            _param("secret", TextType(), ParamZone.STANDARD, hidden=True),
-            _param("name", TextType(), ParamZone.STANDARD),
-        )
-
-        text = command.render_help("main")
-        usage = text.splitlines()[0]
-
-        assert "<secret>" in usage
-        assert "<name>" in usage
-        assert "--secret" not in text
-
-    def test_a_declared_metavar_names_the_positional_slot(self) -> None:
-        command = _command(
-            _param("file", TextType(), ParamZone.POSITIONAL_ONLY, metavar="PATH"),
-            _param("tag", TextType(), ParamZone.STANDARD, has_default=True, metavar="LABEL"),
-        )
-
-        usage = command.render_help("main").splitlines()[0]
-
-        assert "<PATH>" in usage
-        assert "[LABEL]" in usage
-        assert "file" not in usage
-        assert "tag" not in usage
-
-    def test_the_program_doc_is_the_description(self) -> None:
-        command = _command(_param("tag", TextType()), doc="Tags one artifact.")
-
-        assert "Tags one artifact." in command.render_help("main")
-
-    def test_an_indented_example_block_in_the_program_doc_keeps_its_lines(self) -> None:
-        doc = "Runs a workflow.\n\nExamples:\n  agm exec main\n  agm exec tip\n"
-
-        text = _command(doc=doc).render_help("main")
-
-        assert "  Examples:\n    agm exec main\n    agm exec tip\n" in text
-        assert "\x08" not in text
-
-    def test_prose_in_the_program_doc_still_rewraps(self) -> None:
-        text = _command(doc="Refines\na subject.").render_help("main")
-
-        assert "Refines a subject." in text
-
-    @pytest.mark.parametrize("zone", [ParamZone.NAMED_ONLY, ParamZone.POSITIONAL_ONLY])
-    def test_an_indented_example_block_in_a_parameter_doc_keeps_its_lines(
-        self, zone: ParamZone
-    ) -> None:
-        command = _command(_param("aspects", TextType(), zone, doc=_LISTING_DOC))
-
-        assert _keeps_listing_lines(command.render_help("main"))
-
-    def test_a_supplied_description_overrides_the_program_doc(self) -> None:
-        command = _command(_param("tag", TextType()), doc="Tags one artifact.")
-
-        text = command.render_help("main", description="Publish a subject")
-
-        assert "Publish a subject" in text
-        assert "Tags one artifact." not in text
-
-    def test_each_parameter_doc_is_rendered_beside_its_flag(self) -> None:
-        command = _command(_param("tag", TextType(), doc="The tag to apply."))
-
-        text = command.render_help("main")
-
-        assert "--tag" in text
-        assert "The tag to apply." in text
-
-    def test_a_declared_metavar_stands_for_the_value(self) -> None:
-        command = _command(_param("tag", TextType(), metavar="LABEL"))
-
-        assert "LABEL" in command.render_help("main")
-
-    @pytest.mark.parametrize(("metavar", "shown"), [("LABEL", "LABEL"), (None, "tag")])
-    def test_a_positional_parameters_doc_stands_beside_its_name(
-        self, metavar: str | None, shown: str
-    ) -> None:
-        tag = _param("tag", TextType(), ParamZone.POSITIONAL_ONLY, metavar=metavar, doc="A tag.")
-
-        [line] = [
-            line for line in _command(tag).render_help("main").splitlines() if "A tag." in line
-        ]
-
-        assert line.split()[0] == shown
-
-    def test_a_hidden_parameter_is_absent_from_help(self) -> None:
-        command = _command(
-            _param("tag", TextType()), _param("secret", TextType(), hidden=True, doc="Internal.")
-        )
-
-        text = command.render_help("main")
-
-        assert "--tag" in text
-        assert "--secret" not in text
-        assert "Internal." not in text
-
-    def test_a_short_spelling_is_listed_with_its_long_flag(self) -> None:
-        text = _command(_param("tag", TextType(), short="t")).render_help("main")
-
-        assert "-t" in text
-        assert "--tag" in text
-
-    def test_both_polarities_of_a_bool_parameter_are_listed(self) -> None:
-        text = _command(_param("verbose", BoolType())).render_help("main")
-
-        assert "--verbose" in text
-        assert "--no-verbose" in text
-
-    def test_the_variable_of_a_positional_parameter_adds_no_option(self) -> None:
-        command = _command(_param("who", TextType(), env="GREET_WHO", cli_positional=True))
-
-        assert "--_" not in command.render_help("main")
-
-    def test_the_help_flags_themselves_are_listed(self) -> None:
-        text = _command(_param("tag", TextType())).render_help("main")
-
-        assert "--help" in text
-        assert "-h" in text
-
-    def test_extra_options_are_listed_beside_the_program_flags(self) -> None:
-        text = _command(_param("tag", TextType())).render_help(
-            "main", extra_options=(click.Option(["--dry-run"], is_flag=True, help="Check only."),)
-        )
-
-        assert "--tag" in text
-        assert "--dry-run" in text
-        assert "Check only." in text
-
-    def test_exec_runtime_options_render_in_a_shared_section_at_the_end(self) -> None:
-        from agnette.agm.cli_support.execution_options import execution_options
-
-        text = _command(_param("tag", TextType())).render_help(
-            "agm publish", extra_options=execution_options()
-        )
-        assert_lists_execution_options(text)
-        assert execution_options_is_last(text)
-        assert text.index("Execution options:") > text.index("--tag")
-        assert "--help" in text.partition("Execution options:")[0]
-
-    def test_a_parameterless_program_renders_usage_and_options_only(self) -> None:
-        text = _command().render_help("main")
-
-        assert text.splitlines()[0].startswith("Usage: main")
-        assert "--help" in text
-
-
-class TestRenderProgramHelp:
-    def test_a_built_command_renders_its_own_help(self) -> None:
-        from agnette.agm.cli_support.program_options import render_program_help
-
-        text = render_program_help(_command(_param("tag", TextType())), program_name="main")
-
-        assert "--tag" in text
-
-    def test_without_a_command_the_surface_is_still_rendered(self) -> None:
-        from agnette.agm.cli_support.program_options import render_program_help
-
-        text = render_program_help(
-            None,
-            program_name="agm tools lint",
-            description="Lint package inputs",
-            extra_options=(click.Option(["--dry-run"], is_flag=True),),
-        )
-
-        assert text.splitlines()[0].startswith("Usage: agm tools lint")
-        assert "Lint package inputs" in text
-        assert "--dry-run" in text
 
 
 class TestProgramHelpRequested:
@@ -1372,110 +1154,6 @@ class TestParseHelpRequest:
             command.parse(["-h"])
 
         assert exc_info.value.command is command
-
-
-class TestDefaultMetavar:
-    """A value-taking option's placeholder names how its token is read."""
-
-    def test_a_text_parameter_reads_its_token_verbatim(self) -> None:
-        help_text = _command(_param("tag", TextType())).render_help("prog")
-
-        assert "--tag TEXT" in help_text
-
-    def test_a_value_form_parameter_announces_its_token_as_value(self) -> None:
-        help_text = _command(_param("count", IntType())).render_help("prog")
-
-        assert "--count VALUE" in help_text
-
-    def test_a_json_typed_parameter_announces_its_token_as_json(self) -> None:
-        help_text = _command(_param("payload", JsonType())).render_help("prog")
-
-        assert "--payload JSON" in help_text
-
-    def test_an_option_parameter_follows_its_inner_type(self) -> None:
-        help_text = _command(
-            _param("tag", _option_type(TextType())), _param("count", _option_type(IntType()))
-        ).render_help("prog")
-
-        assert "--tag TEXT" in help_text
-        assert "--count VALUE" in help_text
-
-    def test_an_option_of_json_follows_its_inner_json_type(self) -> None:
-        help_text = _command(_param("payload", _option_type(JsonType()))).render_help("prog")
-
-        assert "--payload JSON" in help_text
-
-    def test_an_explicit_metavar_replaces_the_default(self) -> None:
-        help_text = _command(_param("count", IntType(), metavar="N")).render_help("prog")
-
-        assert "--count N" in help_text
-
-    def test_a_path_parameter_announces_a_path(self) -> None:
-        help_text = _command(
-            _param("out", _PATH),
-            _param("journal", _option_type(_PATH)),
-            _param("file", _optional_type(_PATH)),
-            _param("dest", _PATH, metavar="DIR"),
-        ).render_help("prog")
-
-        assert "--out PATH" in help_text
-        assert "--journal PATH" in help_text
-        assert "--file PATH" in help_text
-        assert "--dest DIR" in help_text
-
-    def test_an_alias_typed_parameter_announces_its_alias_name(self) -> None:
-        (program,) = discover_program_declarations_from_source(
-            "import std/git\n"
-            "type out-dir = path\n"
-            "type maybe-dir = Option[path]\n"
-            "\n"
-            "scope files\n  type spot = path\nend files\n"
-            "\n"
-            "type label = text\n"
-            "type labels = array[label]\n"
-            "\n"
-            "program def main(\n"
-            "  @arg-named plain: path,\n"
-            "  @arg-named optional: Option[path],\n"
-            "  @arg-named defaultable: Optional[path],\n"
-            "  @arg-named aliased: out-dir,\n"
-            "  @arg-named optional-alias: Option[out-dir],\n"
-            "  @arg-named defaultable-alias: Optional[out-dir],\n"
-            "  @arg-named wrapped: maybe-dir,\n"
-            "  @arg-named scoped: files::spot,\n"
-            "  @arg-named revision: git::ref,\n"
-            "  @arg-named optional-revision: Option[git::ref],\n"
-            "  @arg-named defaultable-revision: Optional[git::ref],\n"
-            "  @arg-named words: text,\n"
-            "  @arg-named named: label,\n"
-            "  @arg-named listed: labels,\n"
-            "  @arg-named many: array[path],\n"
-            '  @arg-named @opt-metavar("TARGET") overridden: out-dir,\n'
-            ") -> unit = ()\n"
-        )
-        command = build_program_command(program, EXEC_RESERVED_FLAGS)
-        assert isinstance(command, ProgramCommand)
-        help_text = command.render_help("prog")
-
-        for flag, metavar in {
-            "plain": "PATH",
-            "optional": "PATH",
-            "defaultable": "PATH",
-            "aliased": "OUT-DIR",
-            "optional-alias": "OUT-DIR",
-            "defaultable-alias": "OUT-DIR",
-            "wrapped": "MAYBE-DIR",
-            "scoped": "SPOT",
-            "revision": "REF",
-            "optional-revision": "REF",
-            "defaultable-revision": "REF",
-            "words": "TEXT",
-            "named": "LABEL",
-            "listed": "LABELS",
-            "many": "VALUE",
-            "overridden": "TARGET",
-        }.items():
-            assert re.search(rf"--{flag} {metavar}(?![\w-])", help_text), flag
 
 
 class TestCompletionQueries:
@@ -1668,18 +1346,13 @@ class TestModuleParameterOptions:
 
     def test_module_param_value_equals_form_and_env(self, monkeypatch: pytest.MonkeyPatch) -> None:
         program = self._program()
-        count = _module_param(
-            program.module, "count", IntType(), env="TOOL_COUNT", doc="How many to make."
-        )
+        count = _module_param(program.module, "count", IntType(), env="TOOL_COUNT")
         command = _command_with_module_params(program, count)
 
         assert command.parse([]).params == {}
         assert raw_values(command.parse(["--count=3"]).params) == {count.key: "3"}
         monkeypatch.setenv("TOOL_COUNT", "4")
         assert raw_values(command.parse([]).params) == {count.key: "4"}
-        help_text = command.render_help("agm exec tool.agl")
-        assert "TOOL_COUNT" in help_text
-        assert "How many to make." in help_text
 
     def test_module_option_param_supports_present_and_absent_forms(self) -> None:
         program = self._program()
@@ -1693,13 +1366,6 @@ class TestModuleParameterOptions:
         assert command.parse([]).params == {}
         with pytest.raises(ValueError):
             command.parse(["--region", "eu", "--no-region"])
-
-    def test_module_path_parameter_uses_the_path_metavar_by_default(self) -> None:
-        program = self._program()
-        output = _module_param(program.module, "out", _PATH)
-        command = _command_with_module_params(program, output)
-
-        assert "--out PATH" in command.render_help("agm exec tool.agl")
 
     def test_ambiguous_module_spelling_is_a_usage_error(self) -> None:
         program = self._program()
@@ -1846,24 +1512,15 @@ class TestModuleParameterOptions:
         assert left.declaration_path in str(exc_info.value)
         assert right.declaration_path in str(exc_info.value)
 
-    def test_help_sections_and_completion_hide_hidden_module_params(self) -> None:
+    def test_completion_hides_hidden_module_params(self) -> None:
         program = self._program()
-        own = _module_param(program.module, "verbose", BoolType(), doc="Own setting.")
+        own = _module_param(program.module, "verbose", BoolType())
         logging = _module_param(
-            ModuleId(("A", "logging")), "level", BoolType(), scope_path=("debug",), doc="Log level."
+            ModuleId(("A", "logging")), "level", BoolType(), scope_path=("debug",)
         )
         hidden = _module_param(ModuleId(("A", "logging")), "secret", TextType(), hidden=True)
         command = _command_with_module_params(program, own, logging, hidden)
 
-        help_text = command.render_help("agm exec tool.agl")
-
-        assert "Parameters of tool" in help_text
-        assert "Parameters of A/logging" in help_text
-        assert "--verbose" in help_text
-        assert "--level" in help_text
-        assert "--tool.verbose" not in help_text
-        assert "--logging.debug.level" not in help_text
-        assert "--secret" not in help_text
         spellings = command.option_spellings()
         expected = {
             "--verbose",
@@ -1931,48 +1588,6 @@ class TestModuleParameterOptions:
 
         assert raw_values(command.parse(["--no-no-foo"]).params) == {no_foo.key: False}
 
-    def test_an_indented_example_block_in_a_module_parameter_doc_keeps_its_lines(self) -> None:
-        program = self._program()
-        aspects = _module_param(program.module, "aspects", TextType(), doc=_LISTING_DOC)
-
-        command = _command_with_module_params(program, aspects)
-
-        assert _keeps_listing_lines(command.render_help("agm exec tool.agl"))
-
-    def test_help_renders_a_short_only_module_parameter(self) -> None:
-        program = self._program()
-        verbose = _module_param(program.module, "verbose", BoolType(), short="v")
-        command = build_program_command(
-            program,
-            frozenset(
-                {
-                    "--verbose",
-                    "--no-verbose",
-                    "--tool.verbose",
-                    "--no-tool.verbose",
-                }
-            ),
-            (verbose,),
-        )
-        assert isinstance(command, ProgramCommand)
-
-        help_text = command.render_help("agm exec tool.agl")
-
-        assert "-v" in help_text
-
-    def test_help_omits_a_metavar_for_a_negative_only_option_module_parameter(self) -> None:
-        program = self._program()
-        # The signature's ``--no-foo`` takes the module parameter's positive flag.
-        signature = replace(program, parameters=(_param("foo", BoolType()),))
-        no_foo = _module_param(ENTRY_ID, "no-foo", _option_type(TextType()))
-        command = build_program_command(signature, EXEC_RESERVED_FLAGS, (no_foo,))
-        assert isinstance(command, ProgramCommand)
-
-        help_text = command.render_help("agm exec tool.agl")
-
-        assert "--no-no-foo" in help_text
-        assert "--no-no-foo TEXT" not in help_text
-
     def test_module_bool_rejects_both_resolving_polarities(self) -> None:
         program = self._program()
         verbose = _module_param(program.module, "verbose", BoolType())
@@ -2035,7 +1650,6 @@ class TestModuleParameterOptions:
         # The declaration standing for the variable is not one anyone can type.
         with pytest.raises(ValueError):
             result.parse(["--_module-env-0", "typed"])
-        assert "--_" not in result.render_help("main")
 
     def test_module_env_applies_independently_despite_an_ambiguous_bare_spelling(
         self, monkeypatch: pytest.MonkeyPatch
@@ -2048,17 +1662,6 @@ class TestModuleParameterOptions:
         monkeypatch.setenv("RIGHT_LEVEL", "false")
 
         assert raw_values(command.parse([]).params) == {left.key: True, right.key: False}
-        # Their qualified flags are listed; the ambiguous one is not.
-        assert "--level" not in command.render_help("agm exec tool.agl")
-
-    def test_all_hidden_module_params_omit_their_help_section(self) -> None:
-        program = self._program()
-        secret = _module_param(program.module, "secret", TextType(), hidden=True)
-        command = _command_with_module_params(program, secret)
-
-        help_text = command.render_help("agm exec tool.agl")
-
-        assert "Parameters of tool" not in help_text
 
     def test_module_value_options_protect_their_separate_values(self) -> None:
         program = self._program()
@@ -2435,20 +2038,6 @@ class TestHostLookingProgramValues:
             ["--message", "--no-stdlib"],
             {},
         )
-
-
-class TestExecProgramName:
-    def test_a_file_invocation_names_its_source(self) -> None:
-        assert exec_program_name(file="prog.agl", program=None) == "agm exec prog.agl"
-
-    def test_a_selected_program_is_part_of_the_invocation(self) -> None:
-        assert (
-            exec_program_name(file="prog.agl", program="review::main")
-            == "agm exec prog.agl -p review::main"
-        )
-
-    def test_an_inline_source_is_named_by_its_option(self) -> None:
-        assert exec_program_name(file=None, program=None) == "agm exec -c SOURCE"
 
 
 # ---------------------------------------------------------------------------

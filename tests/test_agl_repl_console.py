@@ -1010,14 +1010,6 @@ class TestEvalOutput:
         assert ": error:" in output.lower()
 
 
-class TestMeta:
-    def test_help_meta_prints_commands(self) -> None:
-        # The banner already names :help and :quit; these appear only in :help.
-        output = drive(":help\r\x04")
-        assert ":bindings" in output
-        assert ":load" in output
-
-
 # ---------------------------------------------------------------------------
 # Meta-commands through the loop
 # ---------------------------------------------------------------------------

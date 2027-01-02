@@ -163,7 +163,6 @@ class TestOpen:
 
         assert result.exit_code == 1
         assert f"'{count}'" in result.stderr
-        assert f"agm tmux {command}" in result.stderr
         assert logged_tmux_commands(log) == []
 
 

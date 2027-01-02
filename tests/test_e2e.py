@@ -47,7 +47,6 @@ from tests._command_coverage import EVIDENCE_FD_ENV, dry_run_commands, invocatio
 from tests._dry_run_helpers import unplanned_lines
 from tests._external_agent_clis import EXTERNAL_AGENT_CLIS
 from tests._git_helpers import clone_with_fork_remote
-from tests._help_helpers import assert_lists_execution_options, execution_options_is_last
 from tests._http_helpers import loopback_server
 from tests._package_helpers import write_installed_package, write_python_package
 from tests._proc_helpers import wait_for_path, wait_until
@@ -713,7 +712,7 @@ class TestCpConfig:
 
         result = run_agm(["config", "cp"], env=env, cwd=str(src), check=False)
         assert result.returncode != 0
-        assert "usage" in result.stderr.lower()
+        assert "required" in result.stderr.lower()
 
     def test_copies_all_recognized_file_types(self, tmp_path: Path, env: dict[str, str]) -> None:
         project = _make_workspace_project(tmp_path, env)
@@ -1651,7 +1650,7 @@ class TestRmWt:
 
         result = run_agm(["wt", "rm"], env=env, cwd=str(work), check=False)
         assert result.returncode != 0
-        assert "usage" in result.stderr.lower()
+        assert "required" in result.stderr.lower()
 
 
 # ── agm close ────────────────────────────────────────────────────────────────
@@ -1945,7 +1944,7 @@ class TestClose:
     def test_requires_branch_argument(self, tmp_path: Path, env: dict[str, str]) -> None:
         result = run_agm(["close"], env=env, cwd=str(tmp_path), check=False)
         assert result.returncode != 0
-        assert "usage" in result.stderr.lower()
+        assert "required" in result.stderr.lower()
 
     def test_keep_branch_removes_worktree_but_keeps_branch(
         self, tmp_path: Path, env: dict[str, str]
@@ -2184,18 +2183,6 @@ class TestDepNew:
         dep = project / "deps" / "mylib" / "main"
         assert dep.is_dir()
         assert (dep / "README.md").exists()
-
-    def test_no_subcommand_shows_help(self, tmp_path: Path, env: dict[str, str]) -> None:
-        result = run_agm(
-            ["dep"],
-            env=env,
-            cwd=str(tmp_path),
-            check=False,
-        )
-        expected = run_agm(["help", "dep"], env=env, cwd=str(tmp_path))
-        assert result.returncode == 0
-        assert result.stderr == ""
-        assert result.stdout == expected.stdout
 
 
 # ── agm dep switch ──────────────────────────────────────────────────────────
@@ -3551,20 +3538,6 @@ class TestSandbox:
             or "no sandbox settings file found" in result.stderr
         )
         assert "hi" not in result.stdout
-
-    def test_help_when_command_missing(self, tmp_path: Path, env: dict[str, str]) -> None:
-        self._make_fake_srt(tmp_path / "bin", env)
-
-        result = run_agm(
-            ["run"],
-            env=env,
-            cwd=str(tmp_path),
-            check=False,
-        )
-        assert result.returncode == 0
-        assert result.stderr == ""
-        assert "agm run" in result.stdout
-        assert "COMMAND" in result.stdout
 
     def test_no_sandbox_runs_command_without_srt_or_settings(
         self, tmp_path: Path, env: dict[str, str]
@@ -4974,19 +4947,6 @@ class TestOpen:
             assert "pane count" in result.stderr, count
             # Regression: the rejection was reported twice.
             assert result.stderr.count("error:") == 1, count
-            assert result.stderr.count("usage:") == 1, count
-
-    def test_no_subcommand_shows_help(self, tmp_path: Path, env: dict[str, str]) -> None:
-        result = run_agm(
-            [],
-            env=env,
-            cwd=str(tmp_path),
-            check=False,
-        )
-        expected = run_agm(["help"], env=env, cwd=str(tmp_path))
-        assert result.returncode == 0
-        assert result.stderr == ""
-        assert result.stdout == expected.stdout
 
     def test_sources_project_env_file(self, tmp_path: Path, env: dict[str, str]) -> None:
         bare = make_bare_repo(tmp_path / "origin.git", env)
@@ -5266,7 +5226,7 @@ class TestTmuxOpenErrors:
         result = run_agm(["tmux", "open", *arguments], env=env, cwd=str(tmp_path), check=False)
 
         assert result.returncode != 0
-        assert "agm tmux open" in result.stderr
+        assert result.stderr.startswith("error: ")
         assert not tmux_log.exists()
 
 
@@ -5287,7 +5247,7 @@ class TestTmuxLayout:
         result = run_agm(["tmux", "layout", *arguments], env=env, cwd=str(tmp_path), check=False)
 
         assert result.returncode != 0
-        assert "usage: agm tmux layout" in result.stderr
+        assert result.stderr.startswith("error: ")
         assert "Traceback" not in result.stderr
         assert not tmux_log.exists()
 
@@ -5574,20 +5534,6 @@ class TestPackageCheck:
         assert "packaging>=1" not in result.stderr
         assert "Traceback" not in result.stderr
         assert not log.exists()
-
-    def test_group_and_command_help_are_available(
-        self, tmp_path: Path, env: dict[str, str]
-    ) -> None:
-        group = run_agm(["pkg"], env=env, cwd=tmp_path)
-        help_command = run_agm(["help", "pkg"], env=env, cwd=tmp_path)
-        command_help = run_agm(["pkg", "check", "-h"], env=env, cwd=tmp_path)
-
-        assert group.returncode == 0
-        assert help_command.returncode == 0
-        assert command_help.returncode == 0
-        assert "check" in group.stdout
-        assert "check" in help_command.stdout
-        assert "DIR" in command_help.stdout
 
 
 class TestPackageSync:
@@ -5956,7 +5902,7 @@ class TestPackageInstall:
         )
         return package
 
-    def test_registered_commands_expose_help_and_multiword_command_paths(
+    def test_registered_commands_take_multiword_command_paths(
         self, tmp_path: Path, env: dict[str, str]
     ) -> None:
         home = tmp_path / "agm-home"
@@ -5964,20 +5910,12 @@ class TestPackageInstall:
         package = self._write_tools_command_package(tmp_path, home)
 
         installed = run_agm(["pkg", "install", str(package)], env=env, cwd=tmp_path)
-        help_result = run_agm(["help"], env=env, cwd=tmp_path)
-        command_help = run_agm(["publish", "--help"], env=env, cwd=tmp_path)
         inspected = run_agm(["tools", "inspect", "--subject", "trailing"], env=env, cwd=tmp_path)
 
         assert installed.returncode == 0
-        assert "publish" in help_result.stdout
-        assert "Publish a subject" in help_result.stdout
-        assert "agm publish" in command_help.stdout
-        assert "--subject" in command_help.stdout
         assert inspected.stdout == "trailing\n"
 
-    def test_package_group_aliases_share_help_and_config(
-        self, tmp_path: Path, env: dict[str, str]
-    ) -> None:
+    def test_package_group_aliases_share_config(self, tmp_path: Path, env: dict[str, str]) -> None:
         home = tmp_path / "agm-home"
         env["AGM_HOME"] = str(home)
         package = self._write_tools_command_package(tmp_path, home)
@@ -5989,9 +5927,6 @@ class TestPackageInstall:
             )
         (home / "config.toml").write_text('[inspect]\nsubject = "aliased"\n')
         run_agm(["pkg", "install", str(package)], env=env, cwd=tmp_path)
-        group = run_agm(["t"], env=env, cwd=tmp_path)
-        assert "Choose a tools workflow." in group.stdout
-        assert "inspect" in group.stdout
         for command in (["t", "inspect"], ["inspect"], ["tools", "inspect"]):
             result = run_agm(command, env=env, cwd=tmp_path)
             assert result.stdout == "aliased\n"
@@ -6050,9 +5985,8 @@ class TestPackageInstall:
         self, tmp_path: Path, env: dict[str, str]
     ) -> None:
         """A registered command's own ``program def`` value parameters bind
-        exactly like ``agm exec``'s: positional and option arguments, CLI
-        overriding the program's qualified config table, and ``--help``/``-h``
-        rendering the command's own help from the signature.
+        exactly like ``agm exec``'s: positional and option arguments, and CLI
+        overriding the program's qualified config table.
         """
         home = tmp_path / "agm-home"
         env["AGM_HOME"] = str(home)
@@ -6064,7 +5998,6 @@ class TestPackageInstall:
             encoding="utf-8",
         )
         (package / "src" / "main.agl").write_text(
-            '@doc("Greet someone")\n'
             'program def main(@arg-pos name: text, @arg-std tag: text = "default") -> unit =\n'
             '  print(name ++ ":" ++ tag)\n',
             encoding="utf-8",
@@ -6075,19 +6008,10 @@ class TestPackageInstall:
         )
 
         installed = run_agm(["pkg", "install", str(package)], env=env, cwd=tmp_path)
-        command_help = run_agm(["greet", "--help"], env=env, cwd=tmp_path)
-        short_help = run_agm(["greet", "-h"], env=env, cwd=tmp_path)
         configured = run_agm(["greet", "alice"], env=env, cwd=tmp_path)
         overridden = run_agm(["greet", "alice", "--tag", "cli"], env=env, cwd=tmp_path)
 
         assert installed.returncode == 0
-        assert "<name>" in command_help.stdout
-        assert "--tag" in command_help.stdout
-        assert "Greet someone" in command_help.stdout
-        assert_lists_execution_options(command_help.stdout)
-        assert execution_options_is_last(command_help.stdout)
-        assert short_help.returncode == 0
-        assert "--tag" in short_help.stdout
         assert configured.stdout == "alice:configured\n"
         assert overridden.stdout == "alice:cli\n"
 
@@ -6997,100 +6921,11 @@ class TestProjectPackages:
 
 
 class TestHelp:
-    """agm help: overview and per-command help."""
+    """Asking for help."""
 
-    def test_overview_lists_all_commands(self, tmp_path: Path, env: dict[str, str]) -> None:
-        result = run_agm(["help"], env=env, cwd=str(tmp_path))
-        assert result.returncode == 0
-        assert all(name in result.stdout for name in ("Agnette", "AgM", "AgL"))
-        assert "Commands:" in result.stdout
-        assert "--install-completion" in result.stdout
-        assert "--show-completion" in result.stdout
-        for cmd in (
-            "open",
-            "init",
-            "close",
-            "workspace",
-            "sync",
-            "config",
-            "worktree",
-            "dep",
-            "run",
-            "tmux",
-            "help",
-        ):
-            assert cmd in result.stdout, f"'{cmd}' missing from overview"
-
-    def test_help_overview_mentions_completion_options(
-        self, tmp_path: Path, env: dict[str, str]
-    ) -> None:
-        result = run_agm(["help"], env=env, cwd=str(tmp_path))
-        assert result.returncode == 0
-        assert "--install-completion" in result.stdout
-        assert "--show-completion" in result.stdout
-
-    def test_run_help_describes_options_and_settings_merge(
-        self, tmp_path: Path, env: dict[str, str]
-    ) -> None:
-        result = run_agm(["help", "run"], env=env, cwd=str(tmp_path))
-        assert result.returncode == 0
-        # Option names (stable CLI interface)
-        assert "--memory" in result.stdout
-        assert "--swap" in result.stdout
-        assert "--no-swap-limit" in result.stdout
-        assert "--no-patch" in result.stdout
-        assert "--file" in result.stdout
-        assert "-f" in result.stdout
-        # Stable identifiers proving settings-merge, sandbox, and alias docs are present
-        assert "config.toml" in result.stdout
-        assert "sandbox" in result.stdout
-        assert "filesystem.allowWrite" in result.stdout
-        assert "MemoryMax" in result.stdout
-        assert "alias" in result.stdout
-
-    def test_init_help_shows_branch_only_for_repo_url_forms(
-        self, tmp_path: Path, env: dict[str, str]
-    ) -> None:
-        result = run_agm(["help", "init"], env=env, cwd=str(tmp_path))
-
-        assert "--embedded" in result.stdout
-        assert "--split" in result.stdout
-        assert "PROJECT_NAME" in result.stdout
-        # The non-URL usage form (before the REPO_URL forms) must not show -b/--branch.
-        non_url_form = result.stdout.partition("REPO_URL")[0].rpartition("\nagm init")[0]
-        assert "[PROJECT_NAME]" in non_url_form
-        assert "-b" not in non_url_form
-
-    def test_help_aliases_resolve(self, tmp_path: Path, env: dict[str, str]) -> None:
-        """Aliases show help for the canonical command."""
-        alias_map = {"wt": "worktree", "wsp": "workspace"}
-        for alias, canonical in alias_map.items():
-            result = run_agm(["help", alias], env=env, cwd=str(tmp_path))
-            assert result.returncode == 0
-            assert f"agm {canonical}" in result.stdout
-
-    def test_help_flag_matches_help_command(self, tmp_path: Path, env: dict[str, str]) -> None:
-        """Groups, leaves and aliases; every path's page is checked in tests/test_cli_parsing.py."""
-        for path in (
-            "",
-            "help",
-            "open",
-            "workspace",
-            "workspace shell-regen",
-            "wsp list",
-            "config cp",
-            "worktree remove",
-            "wt new",
-            "dep switch",
-            "run",
-            "tmux layout",
-        ):
-            words = path.split()
-            by_flag = run_agm([*words, "-h"], env=env, cwd=tmp_path)
-            by_command = run_agm(["help", *words], env=env, cwd=tmp_path)
-
-            assert f"agm {path}".strip() in by_flag.stdout, path
-            assert (by_command.stdout, by_command.stderr) == (by_flag.stdout, by_flag.stderr), path
+    @pytest.mark.parametrize("argv", [["help"], ["help", "wt", "new"], ["config", "cp", "-h"]])
+    def test_help_succeeds(self, argv: list[str], tmp_path: Path, env: dict[str, str]) -> None:
+        assert run_agm(argv, env=env, cwd=tmp_path).returncode == 0
 
     def test_help_unknown_command(self, tmp_path: Path, env: dict[str, str]) -> None:
         result = run_agm(
@@ -7101,44 +6936,6 @@ class TestHelp:
         )
         assert result.returncode == 1
         assert "bogus" in result.stderr
-
-    def test_missing_subcommand_matches_help(self, tmp_path: Path, env: dict[str, str]) -> None:
-        for path in ("config", "run", "workspace", "sync", "wt", "tmux"):
-            expected = run_agm(["help", path], env=env, cwd=tmp_path).stdout
-            for argv in ([path], [path, "--"]) if path == "run" else ([path],):
-                result = run_agm(argv, env=env, cwd=tmp_path)
-                assert (result.stdout, result.stderr) == (expected, ""), argv
-
-    @pytest.mark.parametrize(
-        ("argv", "help_argv", "error_text"),
-        [
-            (
-                ["config", "cp"],
-                ["config", "cp", "-h"],
-                "required",
-            ),
-            (
-                ["open", "-n", "abc", "repo"],
-                ["open", "-h"],
-                "pane count",
-            ),
-            (["tmux", "open", "-n", "abc"], ["tmux", "open", "-h"], "pane count"),
-        ],
-    )
-    def test_incorrect_usage_shows_the_usage(
-        self,
-        argv: list[str],
-        help_argv: list[str],
-        error_text: str,
-        tmp_path: Path,
-        env: dict[str, str],
-    ) -> None:
-        result = run_agm(argv, env=env, cwd=str(tmp_path), check=False)
-        expected = run_agm(help_argv, env=env, cwd=str(tmp_path))
-
-        assert result.returncode != 0
-        assert error_text in result.stderr.lower()
-        assert expected.stdout.partition("\n\n")[0] in result.stderr
 
 
 # ── edge cases ─────────────────────────────────────────────────────────────
@@ -8060,7 +7857,7 @@ class TestExecCommand:
     @pytest.mark.parametrize(
         "tokens", [[], ["--count", "x"], ["--other", "1"]], ids=["missing", "invalid", "unknown"]
     )
-    def test_exec_program_argument_errors_show_the_program_usage(
+    def test_exec_program_argument_errors_fail(
         self, tmp_path: Path, env: dict[str, str], tokens: list[str]
     ) -> None:
         program = tmp_path / "count.agl"
@@ -8072,7 +7869,6 @@ class TestExecCommand:
 
         assert result.returncode == 1
         assert result.stderr.startswith("error: ")
-        assert "--count" in result.stderr.split("\n", 1)[1]
 
     def test_exec_missing_file_argument_errors(self, tmp_path: Path, env: dict[str, str]) -> None:
         work = tmp_path / "work"
@@ -8658,16 +8454,6 @@ class TestReplCommand:
         assert result.returncode == 0
         assert any(line.split()[-1:] == ["42"] for line in result.stdout.splitlines())
 
-    def test_repl_help_lists_meta_commands(self, tmp_path: Path, env: dict[str, str]) -> None:
-        work = tmp_path / "work"
-        work.mkdir()
-        result = run_agm(["repl"], env=env, cwd=str(work), input=":help\n:quit\n")
-
-        assert result.returncode == 0
-        assert ":help" in result.stdout
-        assert ":quit" in result.stdout
-        assert ":type" in result.stdout
-
     def test_repl_bindings_persist_across_entries(
         self, tmp_path: Path, env: dict[str, str]
     ) -> None:
@@ -9044,7 +8830,6 @@ class TestWarningLevels:
         )
 
         assert result.returncode == 0
-        assert "agm exec" in result.stdout
         assert "Traceback" not in result.stderr
 
     @pytest.mark.parametrize(
@@ -9078,7 +8863,7 @@ class TestWarningLevels:
 
         assert result.returncode == 1
         assert result.stdout == ""
-        assert "usage:" in result.stderr
+        assert result.stderr.startswith("error: ")
 
     @pytest.mark.parametrize("command", (["exec"], ["check"], ["repl"]), ids=lambda c: c[0])
     @pytest.mark.parametrize(

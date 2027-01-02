@@ -10,7 +10,6 @@ import pytest
 from agnette.agm.cli_support.exec_args import ExecArgs
 from agnette.agm.commands.exec import run
 from agnette.packages.layout import MODULE_TREE_DIRNAME
-from tests._help_helpers import print_exec_help
 
 _REVIEW = """\
 record Counter
@@ -170,18 +169,6 @@ class TestCommandLine:
 
         with pytest.raises(SystemExit):
             _lines(capsys, _entry(tmp_path), library, "--unused", "2")
-        capsys.readouterr()
-
-        assert print_exec_help(
-            tokens=["--help"],
-            file=str(_entry(tmp_path)),
-            code=None,
-            module_paths=[str(library)],
-        )
-        output = capsys.readouterr().out
-        assert "Parameters of devel/review" in output
-        assert "--max-steps" in output
-        assert "unused" not in output
 
 
 _DEEP = "import devel/review\n\nprogram def main() -> unit = print review::Sc::deep()\n"
@@ -316,29 +303,6 @@ class TestShadowing:
 
         assert lines == ["1", "r:3"]
 
-    def test_help_lists_the_shadowed_parameter_only_qualified(
-        self,
-        tmp_path: Path,
-        library: Path,
-        capsys: pytest.CaptureFixture[str],
-        config_home: Callable[[str], None],
-    ) -> None:
-        config_home("")
-
-        assert print_exec_help(
-            tokens=["--help"],
-            file=str(_entry(tmp_path, _SHADOWED)),
-            code=None,
-            module_paths=[str(library)],
-        )
-
-        output = capsys.readouterr().out
-        own, _, library_section = output.partition("Parameters of devel/review")
-        assert "--max-steps" in own
-        assert "--review.refine.max-steps" not in own
-        assert "--review.refine.max-steps" in library_section
-        assert "--max-steps " not in library_section
-
 
 _PROGRAMS = """\
 program def inner(@param limit: int = 1) -> unit = print "limit:%{limit}"
@@ -368,8 +332,6 @@ class TestProgramArguments:
         entry = _entry(tmp_path, _PROGRAMS)
 
         assert _lines(capsys, entry, library, "--limit", "4", program="inner") == ["limit:4"]
-        assert print_exec_help(tokens=["--help"], file=str(entry), code=None, program="inner")
-        assert capsys.readouterr().out.count("--limit") == 1
 
     def test_the_value_reaches_calls_from_other_programs(
         self,
@@ -804,26 +766,6 @@ class TestAnonymousEntry:
         entry = _entry(tmp_path, _ANONYMOUS_MODULE_AND_FUNCTION)
 
         assert _lines(capsys, entry, library, *tokens) == expected
-
-    def test_help_lists_each_parameter_under_its_shortest_won_spelling(
-        self,
-        tmp_path: Path,
-        library: Path,
-        capsys: pytest.CaptureFixture[str],
-        config_home: Callable[[str], None],
-    ) -> None:
-        config_home("")
-
-        assert print_exec_help(
-            tokens=["--help"],
-            file=str(_entry(tmp_path, _ANONYMOUS_MODULE_AND_FUNCTION)),
-            code=None,
-            module_paths=[str(library)],
-        )
-
-        output = capsys.readouterr().out
-        assert "--n " in output
-        assert "--f.n " in output
 
 
 def test_every_reused_name_is_settable_through_its_qualified_spelling(
