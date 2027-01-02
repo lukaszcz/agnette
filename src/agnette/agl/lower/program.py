@@ -884,7 +884,7 @@ def lower_program(
         },
     )
     if self_validation_enabled():
-        _validate(program, library_artifacts, checked.module_dependencies)
+        _validate(program, library_artifacts, checked.module_dependencies, link, _already_linked)
     return program
 
 
@@ -892,23 +892,29 @@ def _validate(
     program: ExecutableProgram,
     library_artifacts: Mapping[ModuleId, module_cache.LoweredModule],
     dependencies: Mapping[ModuleId, tuple[ModuleId, ...]],
+    link: _LinkState,
+    already_linked: frozenset[ModuleId],
 ) -> None:
     """Self-validate *program*, walking each library's IR once per set of artifacts it reads.
 
     A library artifact's key covers every source its IR can read, its dependencies'. Linked
     with the same dependency artifacts as in an earlier, accepted program, it reads identical
-    tables, so it is not walked again. A library lacking an artifact for itself or for a
-    dependency (in a REPL session, say) is walked.
+    tables, so it is not walked again. Nor is any that a REPL session's earlier entries
+    validated while the entry links no library, as all are *already_linked*.
     """
     readable: dict[ModuleId, tuple[module_cache.LoweredModule, ...]] = {}
     for mid in library_artifacts:
         reads = tuple(library_artifacts[d] for d in dependencies[mid] if d in library_artifacts)
         if len(reads) == len(dependencies[mid]):
             readable[mid] = reads
+    libraries = frozenset(program.modules) - {program.entry_module}
     validated = frozenset(
         mid for mid, reads in readable.items() if ir_validated_with(library_artifacts[mid], reads)
     )
+    if libraries <= already_linked:
+        validated |= link.validated_libraries & libraries
     validate_ir(program, deep=True, validated_modules=validated)
     for mid, reads in readable.items():
         if mid not in validated:
             retain_ir_validated_with(library_artifacts[mid], reads)
+    link.validated_libraries = libraries

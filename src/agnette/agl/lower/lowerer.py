@@ -672,12 +672,15 @@ class _LinkState:
     # re-classifying source items; the entry mapping is overwritten before
     # promotion consumes it on each REPL entry.
     initializer_origins: dict[ModuleId, tuple[InitializerOrigin, ...]] = field(default_factory=dict)
+    # The libraries whose IR was self-validated against these tables, which later entries
+    # only add to.
+    validated_libraries: frozenset[ModuleId] = frozenset()
 
     def snapshot(self) -> "_LinkState":
         """Return an independent copy for the REPL's rollback snapshot.
 
-        Every mapping and mutable module cursor is copied; counters and the
-        immutable ``BuiltinNominals`` are shared. Reflective (``dataclasses.fields``/``getattr``)
+        Every mapping and mutable module cursor is copied; counters and
+        immutable values are shared. Reflective (``dataclasses.fields``/``getattr``)
         copying is not an option under this repository's
         ``disallow_any_expr`` mypy setting -- every dynamic-attribute
         expression is typed ``Any``. Defined beside the field list so a newly added
@@ -705,6 +708,7 @@ class _LinkState:
             descriptor_tables=self.descriptor_tables.copy(),
             exception_field_encodes=dict(self.exception_field_encodes),
             initializer_origins=dict(self.initializer_origins),
+            validated_libraries=self.validated_libraries,
         )
 
 
